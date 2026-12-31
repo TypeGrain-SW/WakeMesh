@@ -66,6 +66,7 @@ class ValidatorTest {
         envelope("missing", "sent_utc_ms") { clearSentUtcMs() },
         envelope("overflow", "expires_utc_ms") { setExpiresUtcMs(Long.MAX_VALUE) },
         envelope("not after sent", "expires_utc_ms") { setExpiresUtcMs(sentUtcMs) },
+        envelope("too long", "expires_utc_ms") { setExpiresUtcMs(sentUtcMs + Wm1.MAX_LIFETIME_MS + 1) },
         envelope("missing", "kind") { clearKind() },
     )
 

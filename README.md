@@ -16,10 +16,10 @@
 
 ```bash
 # JVM-модули и симулятор, Android SDK не нужен
-./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :simulator:test
+./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :channel:test :simulator:test
 
 # Полная проверка
-./gradlew :domain:test :protocol:test :simulator:test :app:lintDebug :app:assembleDebug
+./gradlew :domain:test :protocol:test :channel:test :simulator:test :app:lintDebug :app:assembleDebug
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальные тесты `:app:connectedDebugAndroidTest` запускайте только на явно выбранном тестовом устройстве (`ANDROID_SERIAL`).
@@ -30,6 +30,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальны
 |---|---|
 | `domain` | Чистый Kotlin: модель, календарь, автомат, публичный DTO |
 | `protocol` | WM/1: `.proto`, валидаторы, fixtures |
+| `channel` | Защищённый кадр: шифрование и подпись сообщений WM/1 |
 | `simulator` | Виртуальные узлы и сценарии |
 | `runtime-android` | Хранение, планировщик, звук, Core |
 | `app` | Интерфейс и итоговый манифест |

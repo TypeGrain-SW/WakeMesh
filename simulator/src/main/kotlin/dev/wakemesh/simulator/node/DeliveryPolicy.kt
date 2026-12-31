@@ -40,7 +40,8 @@ object DeliveryPolicy {
     /** T+2 h. A late ring at the end of the window still gets a short time for its Stop. */
     private fun actionDeadline(id: OccurrenceId, state: State, nowUtcMs: Long): Long {
         val base = state.occurrences[id]?.baseUtcMs ?: nowUtcMs
-        return maxOf(base + ACTION_WINDOW_MS, nowUtcMs + STATUS_TTL_MS)
+        // WM/1 allows no longer lifetime. The start may look far ahead after the clock was moved back.
+        return minOf(nowUtcMs + SCHEDULE_TTL_MS, maxOf(base + ACTION_WINDOW_MS, nowUtcMs + STATUS_TTL_MS))
     }
 
     /** 0.5, 1, 2, 4, 8 s and so on up to 60 s, with jitter. */
