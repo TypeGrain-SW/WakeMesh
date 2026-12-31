@@ -49,6 +49,7 @@ class CodecTest {
     private val record = AlarmRecord(
         AlarmId("work"), P, 42, alarm(presence = PresenceRule.HOME_ONLY).copy(unknownPolicy = UnknownPolicy.SILENT),
         stamps = mapOf(day to 1L), skips = mapOf(day to SkipMark(43, true)), effectiveFromUtcMs = 5, materializedOn = day,
+        authoredUtcMs = 6, lastGeneration = 8,
     )
     private val oneShot = alarm().copy(weekdays = emptySet(), oneShotDate = day, privateLabel = null, enabled = false)
     private val occurrence = Occurrence(
@@ -57,6 +58,7 @@ class CodecTest {
         phase = Phase.RINGING, tzMismatch = true, generation = 9,
         snooze = SnoozeVector(1, 110, O, MessageId("m1")), ringing = Ringing(TimeSample(111, 5, "boot-1")),
         armFailure = ArmFailure.STORAGE_ERROR, delivery = Delivery(MessageId("m1"), setOf(P, O)), closedUtcMs = 120,
+        snoozedAt = TimeSample(109, 4, "boot-1"),
     )
     private val dismissed = occurrence.copy(
         phase = Phase.DISMISSED, ringing = null, dismissal = Dismissal(O, MessageId("m2")),
@@ -83,9 +85,10 @@ class CodecTest {
     ) + messages.map { Effect.Broadcast(EffectId("e"), version, MessageId("m"), setOf(P, O), it) }
 
     private val events = listOf(
-        LockedEvent.Snoozed(id, 42, SnoozeVector(1, 110, B, MessageId("m1")), 100),
+        LockedEvent.Snoozed(id, 42, SnoozeVector(1, 110, B, MessageId("m1")), TimeSample(100, 3, "boot-1")),
         LockedEvent.RingStarted(id, 42, 1, TimeSample(111, 5, "boot-1")),
         LockedEvent.Closed(id, 42, 1, Phase.TIMED_OUT, 130),
+        LockedEvent.Reopened(id, 42, 1),
         LockedEvent.Stopped(id, 42, MessageId("m2"), 140),
     )
 

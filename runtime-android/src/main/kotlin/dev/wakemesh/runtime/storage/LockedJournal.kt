@@ -1,7 +1,6 @@
 package dev.wakemesh.runtime.storage
 
 import dev.wakemesh.domain.model.MessageId
-import dev.wakemesh.domain.model.InboxKey
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Phase
@@ -18,7 +17,7 @@ sealed interface LockedEvent {
         override val occurrenceId: OccurrenceId,
         override val planRevision: Long,
         val vector: SnoozeVector,
-        val atUtcMs: Long,
+        val at: TimeSample,
     ) : LockedEvent
 
     data class RingStarted(
@@ -45,6 +44,13 @@ sealed interface LockedEvent {
         }
     }
 
+    /** The clock was wrong: a false ring or end is taken back, and the round is planned again. */
+    data class Reopened(
+        override val occurrenceId: OccurrenceId,
+        override val planRevision: Long,
+        val round: Int,
+    ) : LockedEvent
+
     data class Stopped(
         override val occurrenceId: OccurrenceId,
         override val planRevision: Long,
@@ -60,14 +66,17 @@ internal object LockedJournal {
     /** Events that turn [before] into [after]; both come from the engine on this node. */
     fun between(before: State, after: State): List<LockedEvent> = after.occurrences.values.flatMap { new ->
         val old = before.occurrences[new.id]
-        if (old == new) emptyList() else changes(old, new, after)
+        if (old == new) emptyList() else changes(old, new)
     }
 
-    private fun changes(old: Occurrence?, new: Occurrence, after: State): List<LockedEvent> = buildList {
+    private fun changes(old: Occurrence?, new: Occurrence): List<LockedEvent> = buildList {
         val vector = new.snooze
-        if (vector != null && vector != old?.snooze) {
-            val receivedUtcMs = after.inbox[InboxKey(vector.senderId, vector.messageId)]?.receivedUtcMs
-            add(LockedEvent.Snoozed(new.id, new.planRevision, vector, receivedUtcMs ?: vector.resumeUtcMs))
+        val snoozedAt = new.snoozedAt
+        if (vector != null && snoozedAt != null && vector != old?.snooze) {
+            add(LockedEvent.Snoozed(new.id, new.planRevision, vector, snoozedAt))
+        }
+        if (old != null && old.round == new.round && !old.isWaiting && new.isWaiting) {
+            add(LockedEvent.Reopened(new.id, new.planRevision, new.round))
         }
         val ringing = new.ringing
         if (ringing != null && ringing != old?.ringing) {
@@ -90,12 +99,13 @@ internal object LockedJournal {
             when (event) {
                 is LockedEvent.Snoozed -> {
                     snooze(event.vector)
-                    long(event.atUtcMs)
+                    time(event.at)
                 }
                 is LockedEvent.RingStarted -> {
                     int(event.round)
                     time(event.started)
                 }
+                is LockedEvent.Reopened -> int(event.round)
                 is LockedEvent.Closed -> {
                     int(event.round)
                     enum(event.phase)
@@ -116,7 +126,8 @@ internal object LockedJournal {
             val id = occurrenceId()
             val revision = long()
             when (kind) {
-                "SNOOZED" -> LockedEvent.Snoozed(id, revision, snooze(), long())
+                "SNOOZED" -> LockedEvent.Snoozed(id, revision, snooze(), time())
+                "REOPENED" -> LockedEvent.Reopened(id, revision, int())
                 "RING_STARTED" -> LockedEvent.RingStarted(id, revision, int(), time())
                 "CLOSED" -> LockedEvent.Closed(id, revision, int(), enum(), long())
                 "STOPPED" -> LockedEvent.Stopped(id, revision, MessageId(text()), long())
@@ -129,6 +140,7 @@ internal object LockedJournal {
         is LockedEvent.Snoozed -> "SNOOZED"
         is LockedEvent.RingStarted -> "RING_STARTED"
         is LockedEvent.Closed -> "CLOSED"
+        is LockedEvent.Reopened -> "REOPENED"
         is LockedEvent.Stopped -> "STOPPED"
     }
 }

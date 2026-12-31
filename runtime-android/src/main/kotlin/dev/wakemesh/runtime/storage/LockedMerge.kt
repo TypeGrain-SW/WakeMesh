@@ -20,8 +20,9 @@ import dev.wakemesh.domain.model.State
 
 /**
  * Merges events of the locked period into a state by occurrence, plan revision and round
- * (RFC section 7). The result does not depend on the order of the events, and merging the same
- * events again changes nothing, so a crash before the journal is cleared is harmless.
+ * (RFC section 7). Stop and Snooze give the same result in any order; rings and local ends of the
+ * final round follow the journal. Merging the same events again changes nothing, so a crash before
+ * the journal is cleared is harmless.
  *
  * Messages to other nodes are added as pending effects. Timers and sound are left to the
  * `Reconcile` that must follow.
@@ -39,9 +40,8 @@ object LockedMerge {
         val stop = events.filterIsInstance<LockedEvent.Stopped>().minByOrNull { it.messageId.value }
 
         val postponed = if (snooze == null) before else before.withSnooze(snooze, state.self)
-        val rung = events.filterIsInstance<LockedEvent.RingStarted>().fold(postponed) { o, e -> o.withRing(e) }
-        val closed = events.filterIsInstance<LockedEvent.Closed>().fold(rung) { o, e -> o.withEnd(e) }
-        val after = if (stop == null) closed else closed.withStop(stop, state.self)
+        val played = events.fold(postponed) { occurrence, event -> occurrence.withLocal(event) }
+        val after = if (stop == null) played else played.withStop(stop, state.self)
 
         val changed = if (after == before) before else after.copy(generation = before.generation + 1).unarmed(state.self)
         val merged = state.copy(
@@ -65,9 +65,9 @@ object LockedMerge {
     private fun received(state: State, events: List<LockedEvent>): Map<InboxKey, InboxEntry> = events
         .mapNotNull { event ->
             when (event) {
-                is LockedEvent.Snoozed -> event.vector.messageId to event.atUtcMs
+                is LockedEvent.Snoozed -> event.vector.messageId to event.at.utcMs
                 is LockedEvent.Stopped -> event.messageId to event.atUtcMs
-                is LockedEvent.RingStarted, is LockedEvent.Closed -> null
+                is LockedEvent.RingStarted, is LockedEvent.Closed, is LockedEvent.Reopened -> null
             }
         }
         .associate { (id, atUtcMs) -> InboxKey(state.self, id) to InboxEntry(Reply(ResultCode.APPLIED), atUtcMs) }
@@ -101,6 +101,7 @@ private fun Occurrence.withSnooze(event: LockedEvent.Snoozed, self: DeviceId): O
     if (phase == Phase.DISMISSED || movedByEdit || current != null && vector <= current) return this
     val postponed = copy(
         snooze = vector,
+        snoozedAt = event.at,
         targets = targets.mapValues { (_, plan) ->
             plan.copy(triggerUtcMs = vector.resumeUtcMs + plan.offsetSec * MS_PER_SECOND, armState = ArmState.IDLE)
         },
@@ -109,9 +110,22 @@ private fun Occurrence.withSnooze(event: LockedEvent.Snoozed, self: DeviceId): O
     return if (silent) postponed else postponed.copy(phase = Phase.SNOOZED, ringing = null, closedUtcMs = null)
 }
 
+private fun Occurrence.withLocal(event: LockedEvent): Occurrence = when (event) {
+    is LockedEvent.RingStarted -> withRing(event)
+    is LockedEvent.Closed -> withEnd(event)
+    is LockedEvent.Reopened -> reopened(event)
+    is LockedEvent.Snoozed, is LockedEvent.Stopped -> this
+}
+
+private fun Occurrence.reopened(event: LockedEvent.Reopened): Occurrence {
+    val isOver = phase == Phase.RINGING || phase in LockedEvent.Closed.PHASES
+    if (!isOver || event.planRevision != planRevision || event.round != round) return this
+    return copy(phase = if (round > 0) Phase.SNOOZED else Phase.PENDING_ARM, ringing = null, closedUtcMs = null)
+}
+
 private fun Occurrence.withRing(event: LockedEvent.RingStarted): Occurrence {
     if (!isWaiting || event.planRevision != planRevision || event.round != round) return this
-    return copy(phase = Phase.RINGING, ringing = Ringing(event.started), armFailure = null)
+    return copy(phase = Phase.RINGING, ringing = Ringing(event.started), armFailure = null, closedUtcMs = null)
 }
 
 private fun Occurrence.withEnd(event: LockedEvent.Closed): Occurrence {

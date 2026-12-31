@@ -34,8 +34,9 @@ object SystemEvents {
     fun ofTrigger(uri: String?): SystemEvent? {
         val key = uri?.let(TriggerUri::parse) ?: return null
         val input = when (key.purpose) {
-            // Replays pending effects, among them a sound that had to wait for an exact alarm.
-            TriggerPurpose.CHECK -> Input.Reconcile(ReconcileReason.PERIODIC)
+            // Starts a sound that had to wait for an exact alarm. PERIODIC would also forget old outcomes,
+            // which is unsafe right after a boot, when the clock may still be wrong.
+            TriggerPurpose.CHECK -> Input.Reconcile(ReconcileReason.PROCESS_RESTART)
             TriggerPurpose.RING, TriggerPurpose.DAWN -> Input.TimerFired(key)
         }
         return SystemEvent(input, WakeSource.EXACT_ALARM)

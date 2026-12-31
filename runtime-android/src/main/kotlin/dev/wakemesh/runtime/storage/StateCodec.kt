@@ -74,6 +74,8 @@ internal object StateCodec {
         }
         long(value.effectiveFromUtcMs)
         optional(value.materializedOn, ::date)
+        long(value.authoredUtcMs)
+        long(value.lastGeneration)
     }
 
     fun decodeAlarm(bytes: ByteArray): AlarmRecord = decode(bytes) {
@@ -86,6 +88,8 @@ internal object StateCodec {
             skips = list { date() to SkipMark(long(), bool()) }.toMap(),
             effectiveFromUtcMs = long(),
             materializedOn = optional(::date),
+            authoredUtcMs = long(),
+            lastGeneration = long(),
         )
     }
 
@@ -111,6 +115,7 @@ internal object StateCodec {
             list(delivery.unconfirmed) { text(it.value) }
         }
         optional(value.closedUtcMs, ::long)
+        optional(value.snoozedAt, ::time)
     }
 
     fun decodeOccurrence(bytes: ByteArray): Occurrence = decode(bytes) {
@@ -130,6 +135,7 @@ internal object StateCodec {
             dismissal = optional { Dismissal(deviceId(), MessageId(text())) },
             delivery = optional { Delivery(MessageId(text()), list(::deviceId).toSet()) },
             closedUtcMs = optional(::long),
+            snoozedAt = optional(::time),
         )
     }
 

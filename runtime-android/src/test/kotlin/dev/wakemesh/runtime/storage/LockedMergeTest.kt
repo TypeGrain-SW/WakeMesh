@@ -31,7 +31,7 @@ class LockedMergeTest {
     private val stop = LockedEvent.Stopped(today, 42, MessageId("x1"), base + 60_000)
 
     private fun snoozed(round: Int, resume: Long, message: String, revision: Long = 42) =
-        LockedEvent.Snoozed(today, revision, SnoozeVector(round, resume, B, MessageId(message)), resume - 600_000)
+        LockedEvent.Snoozed(today, revision, SnoozeVector(round, resume, B, MessageId(message)), TimeSample(resume - 600_000, 1, "boot-2"))
 
     private fun merge(vararg events: LockedEvent, state: State = planned) = LockedMerge.merge(state, events.toList())
 
@@ -94,6 +94,31 @@ class LockedMergeTest {
     fun `an outcome of an old round does not end a newer one`() {
         val merged = merge(ring, LockedEvent.Closed(today, 42, 0, Phase.TIMED_OUT, base + 600_000), snooze)
         assertEquals(Phase.SNOOZED, merged.today().phase)
+    }
+
+    /** After a full discharge the clock may be wrong until the network corrects it. */
+    @Test
+    fun `a false end of the locked period does not cancel the real ring`() {
+        val missed = LockedEvent.Closed(today, 42, 0, Phase.MISSED, base + 86_400_000)
+        val reopened = LockedEvent.Reopened(today, 42, 0)
+        assertEquals(Phase.PENDING_ARM, merge(missed, reopened).today().phase)
+        val ringing = merge(missed, reopened, ring)
+        assertEquals(Phase.RINGING, ringing.today().phase)
+        assertEquals(ringing, merge(missed, reopened, ring, state = ringing))
+    }
+
+    @Test
+    fun `the journal records every local change of the engine`() {
+        val clock = FakeClock(base + 86_400_000).also { it.reboot() }
+        val engine = WakeEngine()
+        val plan = DirectBootPlan.of(StoredState(planned, 1), evening).toState()
+        val boot = Input.Reconcile(ReconcileReason.BOOT)
+        val wrong = engine.reduce(plan, boot, clock.now()).state
+        assertEquals(Phase.MISSED, wrong.today().phase)
+        clock.utcMs = base - 60_000
+        val corrected = engine.reduce(wrong, Input.Reconcile(ReconcileReason.TIME_SET), clock.now()).state
+        val journal = LockedJournal.between(plan, wrong) + LockedJournal.between(wrong, corrected)
+        assertEquals(Phase.PENDING_ARM, LockedMerge.merge(plan, journal).today().phase)
     }
 
     @Test

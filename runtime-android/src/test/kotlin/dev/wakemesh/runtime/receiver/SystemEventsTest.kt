@@ -38,7 +38,7 @@ class SystemEventsTest {
     fun `timers carry their key and a check only reconciles`() {
         assertEquals(SystemEvent(Input.TimerFired(key), WakeSource.EXACT_ALARM), SystemEvents.ofTrigger(key.toUri()))
         assertEquals(
-            SystemEvent(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.EXACT_ALARM),
+            SystemEvent(Input.Reconcile(ReconcileReason.PROCESS_RESTART), WakeSource.EXACT_ALARM),
             SystemEvents.ofTrigger(key.copy(purpose = TriggerPurpose.CHECK).toUri()),
         )
         assertNull(SystemEvents.ofTrigger(null))
