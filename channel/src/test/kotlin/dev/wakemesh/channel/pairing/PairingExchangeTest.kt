@@ -15,6 +15,7 @@ import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.v1.PairingClaim
 import dev.wakemesh.protocol.v1.PairingMessage
 import dev.wakemesh.protocol.v1.PairingOffer
+import dev.wakemesh.protocol.v1.PairingRefused
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
@@ -344,6 +345,24 @@ class PairingExchangeTest {
             assertEquals(PairingFailure.INVALID.name, it.next().refused.reason)
             it.assertStillOpen()
             assertEquals(PairingFailure.INVALID, failureOf { served.result() })
+        }
+    }
+
+    /** Otherwise both sides would wait for each other. */
+    @Test
+    fun `whoever hears a refusal hangs up at once`() {
+        val served = serve()
+        connect(thief).use {
+            val refusal = PairingMessage.newBuilder().setRefused(PairingRefused.newBuilder().setReason("DECLINED")).build().toByteArray()
+            DataOutputStream(it.socket.outputStream).run {
+                writeInt(refusal.size)
+                write(refusal)
+            }
+            assertEquals(PairingFailure.DECLINED, failureOf { served.result() })
+            it.socket.soTimeout = 500
+            // The end of the stream or a reset connection, but no silence and no second refusal.
+            val read = runCatching { it.socket.inputStream.read() }
+            assertTrue(read.getOrDefault(-1) == -1 && read.exceptionOrNull() !is SocketTimeoutException, "$read")
         }
     }
 
