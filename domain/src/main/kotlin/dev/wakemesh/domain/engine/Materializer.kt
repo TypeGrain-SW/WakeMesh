@@ -21,7 +21,7 @@ internal fun Reduction.materialize(stored: AlarmRecord) {
     val existing = occurrencesOf(record.alarmId)
     val hadMismatch = existing.any { it.tzMismatch }
     for (occurrence in existing) {
-        if (!occurrence.isStarted(now.utcMs) && occurrence.id.date !in planned) {
+        if (!occurrence.isStarted(now.utcMs) && occurrence.id.date !in planned && !startedForAuthor(record, occurrence)) {
             release(occurrence)
             remove(occurrence.id)
             record = record.copy(lastGeneration = maxOf(record.lastGeneration, occurrence.generation))
@@ -133,16 +133,26 @@ internal fun Reduction.plannedDates(record: AlarmRecord): Map<LocalDate, Long> {
     return if (next == null) horizon else horizon + (next.date to base(next.date))
 }
 
+/** The author left out a date that had already started there: a slower clock must not cancel it here. */
+private fun startedForAuthor(record: AlarmRecord, occurrence: Occurrence): Boolean =
+    occurrence.phase != Phase.SKIPPED && !record.isSkipped(occurrence.id.date) && occurrence.baseUtcMs <= record.authoredUtcMs
+
 private fun Reduction.syncDate(record: AlarmRecord, spec: AlarmSpec, date: LocalDate, baseUtcMs: Long) {
     val id = OccurrenceId(spec.alarmId, date)
     val old = state.occurrences[id]
-    if (old != null && old.isStarted(now.utcMs)) return
     val skipped = record.isSkipped(date)
+    // A cancelled Skip may become known after T: the own ring or the end of a snooze may still be ahead.
+    val restored = old?.phase == Phase.SKIPPED && !skipped
+    if (old != null && old.isStarted(now.utcMs) && !restored) return
     val unchanged = old != null && old.planRevision == spec.revision && old.baseUtcMs == baseUtcMs &&
         (old.phase == Phase.SKIPPED) == skipped
     if (unchanged) return
     if (old != null) release(old)
-    put(newOccurrence(record, spec, date, baseUtcMs, old))
+    val next = newOccurrence(record, spec, date, baseUtcMs, old)
+    put(next)
+    // A Snooze learned during the Skip belongs to this ring, unless the author has moved the date since.
+    val snooze = old?.snooze?.takeIf { restored && spec.movedRevision <= old.planRevision }
+    if (snooze != null) mergeSnooze(next, snooze)
 }
 
 /** Round 0 of [date] by the current plan. Of [old] only the versions and the open delivery are kept. */

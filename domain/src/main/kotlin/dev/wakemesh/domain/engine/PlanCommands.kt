@@ -11,6 +11,7 @@ import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
+import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.SkipMark
@@ -70,7 +71,8 @@ internal fun Reduction.delete(input: Input.DeleteAlarm): Reply {
         if (input.revision == existing.revision) return conflict(input.origin, input.revision)
     }
     // The tombstone is stored even for an unknown alarm: a late older UPSERT must not create it.
-    val tombstone = AlarmRecord(input.alarmId, senderOf(input.origin), input.revision, spec = null)
+    val authored = authoredAt(input.origin)
+    val tombstone = AlarmRecord(input.alarmId, senderOf(input.origin), input.revision, spec = null, authoredUtcMs = authored)
     put(tombstone)
     materialize(tombstone)
     if (input.origin is Origin.Local) {
@@ -97,10 +99,13 @@ internal fun Reduction.skip(input: Input.SkipOccurrence): Reply {
         return if (local) rejected(Reason.INVALID_PLAN) else failed(Reason.UNKNOWN_PLAN)
     }
     val base = record.stamps[id.date] ?: AlarmCalendar.baseUtcMs(spec, id.date)
+    // Sent in time by the author's clock: either ours is fast or the message is late.
+    val sentInTime = input.origin is Origin.Remote && input.origin.sentUtcMs < base
+    // A late cancellation can only add a ring, so it is not refused.
+    val restores = !input.skip && sentInTime && state.occurrences[id]?.phase == Phase.SKIPPED
     // Only a future date may be skipped: a late Skip never silences a started occurrence.
-    if (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true) {
-        // Sent in time by the author's clock: either ours is fast or the message is late. Not a final answer.
-        val sentInTime = input.origin is Origin.Remote && input.origin.sentUtcMs < base
+    if (!restores && (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true)) {
+        // Not a final answer: the clock may be corrected.
         return if (sentInTime) failed(Reason.CLOCK_SKEW) else rejected(Reason.INVALID_STATE)
     }
 
