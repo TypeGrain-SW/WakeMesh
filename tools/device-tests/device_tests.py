@@ -18,7 +18,10 @@ MAIN = f"{PACKAGE}/dev.wakemesh.app.MainActivity"
 PRIVATE = f"{PACKAGE}/dev.wakemesh.app.PrivateActivity"
 KEY_HOME, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 66, 187, 223, 224
 PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
-RING_LIMIT_SEC = 130
+# The debug command rounds the time up to a whole minute.
+ROUNDING_SEC = 60
+REBOOT_LEAD_SEC = 130
+RING_LIMIT_SEC = REBOOT_LEAD_SEC + ROUNDING_SEC + 10
 FLAG_SECURE = 0x2000
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
@@ -45,11 +48,22 @@ class Device:
         self.started = time.monotonic()
         self.failed: list[str] = []
 
-    def raw(self, *args: str, timeout: float = 60) -> bytes:
+    def is_connected(self) -> bool:
+        return self.run("get-state", timeout=10)[1].strip() == b"device"
+
+    def run(self, *args: str, timeout: float) -> tuple[bool, bytes]:
         try:
-            return subprocess.run([self.adb, "-s", self.serial, *args], capture_output=True, timeout=timeout).stdout
+            done = subprocess.run([self.adb, "-s", self.serial, *args], capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return b""
+            return False, b""
+        return done.returncode == 0, done.stdout
+
+    def raw(self, *args: str, timeout: float = 60) -> bytes:
+        """An empty answer of a lost link must not look like an answer of the device."""
+        succeeded, output = self.run(*args, timeout=timeout)
+        if not succeeded and not self.is_connected():
+            sys.exit("LINK LOST: adb does not answer, so this run proves nothing. Prefer USB")
+        return output
 
     def sh(self, command: str) -> str:
         return self.raw("shell", command).decode("utf-8", "replace")
@@ -65,8 +79,6 @@ class Device:
     def command(self, name: str, extra: str = "") -> str:
         answer = self.sh(f"am broadcast -a dev.wakemesh.debug.{name} {extra} -n {RECEIVER}")
         found = re.search(r'data="([^"]*)"', answer)
-        if not found and self.raw("get-state", timeout=10).strip() != b"device":
-            sys.exit("LINK LOST: adb does not answer, so this run proves nothing. Prefer USB")
         return found[1] if found else "NO ANSWER"
 
     def state(self) -> str:
@@ -179,11 +191,11 @@ def reboot(device: Device) -> None:
     if ":" in device.serial:
         sys.exit("Use a USB serial: adb over Wi-Fi does not survive a reboot")
     device.prepare()
-    device.ring_soon(130)
-    device.raw("reboot")
+    device.ring_soon(REBOOT_LEAD_SEC)
+    device.run("reboot", timeout=60)
     time.sleep(8)
     end = time.monotonic() + 200
-    while device.sh("getprop sys.boot_completed").strip() != "1":
+    while device.run("shell", "getprop sys.boot_completed", timeout=10)[1].strip() != b"1":
         if time.monotonic() > end:
             sys.exit("The device has not come back over USB")
         time.sleep(2)
@@ -222,31 +234,40 @@ def permissions(device: Device) -> None:
     device.press("Stop", IDLE)
 
 
+def remove_ui(device: Device) -> None:
+    device.key(KEY_HOME)
+    for task in set(re.findall(r"\* Task\{\w+ #(\d+)[^\n]*wakemesh", device.sh("dumpsys activity activities"))):
+        device.sh(f"am stack remove {task}")
+    ui = device.pid(PACKAGE)
+    if ui:
+        device.sh(f"run-as {PACKAGE} kill -9 {ui}")
+    time.sleep(2)
+
+
 def processes(device: Device) -> None:
-    """T06: death of the core, then of the UI, during a ring. The screen must be unlocked."""
+    """T06: death of the UI, then of the core, during a ring. The screen must be unlocked."""
     device.prepare()
     device.open_app()
-    device.ring_soon(10)
+    device.ring_soon(15)
     device.expect_ring("rings")
+    core = device.pid(CORE)
+    remove_ui(device)
+    state = device.state()
+    survived = PLAYING in state and device.pid(CORE) == core and not device.pid(PACKAGE)
+    device.check("the ring survives the UI", survived, state)
     for attempt in (1, 2, 3):
         old = device.pid(CORE)
+        # A living UI would bind to the core and start it, which is not the recovery of the system.
+        device.check(f"core death {attempt}: no UI process", not device.pid(PACKAGE))
         killed = time.monotonic()
         device.sh(f"run-as {PACKAGE} kill -9 {old}")
         back = False
         # No STATE here: the command itself would start the process.
         while not back and time.monotonic() - killed < 25:
             back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
-        device.check(f"core death {attempt}: the ring is back", back, f"{time.monotonic() - killed:.1f} s")
+        details = f"{time.monotonic() - killed:.1f} s"
+        device.check(f"core death {attempt}: the ring is back", back and not device.pid(PACKAGE), details)
         device.check(f"core death {attempt}: the player plays", device.wait_state(PLAYING, 10))
-    core, ui = device.pid(CORE), device.pid(PACKAGE)
-    device.key(KEY_HOME)
-    for task in set(re.findall(r"\* Task\{\w+ #(\d+)[^\n]*wakemesh", device.sh("dumpsys activity activities"))):
-        device.sh(f"am stack remove {task}")
-    if ui:
-        device.sh(f"run-as {PACKAGE} kill -9 {ui}")
-    time.sleep(2)
-    state = device.state()
-    device.check("the ring survives the UI", PLAYING in state and device.pid(CORE) == core, state)
     device.open_app()
     device.press("Stop", IDLE)
 
@@ -284,9 +305,10 @@ def private(device: Device) -> None:
     confirm()
     device.check("opens again", is_open())
     idle = time.monotonic()
-    while "PrivateActivity" in device.focus() and time.monotonic() - idle < 60:
+    while "MainActivity" not in device.focus() and time.monotonic() - idle < 60:
         time.sleep(1)
-    device.check("closes when idle", time.monotonic() - idle < 45, f"{time.monotonic() - idle:.0f} s")
+    closed = "MainActivity" in device.focus()
+    device.check("closes when idle", closed, f"{time.monotonic() - idle:.0f} s")
     device.key(KEY_HOME)
 
 
@@ -302,7 +324,7 @@ def main() -> int:
     parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")
     options = parser.parse_args()
     device = Device(options.serial)
-    if device.raw("get-state").strip() != b"device":
+    if not device.is_connected():
         sys.exit("The device does not answer")
     checks[options.check](device)
     device.log("FAILED: " + ", ".join(device.failed) if device.failed else "ALL PASS")

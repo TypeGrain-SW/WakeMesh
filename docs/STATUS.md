@@ -24,7 +24,7 @@
 | Этап | Зависит от | Статус | Доказательства / блокер |
 |---|---|---|---|
 | M0 | — | PASS | A00–A02 приняты. Пробелы стенда: docs/hardware/risks.md. CI на GitHub: c5b135a, обе части PASS (run 52883414776) |
-| M1 | M0 | VERIFYING | [Отчёт с планшета](verification/M01/2026-12-31-tablet.md). Обязательно до PASS: слышимый звук ([#2](https://github.com/TypeGrain-SW/WakeMesh/issues/2)) и резерв питания ([#3](https://github.com/TypeGrain-SW/WakeMesh/issues/3)), оба ждут владельца |
+| M1 | M0 | VERIFYING | [Отчёт с планшета](verification/M01/2026-12-31-tablet.md). Обязательно до PASS: слышимый звук ([#2](https://github.com/TypeGrain-SW/WakeMesh/issues/2)) и резерв питания ([#3](https://github.com/TypeGrain-SW/WakeMesh/issues/3)), оба ждут владельца. Без владельца: запасной таймер на случай гибели Core ([#9](https://github.com/TypeGrain-SW/WakeMesh/issues/9)) |
 | M2 | M1 | PENDING | |
 | M3 | M2 | PENDING | Семь реальных ночей |
 | M4 | M3 | PENDING | |
