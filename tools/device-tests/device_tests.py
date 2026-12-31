@@ -27,6 +27,8 @@ FLAG_SECURE = 0x2000
 CORE_DEATHS = 5
 # The watchdog period is 15 s, the rest is the start of the process and the polling.
 RETURN_LIMIT_SEC = 20
+# The app shows the notification again every 8 s.
+SHOWN_AGAIN_SEC = 12
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
 
@@ -140,6 +142,11 @@ class Device:
 
     def texts(self) -> list[str]:
         return re.findall(r'(?:text|content-desc)="([^"]+)"', self.screen())
+
+    def offers(self, *words: str) -> bool:
+        """The button of the snooze also tells its length."""
+        texts = self.texts()
+        return all(any(text.startswith(word) for text in texts) for word in words)
 
     def tap(self, word: str) -> bool:
         bounds = r'[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
@@ -277,22 +284,25 @@ def processes(device: Device) -> None:
 
 
 def unlocked(device: Device) -> None:
-    """One touch on the ring notification over the launcher shows Stop and Snooze. The screen must be unlocked."""
+    """The ring notification over the launcher stays within reach and opens Stop and Snooze. The screen must be unlocked."""
     device.prepare()
     device.key(KEY_WAKE)
     device.key(KEY_HOME)
     device.check("the screen is unlocked", not device.is_locked())
     device.ring_soon(15)
     device.expect_ring("rings")
-    if not {"Stop", "Snooze"} <= set(device.texts()):
-        # The notification of One UI is not in the dump of the active window, so the touch goes to its place.
+    if not device.offers("Stop", "Snooze"):
+        # One UI takes the small notification away after about 5 s, so it must come back by itself.
+        time.sleep(10)
+        # It is not in the dump of the active window, so the touches go to its place.
         bar = re.search(r"StatusBar\}:.*?frame=\[0,0\]\[(\d+),(\d+)\]", device.sh("dumpsys window windows"), re.S)
         device.check("the status bar is found", bar is not None)
-        if bar:
+        end = time.monotonic() + SHOWN_AGAIN_SEC
+        while bar and "RingActivity" not in device.focus() and time.monotonic() < end:
             device.sh(f"input tap {int(bar[1]) // 2} {int(bar[2]) * 2}")
-            time.sleep(2)
-    shown = {"Stop", "Snooze"} <= set(device.texts())
-    device.check("Stop and Snooze after one touch", shown, device.focus())
+            time.sleep(1)
+    shown = device.offers("Stop", "Snooze")
+    device.check("Stop and Snooze by a touch on the notification", shown, device.focus())
     if not shown:
         device.open_app()
     device.press("Stop", IDLE)

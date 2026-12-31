@@ -1,6 +1,8 @@
 package dev.wakemesh.runtime.core
 
+import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
@@ -27,11 +30,22 @@ internal class AndroidPlatform(private val context: Context) {
     private val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
     private val users = checkNotNull(context.getSystemService(UserManager::class.java))
+    private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
+    private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
+    private val activities = checkNotNull(context.getSystemService(ActivityManager::class.java))
     val bootId = "boot-${Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)}"
 
     fun now() = TimeSample(System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId)
 
     fun isUnlocked(): Boolean = users.isUserUnlocked
+
+    /** The screen is on and unlocked, and no screen of this application is in front. */
+    fun isOtherAppInFront(): Boolean {
+        if (!power.isInteractive || keyguard.isKeyguardLocked) return false
+        // The system lists only the processes of this application here.
+        val screens = activities.runningAppProcesses.orEmpty().filter { it.processName == context.packageName }
+        return screens.none { it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND }
+    }
 
     fun facts(): PlatformFacts {
         // A null receiver only reads the sticky broadcast.
