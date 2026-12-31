@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.EcdsaP256Verifier
 import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.OpenResult
@@ -16,10 +17,17 @@ import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.AckReason
+import dev.wakemesh.protocol.AckResult
 import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.Kind
+import dev.wakemesh.protocol.MembershipOrder
+import dev.wakemesh.protocol.MembershipResult
+import dev.wakemesh.protocol.MembershipTrust
+import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
+import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.Outbox
@@ -92,6 +100,13 @@ internal interface DeliveryHost {
     /** See [DeliveryNode.apply]. */
     suspend fun apply(inputs: List<Input>): List<Reply>
 
+    /**
+     * Saves a newer composition and puts it in force. It was checked with [trust] and has this node in it.
+     *
+     * @throws StorageException when nothing was saved
+     */
+    suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust)
+
     /** Runs [work] in the serial handler, unless the storage was opened again in the meantime. */
     fun later(delayMs: Long, work: suspend () -> Unit)
 }
@@ -113,7 +128,17 @@ internal class NodeDelivery(
 
     suspend fun requestSnapshot(peer: DeviceId) = messenger.sync.request(peer, "revision-conflict")
 
-    suspend fun onLinkUp(peer: DeviceId) = messenger.onLinkUp(peer)
+    /** The composition goes first: a peer with an older one could not use anything else. */
+    suspend fun onLinkUp(peer: DeviceId) {
+        sendGroup(peer)
+        messenger.onLinkUp(peer)
+    }
+
+    /** Tells the connected members at once and sends again what waited for the new composition. */
+    suspend fun onGroupChanged() {
+        messenger.sweep()
+        (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
+    }
 
     suspend fun sweep() = messenger.sweep()
 
@@ -126,12 +151,26 @@ internal class NodeDelivery(
         when (val result = protection.opener.open(frame, protection.composition, utcMs)) {
             is OpenResult.Accepted -> {
                 val envelope = result.message.envelope
-                if (envelope.senderId == peer.value) messenger.onMessage(result.message, envelope.messageId) else refused("foreign frame")
+                val payload = result.message.payload
+                when {
+                    envelope.senderId != peer.value -> refused("foreign frame")
+                    payload is Payload.Membership -> onGroup(peer, MessageId(envelope.messageId), payload.message, protection.composition)
+                    else -> messenger.onMessage(result.message, envelope.messageId)
+                }
             }
-            // Changes of the composition are not exchanged yet.
-            is OpenResult.ExchangeOnly -> refused("another epoch")
+            is OpenResult.ExchangeOnly -> {
+                val envelope = result.message.envelope
+                val payload = result.message.payload
+                when {
+                    envelope.senderId != peer.value -> refused("foreign frame")
+                    payload is Payload.Membership -> onGroup(peer, MessageId(envelope.messageId), payload.message, protection.composition)
+                    // An answer in another epoch confirms nothing. The composition of the peer comes with it.
+                    else -> Unit
+                }
+            }
             is OpenResult.Refused ->
                 if (result.senderId == peer.value) {
+                    if (result.reason == AckReason.WRONG_EPOCH) sendGroup(peer)
                     messenger.onRefused(peer, MessageId(result.messageId), result.kind, result.reason, result.messageId)
                 } else {
                     refused("foreign frame")
@@ -142,6 +181,49 @@ internal class NodeDelivery(
                 if (error != null && result.senderId == peer.value) messenger.onInvalid(peer, error, error.messageId.orEmpty())
             }
         }
+    }
+
+    /** Trusted because of the signature of the owner on the document, whoever has passed it on (ADR-003). */
+    private suspend fun onGroup(peer: DeviceId, id: MessageId, message: Membership, current: VerifiedMembership) {
+        val trust = current.nextTrust
+        val received = when (val result = VerifiedMembership.verify(message, trust, EcdsaP256Verifier)) {
+            is MembershipResult.Verified -> result.membership
+            is MembershipResult.Rejected -> {
+                refused("composition ${result.error.code}")
+                return messenger.answer(peer, id, AckResult.REJECTED, result.error.ackReason ?: AckReason.FORBIDDEN)
+            }
+        }
+        when (received.orderAfter(current)) {
+            MembershipOrder.NEWER -> {
+                // Not in it, or another device has the place of this one. What a removed node does is not decided here.
+                if (received.self() != current.self()) return refused("a composition without this node")
+                host.changeGroup(received, trust)
+                messenger.answer(peer, id, AckResult.APPLIED)
+            }
+            MembershipOrder.SAME -> messenger.answer(peer, id, AckResult.APPLIED)
+            MembershipOrder.OLDER -> {
+                messenger.answer(peer, id, AckResult.STALE)
+                sendGroup(peer)
+            }
+            MembershipOrder.CONFLICT -> {
+                refused("two compositions with one epoch")
+                messenger.answer(peer, id, AckResult.REJECTED, AckReason.INVALID_STATE)
+            }
+        }
+    }
+
+    /** Only the keys: the owner may change the role and the rights. */
+    private fun VerifiedMembership.self() =
+        document.membersList.firstOrNull { it.deviceId == state.self.value }?.let { Triple(it.tlsKey, it.signKey, it.hpkeKey) }
+
+    /** Not repeated: a message that meets another epoch brings the compositions together again. */
+    private fun sendGroup(peer: DeviceId) {
+        val composition = protection()?.composition ?: return
+        // Long, because the clock of the peer may be wrong and a composition does not get old.
+        val message = QueuedMessage(
+            MessageKey(newId(), peer), Payload.Membership(composition.message), utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "group",
+        )
+        encode(message, composition.document.epoch)?.let { parts.transport.send(peer, it) }
     }
 
     private fun refused(why: String) = parts.log("Frame refused: $why")

@@ -11,6 +11,11 @@ import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.AckReason
+import dev.wakemesh.protocol.AckResult
+import dev.wakemesh.protocol.DecodeResult
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.v1.Envelope
 import java.time.LocalDate
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -79,5 +84,21 @@ class MessengerTest {
         run { messenger.enqueue(armed("a", round = 0), "test") }
 
         assertEquals(first, node.stored)
+    }
+
+    @Test
+    fun `a message that met another epoch waits for the next attempt, a refused one does not`() {
+        run { messenger.enqueue(armed("a", round = 0), "test") }
+        answer(AckReason.WRONG_EPOCH)
+        assertEquals(1, node.stored.size)
+        answer(AckReason.FORBIDDEN)
+        assertEquals(0, node.stored.size)
+    }
+
+    private fun answer(reason: AckReason) {
+        val envelope = Envelope.newBuilder().setSenderId(PHONE.value).setRecipientId(BEDROOM.value).setMessageId("answer")
+            .setMembershipEpoch(1).setSentUtcMs(node.utcMs).setExpiresUtcMs(node.utcMs + 60_000).build()
+        val ack = Payload.Ack(ack(MessageId("a"), AckResult.REJECTED, reason))
+        run { messenger.onMessage(DecodeResult.Decoded(envelope, ack), "test") }
     }
 }

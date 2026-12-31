@@ -197,6 +197,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val result = ack.originalResult()
         val kind = entry.payload.kind
         if (result == ResultCode.FAILED) return
+        // The compositions are being brought together. The next attempt has the epoch in force by then (ADR-004).
+        if (ack.reason == AckReason.WRONG_EPOCH.name) return
         // By our clock the action is still valid, so the clock of the peer is wrong: it may be corrected.
         if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return
         if (DeliveryPolicy.isAction(kind)) node.apply(listOf(Input.PeerAck(origin, key.messageId, result)), "ack", corr)
@@ -208,6 +210,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     }
 
     private fun needsResync(kind: Kind) = DeliveryPolicy.isAction(kind) || DeliveryPolicy.isSchedule(kind)
+
+    /** For a message that the node handles itself. */
+    fun answer(to: DeviceId, id: MessageId, result: AckResult, reason: AckReason? = null) =
+        reply(to, Payload.Ack(ack(id, result, reason)), id.value)
 
     private fun reply(to: DeviceId, payload: Payload, corr: String) {
         if (!node.isConnected(to)) return

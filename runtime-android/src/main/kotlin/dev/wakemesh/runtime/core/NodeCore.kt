@@ -217,7 +217,8 @@ class NodeCore(
 
     /**
      * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
-     * in one step. The caller has already asked the owner.
+     * in one step. The caller has already asked the owner. Nothing happens when this very composition is in force:
+     * during a repeated pairing it may also come over the permanent connection, and first.
      *
      * @throws StorageException when nothing was saved
      * @throws IllegalArgumentException when this node is not a member, the composition is not newer or [trust] is wrong
@@ -225,6 +226,11 @@ class NodeCore(
     suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust): Unit = serial {
         val runtime = runtime(WakeSource.SYSTEM)
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
+        val current = runtime.stored.group?.verified()
+        if (current?.message?.document != membership.message.document) putInForce(runtime, membership, trust)
+    }
+
+    private suspend fun putInForce(runtime: NodeRuntime, membership: VerifiedMembership, trust: MembershipTrust) {
         val state = runtime.stored.state
         val household = membership.toHousehold()
         require(state.self in household.members) { "this node is not a member" }
@@ -234,7 +240,7 @@ class NodeCore(
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
         runtime.commit(transition.state, mustPersist = true, group)
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
-        runtime.delivery?.sweep()
+        runtime.delivery?.onGroupChanged()
     }
 
     private fun admit(caller: Caller, sessionId: String, command: LocalCommand, state: State): Admission =
@@ -420,6 +426,8 @@ class NodeCore(
             if (!runtime.isSaved) throw StorageException("Not saved, so not confirmed")
             return replies
         }
+
+        override suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) = putInForce(runtime, membership, trust)
 
         /** The timers and messages of other inputs must not delay a Stop. A sound that starts here stops after it. */
         private fun silenceFirst(effects: List<Effect>): List<Effect> {
