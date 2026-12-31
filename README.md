@@ -12,7 +12,7 @@
 
 ## Сборка
 
-Нужен JDK 17+. Для Android-модулей нужны Android SDK с platform 37.0 и путь к нему в `ANDROID_HOME` или `local.properties`. В Windows используйте `gradlew.bat`.
+Нужен JDK 17+. Для Android-модулей нужны Android SDK с platform 37.1 и путь к нему в `ANDROID_HOME` или `local.properties`. В Windows используйте `gradlew.bat`.
 
 ```bash
 # JVM-модули и симулятор, Android SDK не нужен
