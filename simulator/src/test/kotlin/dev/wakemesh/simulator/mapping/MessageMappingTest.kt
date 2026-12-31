@@ -49,7 +49,7 @@ class MessageMappingTest {
         val spec = alarmSpec(Step.SetAlarm(42, "07:00"))
         val stamps = listOf(
             OccurrenceStamp(id.date, base, skipped = true),
-            OccurrenceStamp(id.date.plusDays(1), base + 86_400_000, skipped = false, skipRevision = 43),
+            OccurrenceStamp(id.date.plusDays(3), base + 3 * 86_400_000L, skipped = false, skipRevision = 43),
         )
 
         val (bytes, payload) = transfer(Outbound.Upsert(spec, stamps))
