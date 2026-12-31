@@ -11,6 +11,7 @@ import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.PinnedTls
 import dev.wakemesh.channel.SealResult
 import dev.wakemesh.protocol.EncodeResult
 import dev.wakemesh.protocol.EnvelopeHeader
@@ -27,9 +28,16 @@ import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.protocol.v1.MembershipDocument
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.Signature
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -146,8 +154,8 @@ class NodeKeyStoreTest {
     @Test
     fun privateKeysStayInTheKeystoreAndNeedNobody() {
         val keys = stationStore.create()
-        assertNull(keys.tlsKey.encoded)
-        val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(keys.tlsKey, KeyInfo::class.java)
+        assertNull(keys.tls.privateKey.encoded)
+        val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(keys.tls.privateKey, KeyInfo::class.java)
         assertFalse(info.isUserAuthenticationRequired)
         // Neither key is readable in the file.
         val stored = File(directory, "station/hpke").readBytes()
@@ -155,19 +163,61 @@ class NodeKeyStoreTest {
         assertThrowsSecurity { HpkeKeys.unwrap(stored, PlainWrapper, ByteArray(0)) }
     }
 
+    @Test
+    fun twoStoredIdentitiesConnectWithTls() {
+        val phone = phoneStore.create()
+        val station = stationStore.create()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                fun plain() = Socket(listener.inetAddress, listener.localPort).apply { soTimeout = 5_000 }
+                fun accept(trusted: ByteString) = executor.submit(
+                    Callable {
+                        val tls = PinnedTls(station.tls) { it == trusted }
+                        tls.accept(listener.accept().apply { soTimeout = 5_000 }).run {
+                            socket.use { it.outputStream.write(7) }
+                            tlsKey
+                        }
+                    },
+                )
+                val client = PinnedTls(phone.tls) { it == station.tlsPublicKey }
+
+                val served = accept(phone.tlsPublicKey)
+                client.connect(plain()).socket.use {
+                    assertEquals("TLSv1.3", it.session.protocol)
+                    assertEquals(7, it.inputStream.read())
+                }
+                assertEquals(phone.tlsPublicKey, served.get(10, TimeUnit.SECONDS))
+
+                val refused = accept(station.tlsPublicKey)
+                val read = runCatching { client.connect(plain()).socket.use { it.inputStream.read() } }
+                assertNotEquals(7, read.getOrNull())
+                val failure = runCatching { refused.get(10, TimeUnit.SECONDS) }.exceptionOrNull()
+                assertTrue("$failure", failure?.cause is IOException)
+
+                val another = accept(phone.tlsPublicKey)
+                val wrongStation = PinnedTls(phone.tls) { it == phone.tlsPublicKey }
+                assertTrue(runCatching { wrongStation.connect(plain()) }.exceptionOrNull() is IOException)
+                assertTrue(runCatching { another.get(10, TimeUnit.SECONDS) }.isFailure)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     /** Conscrypt signs the hash of the TLS handshake in this way. */
     @Test
     fun theTlsKeySignsAReadyHash() {
         val keys = stationStore.create()
         val hash = ByteArray(32) { it.toByte() }
-        val signature = Signature.getInstance("NONEwithECDSA").run { initSign(keys.tlsKey); update(hash); sign() }
+        val signature = Signature.getInstance("NONEwithECDSA").run { initSign(keys.tls.privateKey); update(hash); sign() }
         val valid = Signature.getInstance("NONEwithECDSA").run {
-            initVerify(keys.tlsCertificate.publicKey)
+            initVerify(keys.tls.certificate.publicKey)
             update(hash)
             verify(signature)
         }
         assertTrue(valid)
-        assertArrayEquals(keys.tlsPublicKey.toByteArray(), keys.tlsCertificate.publicKey.encoded)
+        assertArrayEquals(keys.tlsPublicKey.toByteArray(), keys.tls.certificate.publicKey.encoded)
     }
 
     private object PlainWrapper : dev.wakemesh.channel.KeyWrapper {

@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import com.google.protobuf.ByteString
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.KeyWrapper
+import dev.wakemesh.channel.TlsIdentity
 import dev.wakemesh.runtime.storage.DurableFile
 import dev.wakemesh.runtime.storage.FileContent
 import dev.wakemesh.runtime.storage.StorageException
@@ -108,8 +109,7 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
     }
 
     private fun identity() = Identity(
-        tlsKey = key("tls"),
-        tlsCertificate = certificate("tls"),
+        tls = TlsIdentity(key("tls"), certificate("tls")),
         signKey = key("sign"),
         signPublic = ByteString.copyFrom(certificate("sign").publicKey.encoded),
     )
@@ -125,18 +125,16 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
 }
 
 private class Identity(
-    val tlsKey: PrivateKey,
-    val tlsCertificate: X509Certificate,
+    val tls: TlsIdentity,
     val signKey: PrivateKey,
     val signPublic: ByteString,
 ) {
     /** Keys of two different creations must not be mixed. Both parts have a fixed length. */
     val binding: ByteArray = "WakeMesh/node-keys/1".encodeToByteArray() + 0 +
-        tlsCertificate.publicKey.encoded + signPublic.toByteArray()
+        tls.certificate.publicKey.encoded + signPublic.toByteArray()
 
     fun with(hpke: HpkeKeys) = NodeKeys(
-        tlsKey = tlsKey,
-        tlsCertificate = tlsCertificate,
+        tls = tls,
         signKey = signPublic,
         signer = { message ->
             Signature.getInstance("SHA256withECDSA").run {
