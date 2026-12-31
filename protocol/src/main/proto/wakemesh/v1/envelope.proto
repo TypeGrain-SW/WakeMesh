@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+// WM/1 conventions (RFC 0001 section 8, ADR-003):
+// - identifiers are canonical lowercase UUIDs, an occurrence is "<alarmId>/<YYYY-MM-DD>";
+// - *_utc_ms are Unix milliseconds, *_sec are seconds, 64-bit values never exceed 2^63-1;
+// - closed value sets travel as upper-case strings and are checked by the validator;
+// - a removed field number must be reserved, a number is never reused.
+
+// Field numbers are fixed by RFC 0001 section 8.
+message Envelope {
+  uint32 major = 1;
+  uint32 minor = 2;
+  string group_id = 3;
+  string sender_id = 4;
+  string recipient_id = 5;
+  string message_id = 6;
+  uint64 membership_epoch = 7;
+  int64 sent_utc_ms = 8;
+  int64 expires_utc_ms = 9;
+  string kind = 10;
+  bytes payload = 11;
+}
+
+// Payload of ACK and ERROR. Field numbers are fixed by RFC 0001 section 8.
+message Ack {
+  string in_reply_to = 1;
+  // APPLIED, DUPLICATE, STALE, REJECTED, FAILED.
+  string result = 2;
+  // Set for REJECTED and FAILED, and for a DUPLICATE of a request that was rejected or failed.
+  string reason = 3;
+  optional int64 armed_utc_ms = 4;
+  uint64 revision = 5;
+}
+
+message ProtocolVersion {
+  uint32 major = 1;
+  // Highest supported minor of this major.
+  uint32 minor = 2;
+}
+
+// Payload of HELLO.
+message Hello {
+  repeated ProtocolVersion supported_versions = 1;
+  repeated string capabilities = 2;
+  // Capabilities the receiver must know, otherwise it answers UNSUPPORTED_VERSION.
+  repeated string required_capabilities = 3;
+  // PHONE, BEDROOM, OFFICE. A role grants no permission.
+  string device_role = 4;
+  uint64 epoch = 5;
+}
