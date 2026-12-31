@@ -68,8 +68,22 @@ class WireCodecTest {
     @Test
     fun `size limit is checked before parsing`() {
         // Zero bytes are malformed protobuf, so MALFORMED would mean the parser was called.
-        assertError(WireErrorCode.TOO_LARGE, null, codec.rejected(ByteArray(Wm1.MAX_FRAME_BYTES + 1)))
-        assertError(WireErrorCode.MALFORMED, null, codec.rejected(ByteArray(Wm1.MAX_FRAME_BYTES)))
+        assertError(WireErrorCode.TOO_LARGE, null, codec.rejected(ByteArray(Wm1.MAX_ENVELOPE_BYTES + 1)))
+        assertError(WireErrorCode.MALFORMED, null, codec.rejected(ByteArray(Wm1.MAX_ENVELOPE_BYTES)))
+    }
+
+    @Test
+    fun `an envelope of the largest size is accepted and one byte more is not`() {
+        fun padded(size: Int): ByteArray {
+            val valid = raw().build().toByteArray()
+            // Field 100 is unknown to WM/1: a tag of two bytes, a length of three and zeros.
+            val rest = size - valid.size - 5
+            val length = byteArrayOf((rest and 0x7f or 0x80).toByte(), (rest shr 7 and 0x7f or 0x80).toByte(), (rest shr 14).toByte())
+            return valid + byteArrayOf(0xa2.toByte(), 0x06) + length + ByteArray(rest)
+        }
+        assertEquals(63_488, Wm1.MAX_ENVELOPE_BYTES)
+        codec.accepted(padded(63_488))
+        assertError(WireErrorCode.TOO_LARGE, null, codec.rejected(padded(63_489)))
     }
 
     @Test
@@ -133,6 +147,23 @@ class WireCodecTest {
         val hello = Payload.Hello(Samples.hello().addRequiredCapabilities("dawn.v2").build())
         val helloFrame = WireCodec(setOf("dawn.v2")).encoded(hello)
         assertError(WireErrorCode.UNSUPPORTED_VERSION, "required_capabilities", codec.rejected(helloFrame))
+    }
+
+    @Test
+    fun `the number of capabilities is limited`() {
+        val names = (1..Wm1.MAX_CAPABILITIES + 1).map { "future.$it" }
+        val knowing = WireCodec(names.toSet())
+        fun hello(required: List<String>, offered: List<String>) =
+            Payload.Hello(Samples.hello().clearCapabilities().addAllCapabilities(offered).addAllRequiredCapabilities(required).build())
+        fun frame(payload: Payload) = Scenario.rawEnvelope(Samples.header, payload).build().toByteArray()
+        fun plan(required: List<String>) =
+            Payload.AlarmUpsert(Scenario.upsert().toBuilder().setSpec(Scenario.spec().addAllRequiredCapabilities(required)).build())
+
+        knowing.accepted(frame(hello(names.dropLast(1), names.dropLast(1))))
+        knowing.accepted(frame(plan(names.dropLast(1))))
+        assertError(WireErrorCode.INVALID_FIELD, "required_capabilities", knowing.rejected(frame(hello(names, emptyList()))))
+        assertError(WireErrorCode.INVALID_FIELD, "capabilities", knowing.rejected(frame(hello(emptyList(), names))))
+        assertError(WireErrorCode.INVALID_FIELD, "spec.required_capabilities", knowing.rejected(frame(plan(names))))
     }
 
     @Test

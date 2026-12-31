@@ -215,7 +215,7 @@ class MembershipTest {
             .setSignature(Scenario.key(0, Wm1.MAX_SIGNATURE_BYTES))
             .build()
         val frame = codec.encoded(Payload.Membership(message))
-        assertTrue(frame.size <= PROTECTED_ENVELOPE_LIMIT, "${frame.size}")
+        assertTrue(frame.size <= Wm1.MAX_ENVELOPE_BYTES, "${frame.size}")
     }
 
     @Test
