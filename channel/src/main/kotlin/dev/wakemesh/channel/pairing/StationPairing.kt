@@ -135,7 +135,7 @@ class StationPairing internal constructor(
         /** Reads from the beginning, so a phone that says no or leaves is noticed while the owner still compares. */
         fun listen(waitMs: Long) {
             val _ = thread(name = "wakemesh-pairing-answer", isDaemon = true) {
-                val result = try {
+                val received = try {
                     Result.success(link.receive(BodyCase.MEMBERSHIP, waitMs).membership)
                 } catch (e: PairingException) {
                     Result.failure(e)
@@ -143,9 +143,16 @@ class StationPairing internal constructor(
                     // Whatever the TLS of the platform throws must not end the process.
                     Result.failure(PairingException(PairingFailure.CONNECTION, e))
                 }
-                answer.complete(result)
                 // After the answer of the owner it is up to confirm() or decline() to end the pairing.
-                if (result.isFailure && isAnswered.compareAndSet(false, true)) {
+                val isEarly = isAnswered.compareAndSet(false, true)
+                // A composition before the owner has agreed would hide that the phone leaves afterwards.
+                val result = if (isEarly && received.isSuccess) {
+                    Result.failure(PairingException(PairingFailure.INVALID))
+                } else {
+                    received
+                }
+                answer.complete(result)
+                if (isEarly) {
                     val _ = runCatching { cancelling(link) { result.getOrThrow() } }
                 }
             }

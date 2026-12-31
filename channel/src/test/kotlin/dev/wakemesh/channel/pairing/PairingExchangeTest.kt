@@ -112,6 +112,11 @@ class PairingExchangeTest {
         }
     }
 
+    private fun PinnedConnection.awaitAccepted() {
+        assertEquals(PairingMessage.BodyCase.STATION, next().bodyCase)
+        assertEquals(PairingMessage.BodyCase.ACCEPTED, next().bodyCase)
+    }
+
     /** The station waits for the peer to hang up: a connection closed too early loses the last message. */
     private fun PinnedConnection.assertStillOpen() {
         socket.soTimeout = 300
@@ -248,6 +253,7 @@ class PairingExchangeTest {
                 ),
             )
             val confirmed = served.result().confirmLater()
+            connection.awaitAccepted()
             send(PairingMessage.newBuilder().setMembership(composition.message))
             assertEquals(PairingFailure.INVALID.name, connection.refusal(), name)
             assertEquals(PairingFailure.INVALID, failureOf { confirmed.result() }, name)
@@ -327,9 +333,9 @@ class PairingExchangeTest {
                 ),
             )
             val confirmed = served.result().confirmLater()
+            connection.awaitAccepted()
             send(PairingMessage.newBuilder().setMembership(owner.found(GROUP, 2, member(station)).message))
-            val answers = List(3) { connection.next().bodyCase }
-            assertEquals(PairingMessage.BodyCase.DONE, answers.last())
+            assertEquals(PairingMessage.BodyCase.DONE, connection.next().bodyCase)
             connection.assertStillOpen()
             // A silent phone does not hold the station for long.
             confirmed.get(5, TimeUnit.SECONDS)
@@ -346,6 +352,30 @@ class PairingExchangeTest {
             it.assertStillOpen()
             assertEquals(PairingFailure.INVALID, failureOf { served.result() })
         }
+    }
+
+    @Test
+    fun `a composition before the owner has agreed is refused`() {
+        val served = serve()
+        connect().use { connection ->
+            val output = DataOutputStream(connection.socket.outputStream)
+            val claim = PairingClaim.newBuilder().setVersion(1).setNonce(ticket.nonce)
+            val offer = PairingOffer.newBuilder().setGroupId(GROUP).setOwnerId(phone.identity.deviceId)
+                .setSignKey(phone.identity.signKey).setRole("BEDROOM")
+            val messages = listOf(
+                PairingMessage.newBuilder().setClaim(claim),
+                PairingMessage.newBuilder().setOffer(offer),
+                PairingMessage.newBuilder().setMembership(owner.found(GROUP, 2, member(station)).message),
+            )
+            for (message in messages) {
+                val bytes = message.build().toByteArray()
+                output.writeInt(bytes.size)
+                output.write(bytes)
+            }
+            assertEquals(PairingFailure.INVALID.name, connection.refusal())
+            assertEquals(PairingFailure.INVALID, failureOf { served.result().confirm(stored::add) })
+        }
+        assertTrue(stored.isEmpty())
     }
 
     /** Otherwise both sides would wait for each other. */
