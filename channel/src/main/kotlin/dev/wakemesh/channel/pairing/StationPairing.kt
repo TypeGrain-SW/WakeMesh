@@ -126,8 +126,10 @@ class StationPairing internal constructor(
 
         private fun exchange(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             step { it.confirmHere(fingerprint, nowMs()) }
+            // Before the answer: the phone may need the rest of the time, and then it must still hear why it is over.
+            val waitMs = remainingMs()
             link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
-            val composition = verified(link.receive(BodyCase.MEMBERSHIP, remainingMs()).membership)
+            val composition = verified(link.receive(BodyCase.MEMBERSHIP, waitMs).membership)
             save(fingerprint) { store(composition) }
             try {
                 link.send(PairingMessage.newBuilder().setDone(PairingDone.getDefaultInstance()).build())

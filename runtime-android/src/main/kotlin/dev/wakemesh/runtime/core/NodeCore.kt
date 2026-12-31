@@ -179,6 +179,13 @@ class NodeCore(
         }
     }
 
+    /** @throws StorageException when the main storage is not open */
+    suspend fun nodeGroup(): NodeGroup = serial {
+        val runtime = runtime(WakeSource.SYSTEM)
+        if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
+        runtime.stored.run { NodeGroup(state.self.value, state.household.membershipEpoch, group) }
+    }
+
     /**
      * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
      * in one step. The caller has already asked the owner.

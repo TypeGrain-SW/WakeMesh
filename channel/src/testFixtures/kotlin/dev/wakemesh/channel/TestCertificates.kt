@@ -7,10 +7,10 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 
-internal const val PASSWORD = "test-only"
+const val PASSWORD = "test-only"
 
 /** The JDK has no public API for certificates, so its own tool makes them. */
-internal fun newKeyStore(vararg algorithm: String = arrayOf("-keyalg", "EC", "-groupname", "secp256r1")): KeyStore {
+fun newKeyStore(vararg algorithm: String = arrayOf("-keyalg", "EC", "-groupname", "secp256r1")): KeyStore {
     val directory = Files.createTempDirectory("wakemesh-tls").toFile()
     try {
         val file = File(directory, "test.p12")
@@ -27,7 +27,7 @@ internal fun newKeyStore(vararg algorithm: String = arrayOf("-keyalg", "EC", "-g
     }
 }
 
-internal val KeyStore.identity
+val KeyStore.identity: TlsIdentity
     get() = TlsIdentity(getKey("tls", PASSWORD.toCharArray()) as PrivateKey, getCertificate("tls") as X509Certificate)
 
-internal val TlsIdentity.key: ByteString get() = ByteString.copyFrom(certificate.publicKey.encoded)
+val TlsIdentity.key: ByteString get() = ByteString.copyFrom(certificate.publicKey.encoded)
