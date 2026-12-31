@@ -83,10 +83,10 @@ class StorageTest {
         assertEquals(alarm().localTime to 0L, record.spec?.localTime to record.spec?.movedRevision)
         assertEquals(42L to 0L, occurrence.dismissal?.planRevision to occurrence.movedRevision)
 
-        val unchanged = RowChanges.between(stored.state, stored.state, 6)
+        val unchanged = RowChanges.between(stored, stored.copy(sequence = 6))
         assertTrue(unchanged.alarms.isEmpty() && unchanged.occurrences.isEmpty())
         val next = record.copy(spec = record.spec?.copy(revision = 43, movedRevision = 43), revision = 43)
-        val changed = RowChanges.between(stored.state, stored.state.copy(alarms = mapOf(next.alarmId to next)), 6)
+        val changed = RowChanges.between(stored, StoredState(stored.state.copy(alarms = mapOf(next.alarmId to next)), 6))
         assertEquals(StateCodec.VERSION, changed.alarms.single().payload.first().toInt())
         assertEquals(next, StateCodec.decodeAlarm(changed.alarms.single().payload))
     }

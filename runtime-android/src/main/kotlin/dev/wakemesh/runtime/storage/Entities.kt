@@ -22,6 +22,16 @@ data class NodeRow(
     }
 }
 
+/** Single row: the signed composition as it was received, and the key that it was checked with. */
+@Entity(tableName = "membership")
+data class MembershipRow(
+    @PrimaryKey val id: Int = NodeRow.SINGLE_ID,
+    val groupId: String,
+    val ownerId: String,
+    val ownerSignKey: ByteArray,
+    val message: ByteArray,
+)
+
 @Entity(tableName = "alarm")
 data class AlarmRow(@PrimaryKey val alarmId: String, val writerId: String, val revision: Long, val payload: ByteArray)
 

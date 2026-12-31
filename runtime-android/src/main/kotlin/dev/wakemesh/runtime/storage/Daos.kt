@@ -24,6 +24,15 @@ interface StateDao {
     @Query("SELECT * FROM effect ORDER BY position")
     suspend fun effects(): List<EffectRow>
 
+    @Query("SELECT * FROM membership")
+    suspend fun membership(): MembershipRow?
+
+    @Upsert
+    suspend fun putMembership(row: MembershipRow)
+
+    @Query("DELETE FROM membership")
+    suspend fun deleteMembership()
+
     @Upsert
     suspend fun putNode(row: NodeRow)
 
@@ -58,10 +67,10 @@ interface StateDao {
     @Transaction
     suspend fun readAll(): StateRows? {
         val node = node() ?: return null
-        return StateRows(node, alarms(), occurrences(), inbox(), effects())
+        return StateRows(node, alarms(), occurrences(), inbox(), effects(), membership())
     }
 
-    /** State, Inbox and effect journal change together or not at all. */
+    /** State, Inbox, effect journal and composition change together or not at all. */
     @Transaction
     suspend fun apply(expectedSequence: Long?, changes: RowChanges) {
         val actual = node()?.sequence
@@ -74,6 +83,8 @@ interface StateDao {
         putOccurrences(changes.occurrences)
         putInbox(changes.inbox)
         putEffects(changes.effects)
+        if (changes.deletesMembership) deleteMembership()
+        changes.membership?.let { putMembership(it) }
         putNode(changes.node)
     }
 }

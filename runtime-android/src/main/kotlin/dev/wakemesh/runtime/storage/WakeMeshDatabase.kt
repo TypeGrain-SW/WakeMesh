@@ -6,6 +6,7 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [
         NodeRow::class, AlarmRow::class, OccurrenceRow::class, InboxRow::class, EffectRow::class, OutboxRow::class,
+        MembershipRow::class,
     ],
     version = WakeMeshDatabase.VERSION,
     exportSchema = true,
@@ -16,7 +17,7 @@ abstract class WakeMeshDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
         const val FILE_NAME = "wakemesh.db"
     }
 }

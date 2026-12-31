@@ -107,7 +107,7 @@ class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = D
             throw StorageException("A node cannot be set up before the first unlock")
 
         /** Only outcomes are saved: timers and sound are rebuilt from the plan and the journal. */
-        override suspend fun commit(base: StoredState, next: State): StoredState = withContext(io) {
+        override suspend fun commit(base: StoredState, next: State, group: GroupRecord?): StoredState = withContext(io) {
             val events = LockedJournal.between(base.state, next)
             if (events.isEmpty()) return@withContext base.copy(state = next)
             val known = (journal.read() as? FileContent.Valid)?.value.orEmpty()

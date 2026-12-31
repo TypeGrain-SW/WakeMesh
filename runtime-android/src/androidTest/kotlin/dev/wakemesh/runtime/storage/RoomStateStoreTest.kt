@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.protobuf.ByteString
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmSpec
@@ -20,6 +21,7 @@ import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.protocol.MembershipTrust
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
@@ -111,7 +113,51 @@ class RoomStateStoreTest {
         assertEquals(1, outbox.entries().single { it.recipient.value == "P" }.attempts)
     }
 
-    /** For a new version: create every older version here, insert a plan and check it after the migration. */
+    @Test
+    fun compositionIsSavedWithTheStateAndSurvivesReopening() = runBlocking {
+        val store = RoomStateStore(database)
+        val trust = MembershipTrust("group", "P", ByteString.copyFromUtf8("key"))
+        val group = GroupRecord(trust, ByteString.copyFrom(ByteArray(60_000) { it.toByte() }))
+        val alone = store.create(planned())
+        assertEquals(null, alone.group)
+        val joined = store.commit(alone, alone.state.copy(bootId = "a"), group)
+        val next = store.commit(joined, joined.state.copy(bootId = "b"))
+        assertEquals(group, next.group)
+        database.close()
+        database = DatabaseFactory.open(context, NAME)
+        val reopened = RoomStateStore(database)
+        assertEquals(LoadResult.Loaded(next), reopened.load())
+        assertEquals(LoadResult.Loaded(reopened.commit(next, next.state, null)), reopened.load())
+        assertEquals(null, database.stateDao().membership())
+    }
+
+    /** The rows are written by SQL, because the DAO knows only the last version. */
+    @Test
+    fun planOfVersion1SurvivesTheMigration() = runBlocking {
+        val stored = StoredState(planned(), 3)
+        val rows = RowChanges.between(null, stored)
+        migrations.createDatabase(NAME, 1).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            rows.occurrences.forEach {
+                execSQL(
+                    "INSERT INTO occurrence VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(it.occurrenceId, it.alarmId, it.planRevision, it.round, it.phase, it.payload),
+                )
+            }
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val loaded = RoomStateStore(migrated).load()
+        migrated.close()
+        val expected = stored.copy(state = stored.state.copy(inbox = emptyMap(), pendingEffects = emptyMap()))
+        assertTrue(stored.state.alarms.isNotEmpty() && stored.state.occurrences.isNotEmpty())
+        assertEquals(LoadResult.Loaded(expected), loaded)
+    }
+
+    /** Every version step also needs a test with a plan, see above. */
     @Test
     fun everyExportedVersionOpensWithAllMigrations() = runBlocking {
         for (version in 1..WakeMeshDatabase.VERSION) {

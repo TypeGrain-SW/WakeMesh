@@ -11,7 +11,15 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 
 /** Every version step needs an entry here and a case in the migration test. */
 object WakeMeshMigrations {
-    val ALL: Array<Migration> = emptyArray()
+    /** The composition of the group. A node of version 1 was always alone. */
+    private val MEMBERSHIP = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `membership` (`id` INTEGER NOT NULL, `groupId` TEXT NOT NULL, " +
+                "`ownerId` TEXT NOT NULL, `ownerSignKey` BLOB NOT NULL, `message` BLOB NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

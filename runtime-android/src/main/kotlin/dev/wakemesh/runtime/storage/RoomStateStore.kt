@@ -19,16 +19,16 @@ class RoomStateStore(database: WakeMeshDatabase) : StateStore {
         LoadResult.Unreadable(e)
     }
 
-    override suspend fun create(state: State): StoredState = write(expected = null, previous = null, next = state)
+    override suspend fun create(state: State): StoredState = write(base = null, next = state, group = null)
 
-    override suspend fun commit(base: StoredState, next: State): StoredState = write(base.sequence, base.state, next)
+    override suspend fun commit(base: StoredState, next: State, group: GroupRecord?): StoredState = write(base, next, group)
 
     override suspend fun countAttempt(id: EffectId) = guarded { dao.countAttempt(id.value) }
 
-    private suspend fun write(expected: Long?, previous: State?, next: State): StoredState {
-        val sequence = (expected ?: 0) + 1
-        guarded { dao.apply(expected, RowChanges.between(previous, next, sequence)) }
-        return StoredState(next, sequence)
+    private suspend fun write(base: StoredState?, next: State, group: GroupRecord?): StoredState {
+        val stored = StoredState(next, (base?.sequence ?: 0) + 1, group)
+        guarded { dao.apply(base?.sequence, RowChanges.between(base, stored)) }
+        return stored
     }
 }
 

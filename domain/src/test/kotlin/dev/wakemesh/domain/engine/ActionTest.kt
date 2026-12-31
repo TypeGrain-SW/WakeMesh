@@ -164,6 +164,38 @@ class ActionTest {
     }
 
     @Test
+    fun `every owner counts its own epochs`() {
+        val station = TestNode(B, FakeClock(at("2026-12-30T22:00:00")), HOUSEHOLD.copy(membershipEpoch = 7))
+        station.apply(Input.UpsertAlarm(remote(P, "plan", station.clock.utcMs, 7), workAlarm()))
+        val older = HOUSEHOLD.copy(membershipEpoch = 7, members = setOf(P, B))
+        assertEquals(Reply(ResultCode.STALE, Reason.OUTDATED), station.apply(Input.UpdateHousehold(older)).reply)
+        val newPhone = DeviceId("P2")
+        val paired = Household(newPhone, 2, setOf(newPhone, B))
+        assertEquals(ResultCode.APPLIED, station.apply(Input.UpdateHousehold(paired)).reply.code)
+        assertEquals(paired, station.state.household)
+        // The plan of the lost phone rings until the new owner replaces it.
+        station.runTo(at("2026-12-31T07:05:00"))
+        assertEquals(setOf(today), station.playing)
+        val stranger = Input.RemoteStop(remote(P, "stop", station.clock.utcMs, 7), today, 42, 0)
+        assertEquals(Reply(ResultCode.REJECTED, Reason.FORBIDDEN), station.apply(stranger).reply)
+    }
+
+    @Test
+    fun `a station removes the plan of a lost phone but not the plan of its owner`() {
+        val station = TestNode(B, FakeClock(at("2026-12-30T22:00:00")))
+        station.apply(Input.UpsertAlarm(remote(P, "plan", station.clock.utcMs), workAlarm()))
+        fun delete(message: String, authority: Authority = Authority.AUTHORIZED) =
+            station.apply(Input.DeleteAlarm(local(message, authority), workAlarm().alarmId, 43)).reply
+        assertEquals(Reply(ResultCode.REJECTED, Reason.FORBIDDEN), delete("a"))
+        val newPhone = DeviceId("P2")
+        station.apply(Input.UpdateHousehold(Household(newPhone, 2, setOf(newPhone, B))))
+        assertEquals(Reply(ResultCode.REJECTED, Reason.FORBIDDEN), delete("b", Authority.PUBLIC))
+        assertEquals(ResultCode.APPLIED, delete("c").code)
+        station.runTo(at("2026-12-31T07:05:00"))
+        assertTrue(station.playing.isEmpty())
+    }
+
+    @Test
     fun `ring limit is local and a later snooze re-opens the timed out target`() {
         plan()
         node.runTo(at("2026-12-31T07:14:59"))
