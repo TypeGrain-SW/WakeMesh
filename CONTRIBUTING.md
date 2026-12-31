@@ -26,7 +26,7 @@
 ## Проверка перед PR
 
 ```bash
-./gradlew :domain:test :protocol:test :simulator:test \
+./gradlew :domain:test :protocol:test :channel:test :simulator:test \
   :runtime-android:testDebugUnitTest :app:testDebugUnitTest \
   :runtime-android:lintDebug :app:lintDebug :app:assembleDebug
 ```

@@ -24,7 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "WakeMesh"
 
-include(":domain", ":protocol", ":simulator")
+include(":domain", ":protocol", ":channel", ":simulator")
 
 // The JVM modules must build on machines without an Android SDK (AGENTS.md section 5).
 val localSdk = rootDir.resolve("local.properties").takeIf { it.isFile }?.let { file ->
