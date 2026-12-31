@@ -223,6 +223,25 @@ class PairingManagerTest {
     }
 
     @Test
+    fun `a station that still compares hears the no of the phone`() = runBlocking {
+        compare()
+        phone.manager.decline()
+        assertEquals(PairingProblem.DECLINED, station.problem())
+        assertNull(station.group)
+        compare()
+        phone.manager.cancel()
+        assertEquals(PairingProblem.CONNECTION, station.problem())
+        pair()
+    }
+
+    @Test
+    fun `a comparison that nobody answers expires`() = runBlocking {
+        compare()
+        clock.addAndGet(PairingInvitation.LIFETIME_MS)
+        assertEquals(PairingProblem.EXPIRED, station.problem())
+    }
+
+    @Test
     fun `a station says that it leaves the group of another phone`() = runBlocking {
         pair()
         compare()

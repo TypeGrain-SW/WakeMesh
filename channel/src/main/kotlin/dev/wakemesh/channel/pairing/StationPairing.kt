@@ -17,7 +17,9 @@ import dev.wakemesh.protocol.v1.PairingOffer
 import dev.wakemesh.protocol.v1.PairingStation
 import dev.wakemesh.protocol.v1.PairingMessage.BodyCase
 import dev.wakemesh.protocol.wireValueOrNull
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Any peer, for two places only: the listener of a station while its invitation is open, and a phone whose
@@ -60,11 +62,19 @@ class StationPairing internal constructor(
     /** The peer that took the invitation. */
     private var claimed: PairingLink? = null
 
-    /** The owner has decided about [claimed]. Whoever sets it is the only one that uses the link from then on. */
+    /**
+     * The owner has decided about [claimed], or the peer has left before that. Whoever sets it is the only one
+     * that answers the peer from then on.
+     */
     private val isAnswered = AtomicBoolean()
 
     /** Set while the composition is being saved: until then the pairing is not complete for anybody. */
     private var saving: InvitationStage? = null
+
+    /** Why the peer that took the invitation failed. Null when it did not, or when the invitation had ended before. */
+    @get:Synchronized
+    var failure: PairingFailure? = null
+        private set
 
     /** The invitation as of now. */
     val stage: InvitationStage @Synchronized get() = saving ?: invitation.at(nowMs()).stage
@@ -109,6 +119,7 @@ class StationPairing internal constructor(
             link.send(PairingMessage.newBuilder().setStation(introduction()).build())
             val offer = link.receive(BodyCase.OFFER, remainingMs()).offer.checked()
             Session(link, fingerprint, offer, PairingCheck.of(self.tlsKey, link.peerKey, nonce.takeIf { hasCode }))
+                .also { it.listen(remainingMs()) }
         }
     }
 
@@ -118,18 +129,47 @@ class StationPairing internal constructor(
         override val offer: StationOffer,
         override val check: PairingCheck,
     ) : StationSession {
+        /** What the phone says after its offer. Always completed: the link has a time limit. */
+        private val answer = CompletableFuture<Result<Membership>>()
+
+        /** Reads from the beginning, so a phone that says no or leaves is noticed while the owner still compares. */
+        fun listen(waitMs: Long) {
+            val _ = thread(name = "wakemesh-pairing-answer", isDaemon = true) {
+                val result = try {
+                    Result.success(link.receive(BodyCase.MEMBERSHIP, waitMs).membership)
+                } catch (e: PairingException) {
+                    Result.failure(e)
+                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                    // Whatever the TLS of the platform throws must not end the process.
+                    Result.failure(PairingException(PairingFailure.CONNECTION, e))
+                }
+                answer.complete(result)
+                // After the answer of the owner it is up to confirm() or decline() to end the pairing.
+                if (result.isFailure && isAnswered.compareAndSet(false, true)) {
+                    val _ = runCatching { cancelling(link) { result.getOrThrow() } }
+                }
+            }
+        }
+
+        /** Also while the peer is still being told, before [failure] is known to everybody. */
+        private fun whyAnswered(): PairingFailure {
+            val lost = answer.getNow(null)?.exceptionOrNull() as? PairingException
+            return when {
+                failure == null && stage is InvitationStage.Closed -> PairingFailure.CLOSED
+                else -> failure ?: lost?.failure ?: PairingFailure.ALREADY_USED
+            }
+        }
+
         override fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             // A second tap must not disturb the first one.
-            if (!isAnswered.compareAndSet(false, true)) throw PairingException(PairingFailure.ALREADY_USED)
+            if (!isAnswered.compareAndSet(false, true)) throw PairingException(whyAnswered())
             return cancelling(link) { exchange(store) }
         }
 
         private fun exchange(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             step { it.confirmHere(fingerprint, nowMs()) }
-            // Before the answer: the phone may need the rest of the time, and then it must still hear why it is over.
-            val waitMs = remainingMs()
             link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
-            val composition = verified(link.receive(BodyCase.MEMBERSHIP, waitMs).membership)
+            val composition = verified(answer.get().getOrThrow())
             save(fingerprint) { store(composition) }
             try {
                 link.send(PairingMessage.newBuilder().setDone(PairingDone.getDefaultInstance()).build())
@@ -234,7 +274,10 @@ class StationPairing internal constructor(
     private inline fun <T> cancelling(link: PairingLink, block: () -> T): T = try {
         refusing(link, block)
     } catch (e: PairingException) {
-        cancel()
+        synchronized(this) {
+            if (failure == null && stage !is InvitationStage.Closed) failure = e.failure
+            cancel()
+        }
         throw e
     }
 
@@ -256,7 +299,7 @@ interface StationSession {
      * Waits for the composition, gives it to [store] and returns it. Until then nothing is saved.
      *
      * @throws PairingException the station stays unpaired. [PairingFailure.ALREADY_USED]: confirmed twice, the
-     * first call goes on.
+     * first call goes on. When the phone has left in the meantime, the reason is that of the phone.
      */
     fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership
 
