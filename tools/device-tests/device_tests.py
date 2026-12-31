@@ -147,7 +147,7 @@ class Device:
         return found[1].strip() if found else "?"
 
     def wait_ring_screen(self) -> None:
-        """The first start after an installation takes several seconds on an emulator."""
+        """A cold start of the screen takes up to 8 s on an emulator."""
         end = time.monotonic() + SHOWN_AGAIN_SEC
         while "RingActivity" not in self.focus() and time.monotonic() < end:
             time.sleep(1)
@@ -334,6 +334,7 @@ def dark(device: Device) -> None:
         back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
     device.check("the ring is back", back, f"{time.monotonic() - killed:.1f} s")
     device.check("the player plays", device.wait_state(PLAYING, 10))
+    device.wait_ring_screen()
     lit = "RingActivity" in device.focus() and "mWakefulness=Awake" in device.sh("dumpsys power")
     device.check("the ring screen is above the keyguard", lit and device.is_locked(), device.focus())
     device.press("Stop", IDLE)
@@ -531,10 +532,20 @@ def talkback(device: Device) -> None:
     require_emulator(device)
     service = "com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService"
 
-    def touch(at: tuple[int, int], times: int) -> None:
-        """Touches of `input` pass by TalkBack, those of the emulator console do not."""
-        for down in (1, 0) * times:
-            device.run("emu", "event", "mouse", str(at[0]), str(at[1]), "0", str(down), timeout=10)
+    def touch(at: tuple[int, int], times: int, mark: str) -> bool:
+        """
+        Touches of `input` pass by TalkBack, those of the emulator console do not. A slow emulator sometimes
+        loses a gesture before TalkBack: only then, without the mark in its log, the gesture is repeated.
+        """
+        for _ in range(3):
+            device.sh("logcat -c")
+            for down in (1, 0) * times:
+                device.run("emu", "event", "mouse", str(at[0]), str(at[1]), "0", str(down), timeout=10)
+            time.sleep(3)
+            if mark in device.sh("logcat -d"):
+                return True
+            device.log("TalkBack has not noticed the gesture:", mark)
+        return False
 
     def read_and_press(word: str, expected: str) -> None:
         found = re.search(rf'text="{word}[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', device.screen())
@@ -544,14 +555,11 @@ def talkback(device: Device) -> None:
         at = (left + right) // 2, (top + bottom) // 2
         # The dump of the screen has suspended TalkBack.
         time.sleep(12)
-        device.sh("logcat -c")
-        touch(at, 1)
-        time.sleep(3)
+        device.check(f"TalkBack notices a touch on {word}", touch(at, 1, "actionType=HOVER_ENTER"))
         said = re.findall(r"ttsOutput= ?(\S.*?)  +queueMode", device.sh("logcat -d"))
         device.check(f"{word} is named as a button", any(re.match(rf"{word}\b.*\. Button", text) for text in said), said)
         device.check(f"one touch does not press {word}", "mode=RINGING" in device.state())
-        touch(at, 2)
-        time.sleep(2)
+        device.check(f"TalkBack notices a double tap on {word}", touch(at, 2, "GESTURE_DOUBLE_TAP"))
         state = device.state()
         device.check(f"{word} by a double tap", reached(state, expected), state)
 
