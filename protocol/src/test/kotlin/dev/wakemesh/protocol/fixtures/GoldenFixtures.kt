@@ -98,6 +98,12 @@ object GoldenFixtures {
                 planHeader(10, P, B, PLANNED_AT),
                 Payload.AlarmUpsert(upsertWithSkips()),
             ),
+            valid(
+                "11-upsert-moved-later",
+                "Plan 44 at 09:00: revision 43 moved it from 07:00, so a Stop of revision 42 does not end the new ring",
+                planHeader(11, P, B, T0711),
+                Payload.AlarmUpsert(movedUpsert()),
+            ),
         )
     }
 
@@ -186,6 +192,13 @@ object GoldenFixtures {
                 WireErrorCode.INVALID_FIELD,
                 "signature",
             ),
+            invalid(
+                "39-moved-revision-newer-than-plan",
+                "A plan cannot repeat a move that comes after it",
+                rawEnvelope(planHeader(39, P, B, T0711), Payload.AlarmUpsert(movedUpsert(revision = 43, movedRevision = 44))),
+                WireErrorCode.INVALID_FIELD,
+                "spec.moved_revision",
+            ),
         )
     }
 
@@ -234,9 +247,10 @@ object GoldenFixtures {
     )
 
     private fun describe(upsert: AlarmUpsert) = linkedMapOf(
-        "spec" to linkedMapOf(
+        "spec" to listOfNotNull(
             "alarmId" to upsert.spec.alarmId,
             "revision" to upsert.spec.revision,
+            if (upsert.spec.hasMovedRevision()) "movedRevision" to upsert.spec.movedRevision else null,
             "writerId" to upsert.spec.writerId,
             "enabled" to upsert.spec.enabled,
             "zoneId" to upsert.spec.zoneId,
@@ -247,7 +261,7 @@ object GoldenFixtures {
             "targets" to upsert.spec.targetsList.map {
                 linkedMapOf("deviceId" to it.deviceId, "offsetSec" to it.offsetSec, "presence" to it.presence)
             },
-        ),
+        ).toMap(),
         "occurrences" to upsert.occurrencesList.map {
             buildMap {
                 put("occurrenceId", it.occurrenceId)
