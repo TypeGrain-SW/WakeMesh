@@ -79,7 +79,10 @@ class CoreProcessTest {
     fun armedMeansThatTheSystemAllowsExactAlarms(): Unit = runBlocking {
         with(station) {
             val session = signIn()
-            val status = session.add(StationOnDevice.daily()).status.single()
+            val id = session.add(StationOnDevice.daily()).draft.alarmId
+            // The plan is shown first and the answer of the system scheduler a moment later.
+            val status = session.shown { shown -> shown.alarms.single { it.draft.alarmId == id }.status.single().armed != ArmedState.UNKNOWN }
+                .alarms.single { it.draft.alarmId == id }.status.single()
             val issues = session.shown().issues
             assertEquals(!canArm, ReadinessIssue.EXACT_ALARMS_OFF in issues)
             assertEquals(if (canArm) ArmedState.ARMED else ArmedState.FAILED, status.armed)
