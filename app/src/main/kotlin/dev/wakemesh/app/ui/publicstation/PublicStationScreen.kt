@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui.publicstation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +52,8 @@ fun RingOrContent(holder: PublicStationHolder, content: @Composable () -> Unit) 
     val ui by holder.ui.collectAsStateWithLifecycle()
     val ringing = ui as? PublicStationUi.Ringing
     if (ringing != null && PublicAction.STOP in ringing.allowedActions) {
+        // The handler of the content is gone, and leaving here would drop what the user has typed.
+        BackHandler {}
         PublicStationRoute(holder, onUnlock = {})
     } else {
         content()

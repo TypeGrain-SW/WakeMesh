@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui
 
+import android.view.KeyEvent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -139,6 +140,9 @@ class PublicScreenPrivacyTest {
         }
         compose.setContent { WakeMeshTheme { RingOrContent(station) { ScheduleRoute(session, schedule) {} } } }
         assertFalse(allSpoken().any { "Draft" in it })
+
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithTag(PublicTestTags.STOP).assertIsDisplayed()
 
         compose.onNodeWithTag(PublicTestTags.STOP).performClick()
 
