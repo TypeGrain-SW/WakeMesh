@@ -276,6 +276,19 @@ def processes(device: Device) -> None:
     device.press("Stop", IDLE)
 
 
+def moved(device: Device) -> None:
+    """An alarm that was stopped and then moved to a later time rings again. The screen must be unlocked."""
+    device.prepare()
+    device.ring_soon(15)
+    device.expect_ring("rings")
+    device.open_app()
+    device.press("Stop", IDLE)
+    answer = device.command("MOVE_LAST", "--el lead_sec 15")
+    device.check("the move is saved", answer == "SAVED", f"{answer} {device.clock()}")
+    device.expect_ring("rings at the new time")
+    device.press("Stop", IDLE)
+
+
 def private(device: Device) -> None:
     """T11: the private screen. The screen must be unlocked, the PIN comes from WM_PIN."""
     pin = os.environ.get("WM_PIN", "")
@@ -322,7 +335,7 @@ def state(device: Device) -> None:
 
 
 def main() -> int:
-    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, private)}
+    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, moved, private)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=checks)
     parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")
