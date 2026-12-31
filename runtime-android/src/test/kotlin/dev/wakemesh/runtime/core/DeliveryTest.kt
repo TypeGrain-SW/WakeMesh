@@ -1,6 +1,8 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
+import dev.wakemesh.channel.OpenResult
 import dev.wakemesh.channel.SealResult
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
@@ -16,6 +18,7 @@ import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.EnvelopeHeader
+import dev.wakemesh.protocol.Kind
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.VerifiedMembership
@@ -38,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 private const val GROUP = "10000000-0000-4000-8000-000000000001"
@@ -445,5 +449,33 @@ class DeliveryTest {
         runCurrent()
         assertEquals(3, it.station.epoch)
         assertEquals(1, it.station.state.alarms.size)
+    }
+
+    @Test
+    fun `a pairing that saves what the station already got from the phone succeeds`() = onPair {
+        it.start()
+        it.connect()
+        val next = it.withThird()
+        it.phone.core.changeGroup(next, it.composition.nextTrust)
+        runCurrent()
+        assertEquals(3, it.station.epoch)
+
+        it.station.core.changeGroup(next, it.composition.nextTrust)
+        assertEquals(3, it.station.epoch)
+        assertThrows<IllegalArgumentException> { it.station.core.changeGroup(it.composition, it.composition.nextTrust) }
+    }
+
+    @Test
+    fun `the composition is the first message of a connection`() = onPair {
+        it.start()
+        val frames = mutableListOf<ByteArray>()
+        it.onWay = { frame -> frames += frame; null }
+        it.connect()
+
+        val opener = FrameOpener(it.station.state.self.value, it.station.keys.hpke, WireCodec())
+        val opened = frames.map { frame -> opener.open(frame, it.composition, it.station.clock.utcMs) }
+        val fromPhone = opened.filterIsInstance<OpenResult.Accepted>().map { result -> result.message.payload.kind }
+        assertEquals(Kind.MEMBERSHIP, fromPhone.first())
+        assertTrue(fromPhone.size > 1)
     }
 }

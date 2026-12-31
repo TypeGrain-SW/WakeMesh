@@ -217,7 +217,8 @@ class NodeCore(
 
     /**
      * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
-     * in one step. The caller has already asked the owner.
+     * in one step. The caller has already asked the owner. Nothing happens when this very composition is in force:
+     * during a repeated pairing it may also come over the permanent connection, and first.
      *
      * @throws StorageException when nothing was saved
      * @throws IllegalArgumentException when this node is not a member, the composition is not newer or [trust] is wrong
@@ -225,7 +226,8 @@ class NodeCore(
     suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust): Unit = serial {
         val runtime = runtime(WakeSource.SYSTEM)
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
-        putInForce(runtime, membership, trust)
+        val current = runtime.stored.group?.verified()
+        if (current?.message?.document != membership.message.document) putInForce(runtime, membership, trust)
     }
 
     private suspend fun putInForce(runtime: NodeRuntime, membership: VerifiedMembership, trust: MembershipTrust) {
