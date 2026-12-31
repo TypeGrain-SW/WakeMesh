@@ -18,6 +18,7 @@ import dev.wakemesh.simulator.World
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.node.SimNode
 import java.time.Instant
+import java.time.LocalDate
 import kotlin.math.abs
 
 data class Violation(val rule: String, val timeUtcMs: Long, val node: String, val text: String) {
@@ -52,7 +53,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
     private val suppressedNext = HashSet<Pair<Station, OccurrenceId>>()
 
     /** What the engine of the author must have marked, by alarm and revision. */
-    private val movedMarks = HashMap<Pair<AlarmId, Long>, Long>()
+    /** Marks of a revision by its author: of the whole alarm under null and of every labelled date. */
+    private val movedMarks = HashMap<Pair<AlarmId, Long>, Map<LocalDate?, Long>>()
 
     fun isStop(message: MessageId?) = message in stopMessages
 
@@ -164,11 +166,20 @@ class InvariantChecker(private val world: World) : WorldObserver {
 
     /** ADR-002: the engine of the author marks a move to a later time, and the mark reaches every node unchanged. */
     private fun movedRevision(node: SimNode, input: Input.UpsertAlarm, after: State) {
-        val known = after.alarms[input.spec.alarmId]?.spec?.movedRevision
-        val key = input.spec.alarmId to input.spec.revision
-        if (input.origin is Origin.Local) movedMarks[key] = plan(node).movedRevision(input.spec.alarmId)
-        val expected = movedMarks[key]
-        if (known != expected) fail("R3", node, "revision ${input.spec.revision} is marked as moved in $known instead of $expected")
+        val id = input.spec.alarmId
+        val record = after.alarms[id] ?: return
+        val key = id to input.spec.revision
+        if (input.origin is Origin.Local) {
+            val dates: List<LocalDate?> = record.stamps.keys.toList() + null
+            movedMarks[key] = dates.associateWith { plan(node).movedRevision(id, it) }
+        }
+        for ((date, expected) in movedMarks[key].orEmpty()) {
+            if (date != null && date !in record.stamps) continue
+            val known = if (date == null) record.spec?.movedRevision else record.movedRevision(date)
+            if (known != expected) {
+                fail("R3", node, "${date ?: "revision ${input.spec.revision}"} is marked as moved in $known instead of $expected")
+            }
+        }
     }
 
     /** R2: a receipt is true only if that very timer was set on the sender. */

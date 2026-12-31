@@ -73,7 +73,7 @@ data class Delivery(val messageId: MessageId, val unconfirmed: Set<DeviceId>)
 /**
  * One occurrence as this node sees it.
  *
- * @property movedRevision [AlarmSpec.movedRevision] of the plan: actions of older revisions are about another ring.
+ * @property movedRevision [AlarmRecord.movedRevision] of this date: actions of older revisions are about another ring.
  * @property firstBaseUtcMs earliest base time known for this date since [movedRevision].
  * @property tzMismatch the author's UTC label differs from local tzdata.
  * @property generation grows with every change of the local plan; effects carry the expected value.

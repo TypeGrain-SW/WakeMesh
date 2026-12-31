@@ -31,7 +31,14 @@ internal fun Reduction.materialize(stored: AlarmRecord) {
     if (spec != null) {
         planned.forEach { (date, base) -> syncDate(record, spec, date, base) }
         val zoneDate = AlarmCalendar.localDate(now.utcMs, spec.zoneId)
-        put(record.copy(materializedOn = zoneDate, stamps = record.stamps.filterKeys { it >= zoneDate.minusDays(2) }))
+        val oldest = zoneDate.minusDays(2)
+        put(
+            record.copy(
+                materializedOn = zoneDate,
+                stamps = record.stamps.filterKeys { it >= oldest },
+                moves = record.moves.filterKeys { it >= oldest },
+            ),
+        )
     }
     if (!hadMismatch && occurrencesOf(record.alarmId).any { it.tzMismatch }) {
         val version = EffectVersion(record.revision, round = 0, generation = 0)
@@ -145,13 +152,13 @@ private fun Reduction.syncDate(record: AlarmRecord, spec: AlarmSpec, date: Local
     val restored = old?.phase == Phase.SKIPPED && !skipped
     if (old != null && old.isStarted(now.utcMs) && !restored) return
     val unchanged = old != null && old.planRevision == spec.revision && old.baseUtcMs == baseUtcMs &&
-        (old.phase == Phase.SKIPPED) == skipped
+        old.movedRevision == record.movedRevision(date) && (old.phase == Phase.SKIPPED) == skipped
     if (unchanged) return
     if (old != null) release(old)
     val next = newOccurrence(record, spec, date, baseUtcMs, old)
     put(next)
     // A Snooze learned during the Skip belongs to this ring, unless the author has moved the date since.
-    val snooze = old?.snooze?.takeIf { restored && spec.movedRevision <= old.planRevision }
+    val snooze = old?.snooze?.takeIf { restored && record.movedRevision(date) <= old.planRevision }
     if (snooze != null) mergeSnooze(next, snooze)
 }
 
@@ -164,11 +171,12 @@ internal fun Reduction.newOccurrence(
     old: Occurrence?,
 ): Occurrence {
     // Actions of the revisions before the last move are refused, so their times do not matter.
-    val firstBase = old?.takeIf { spec.movedRevision <= it.planRevision }?.firstBaseUtcMs ?: baseUtcMs
+    val movedRevision = record.movedRevision(date)
+    val firstBase = old?.takeIf { movedRevision <= it.planRevision }?.firstBaseUtcMs ?: baseUtcMs
     return Occurrence(
         id = OccurrenceId(spec.alarmId, date),
         planRevision = spec.revision,
-        movedRevision = spec.movedRevision,
+        movedRevision = movedRevision,
         baseUtcMs = baseUtcMs,
         firstBaseUtcMs = minOf(baseUtcMs, firstBase),
         snoozeSec = spec.snoozeSec,

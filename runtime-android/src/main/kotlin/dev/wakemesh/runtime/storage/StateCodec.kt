@@ -31,9 +31,10 @@ internal data class NodeHeader(val household: Household, val presence: PresenceS
  * current one with its next change.
  *
  * Version 2 adds [AlarmSpec.movedRevision], [Occurrence.movedRevision] and [Dismissal.planRevision].
+ * Version 3 adds [AlarmRecord.moves] and the same mark in the labels of an unsent plan.
  */
 internal object StateCodec {
-    const val VERSION = 2
+    const val VERSION = 3
 
     fun encode(value: NodeHeader) = encodePayload(VERSION) {
         with(value.household) {
@@ -79,6 +80,10 @@ internal object StateCodec {
         optional(value.materializedOn, ::date)
         long(value.authoredUtcMs)
         long(value.lastGeneration)
+        list(value.moves.entries) { (date, revision) ->
+            date(date)
+            long(revision)
+        }
     }
 
     fun decodeAlarm(bytes: ByteArray): AlarmRecord = decodeVersioned(bytes) { version ->
@@ -93,6 +98,7 @@ internal object StateCodec {
             materializedOn = optional(::date),
             authoredUtcMs = long(),
             lastGeneration = long(),
+            moves = if (version >= DATE_MOVES) list { date() to long() }.toMap() else emptyMap(),
         )
     }
 
@@ -152,6 +158,9 @@ internal object StateCodec {
 
 /** First version with the revision of the last move to a later time. */
 private const val MOVED_DATES = 2
+
+/** First version with that revision for every date. */
+internal const val DATE_MOVES = 3
 
 /** For [StateCodec] and [EffectCodec], which share the format of the schedule and therefore the version. */
 internal fun <T> decodeVersioned(bytes: ByteArray, read: FieldReader.(version: Int) -> T): T = decodePayload(bytes) { version ->
