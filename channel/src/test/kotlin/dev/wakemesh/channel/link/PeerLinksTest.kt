@@ -210,7 +210,8 @@ class PeerLinksTest {
         val station = station()
         phone.links.connect(STATION, station.listen())
         station.links.connect(PHONE, phone.listen())
-        awaitTrue { phone.links.isConnected(STATION) && station.links.isConnected(PHONE) }
+        // A connection that ends before the events know it is not reported at all.
+        awaitTrue { "up" in phone.seen && phone.links.isConnected(STATION) && station.links.isConnected(PHONE) }
 
         phone.members = mapOf(PHONE to phoneTls.key)
         phone.links.onMembersChanged()

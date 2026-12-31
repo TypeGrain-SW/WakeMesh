@@ -4,6 +4,7 @@ import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.channel.pairing.GroupOwner
 import dev.wakemesh.channel.pairing.NodeIdentity
+import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.OccurrenceId
@@ -27,6 +28,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -222,24 +224,61 @@ class DeliveryTest {
     }
 
     @Test
-    fun `nothing waits for a removed member, and it changes nothing any more`() = onPair {
+    fun `a station does not promise to ring for a plan that it did not save`() = onPair {
+        it.start()
+        it.connect()
+        it.station.memory.failWrites = true
+        it.saveForBoth()
+        fun armState() = it.phone.state.occurrences.getValue(it.ring()).targets.getValue(it.station.state.self).armState
+        assertNotEquals(ArmState.ARMED, armState())
+        assertTrue(it.station.memory.saved().state.alarms.isEmpty())
+
+        it.station.memory.failWrites = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(ArmState.ARMED, armState())
+        assertEquals(1, it.station.memory.saved().state.alarms.size)
+    }
+
+    @Test
+    fun `a snapshot does not confirm a Stop that the station did not save`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.diskFull = true
+        it.phone.press(PublicAction.STOP)
+        runCurrent()
+        it.disconnect()
+        it.connect()
+        assertTrue(it.phone.public.otherStationMayRing)
+
+        it.station.diskFull = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertFalse(it.phone.public.otherStationMayRing)
+        assertEquals(Phase.DISMISSED, it.station.memory.saved().state.occurrences.getValue(it.ring()).phase)
+    }
+
+    @Test
+    fun `nothing waits for a removed member, and its Stop changes nothing any more`() = onPair {
         it.start()
         it.connect()
         it.saveForBoth()
         it.disconnect()
-        it.advanceBothTo("2027-01-04T07:00")
-        it.phone.press(PublicAction.STOP)
+        it.saveForBoth("08:00")
         assertEquals(1, it.phone.outbox.rows.size)
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.STOP)
 
         val other = testKeys(newKeyStore().identity)
         val replacement = NodeIdentity("c0000000-0000-4000-8000-000000000001", other.tlsPublicKey, other.signKey, other.hpke.publicKey)
         val next = it.owner().found(GROUP, 3, replacement.asMember(DeviceRole.BEDROOM))
         it.phone.core.changeGroup(next, next.nextTrust)
         assertTrue(it.phone.outbox.rows.isEmpty())
-        val before = it.phone.state
         it.connect()
-        assertEquals(before.alarms, it.phone.state.alarms)
-        assertEquals(before.occurrences, it.phone.state.occurrences)
+        assertEquals(1, it.phone.playing.size)
+        assertTrue(it.phone.logs.any { line -> "Frame refused" in line })
     }
 
     @Test
