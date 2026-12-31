@@ -184,7 +184,7 @@ class NodeCore(
      * in one step. The caller has already asked the owner.
      *
      * @throws StorageException when nothing was saved
-     * @throws IllegalArgumentException when this node is not a member or the composition is not newer
+     * @throws IllegalArgumentException when this node is not a member, the composition is not newer or [trust] is wrong
      */
     suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) = serial {
         val runtime = runtime(WakeSource.SYSTEM)
@@ -192,9 +192,11 @@ class NodeCore(
         val state = runtime.stored.state
         val household = membership.toHousehold()
         require(state.self in household.members) { "this node is not a member" }
+        val group = GroupRecord.of(membership, trust)
+        require(group.verified() != null) { "the composition was checked with another trust" }
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
-        runtime.commit(transition.state, mustPersist = true, GroupRecord.of(membership, trust))
+        runtime.commit(transition.state, mustPersist = true, group)
         carryOut(runtime, transition, WakeSource.SYSTEM)
     }
 

@@ -103,6 +103,9 @@ class GroupStorageTest {
         for (refused in listOf(device.composition(epoch = 5), device.composition(epoch = 4), foreign)) {
             assertInstanceOf(IllegalArgumentException::class.java, failureOf { device.join(refused) })
         }
+        val newer = device.composition(epoch = 6)
+        val wrongTrust = newer.nextTrust.copy(ownerSignKey = ByteString.copyFrom(ecKeys().public.encoded))
+        assertInstanceOf(IllegalArgumentException::class.java, failureOf { device.core.changeGroup(newer, wrongTrust) })
         assertEquals(current.message, device.memory.saved().group?.verified()?.message)
         assertEquals(5, device.state.household.membershipEpoch)
     }

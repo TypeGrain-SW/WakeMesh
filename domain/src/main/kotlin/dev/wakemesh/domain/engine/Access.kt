@@ -56,13 +56,16 @@ internal fun Reduction.mayWrite(origin: Origin, spec: AlarmSpec): Boolean {
         (spec.alarmId !in state.alarms || mayReplace(origin, state.alarms[spec.alarmId]))
 }
 
-/** Records of a former member may be taken over by the current owner. */
+/**
+ * Records of a former member may be taken over by the current owner, and by this node itself: a new phone does
+ * not know the alarms of a lost one, and somebody must be able to remove them.
+ */
 internal fun Reduction.mayReplace(origin: Origin, record: AlarmRecord?): Boolean {
     val writer = senderOf(origin)
     if (!isAuthorized(origin)) return false
     if (record == null) return writer == state.household.ownerId
     return record.writerId == writer ||
-        writer == state.household.ownerId && record.writerId !in state.household.members
+        (writer == state.household.ownerId || writer == self) && record.writerId !in state.household.members
 }
 
 /** Stop and Snooze are allowed to stored targets, controllers and the owner. */
