@@ -25,6 +25,9 @@ class NodeKeys internal constructor(
 sealed interface NodeKeysState {
     data class Ready(val keys: NodeKeys) : NodeKeysState
 
+    /** Before the first unlock nobody can tell whether the keys exist. Ask again after it. */
+    data object Locked : NodeKeysState
+
     /** This node has never been paired. */
     data object Missing : NodeKeysState
 

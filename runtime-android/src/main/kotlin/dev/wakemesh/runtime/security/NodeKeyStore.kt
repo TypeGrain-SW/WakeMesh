@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.security
 
 import android.content.Context
+import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.google.protobuf.ByteString
@@ -8,6 +9,7 @@ import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.KeyWrapper
 import dev.wakemesh.runtime.storage.DurableFile
 import dev.wakemesh.runtime.storage.FileContent
+import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import java.security.GeneralSecurityException
 import java.security.KeyPairGenerator
@@ -27,18 +29,27 @@ private const val PROVIDER = "AndroidKeyStore"
 
 /**
  * Creates and loads the keys of this node. Keystore calls are slow: do not use it on the main thread.
- * Works only after the first unlock, because [directory] is in the credential encrypted storage.
+ * The keys are in the credential encrypted storage, so before the first unlock there is only [NodeKeysState.Locked].
  *
  * No key asks for a person or an unlocked device: a station sends Stop from its lock screen.
  */
-class NodeKeyStore(directory: File, private val prefix: String = "wakemesh.node") {
-    constructor(context: Context) : this(File(context.noBackupFilesDir, "node-keys"))
+class NodeKeyStore(directory: File, private val prefix: String, private val isUnlocked: () -> Boolean) {
+    constructor(context: Context) : this(
+        File(context.noBackupFilesDir, "node-keys"),
+        "wakemesh.node",
+        context.getSystemService(UserManager::class.java)::isUserUnlocked,
+    )
 
     // Written last and deleted first, so an interrupted creation reads as Missing.
     private val hpkeFile = DurableFile(directory, "hpke", encode = { it: ByteArray -> it }, decode = { it })
     private val keystore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    fun load(): NodeKeysState = when (val stored = hpkeFile.read()) {
+    fun load(): NodeKeysState {
+        // A file in the locked storage looks as if it did not exist.
+        return if (isUnlocked()) read() else NodeKeysState.Locked
+    }
+
+    private fun read(): NodeKeysState = when (val stored = hpkeFile.read()) {
         FileContent.Missing -> NodeKeysState.Missing
         is FileContent.Corrupt -> NodeKeysState.Unusable(stored.cause)
         is FileContent.Valid -> try {
@@ -54,7 +65,8 @@ class NodeKeyStore(directory: File, private val prefix: String = "wakemesh.node"
     /**
      * Replaces the identity. The composition that named the previous keys is void after this.
      *
-     * @throws GeneralSecurityException, [ProviderException] or StorageException, then [load] gives Missing.
+     * @throws GeneralSecurityException, [ProviderException] or [StorageException], then [load] gives Missing.
+     * Before the first unlock nothing changes and it throws a [StorageException].
      */
     fun create(): NodeKeys {
         delete()
@@ -67,7 +79,9 @@ class NodeKeyStore(directory: File, private val prefix: String = "wakemesh.node"
         return identity.with(hpke)
     }
 
+    /** @throws StorageException before the first unlock, nothing is deleted then. */
     fun delete() {
+        if (!isUnlocked()) throw StorageException("The storage is locked")
         hpkeFile.delete()
         listOf("tls", "sign", "wrap").map(::alias).filter(keystore::containsAlias).forEach(keystore::deleteEntry)
     }

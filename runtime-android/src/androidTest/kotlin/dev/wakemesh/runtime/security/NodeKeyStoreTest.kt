@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.security
 
 import android.content.Context
+import android.os.UserManager
 import android.security.keystore.KeyInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +25,7 @@ import dev.wakemesh.protocol.v1.AlarmDelete
 import dev.wakemesh.protocol.v1.Member
 import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.protocol.v1.MembershipDocument
+import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -52,7 +54,8 @@ class NodeKeyStoreTest {
     private val phoneStore = store("phone")
     private val stationStore = store("station")
 
-    private fun store(name: String) = NodeKeyStore(File(directory, name), "wakemesh.test.$name")
+    private fun store(name: String, isUnlocked: Boolean = true) =
+        NodeKeyStore(File(directory, name), "wakemesh.test.$name") { isUnlocked }
 
     @Before
     @After
@@ -109,6 +112,23 @@ class NodeKeyStoreTest {
         assertNotEquals(created.hpke.publicKey, replaced.hpke.publicKey)
         stationStore.delete()
         assertEquals(NodeKeysState.Missing, stationStore.load())
+    }
+
+    @Test
+    fun beforeTheFirstUnlockTheIdentityIsNeitherLostNorReplaced() {
+        val created = stationStore.create()
+        val locked = store("station", isUnlocked = false)
+        assertEquals(NodeKeysState.Locked, locked.load())
+        assertTrue(runCatching { locked.create() }.exceptionOrNull() is StorageException)
+        assertTrue(runCatching { locked.delete() }.exceptionOrNull() is StorageException)
+        assertEquals(created.signKey, stationStore.ready().signKey)
+    }
+
+    /** The only test here that also works before the first unlock. */
+    @Test
+    fun theDeviceStateIsAskedForReal() {
+        val isUnlocked = context.getSystemService(UserManager::class.java).isUserUnlocked
+        assertEquals(if (isUnlocked) NodeKeysState.Missing else NodeKeysState.Locked, NodeKeyStore(context).load())
     }
 
     @Test
