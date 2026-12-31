@@ -284,8 +284,9 @@ class PairingManager(
             val keys = host.keys(mayReplace = node.group == null)
             val self = keys.identity(node)
             if (!host.mayUseNetwork) throw Problem(PairingProblem.NO_PERMISSION)
-            host.bindToLocalNetwork(socket)
-            socket.connect(InetSocketAddress(InetAddress.getByName(target.address), target.port), CONNECT_TIMEOUT_MS)
+            val address = InetAddress.getByName(target.address)
+            host.bindToLocalNetwork(socket, address)
+            socket.connect(InetSocketAddress(address, target.port), CONNECT_TIMEOUT_MS)
             val connection = PinnedTls(keys.tls, target.ticket?.trust ?: anyPeerWhilePairing).connect(socket)
             PhonePairing.start(connection, self, target.ticket).use { pairing ->
                 this.pairing = pairing

@@ -57,7 +57,9 @@ internal class PairingAccess(
         command: PairingCommand,
         onState: (PairingState) -> Unit,
     ): Boolean {
-        if (!core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return false
+        // Saying no gives nothing away, so an old confirmation of the person is enough for it.
+        val isNo = command == PairingCommand.Cancel || command == PairingCommand.Decline
+        if (!isNo && !core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return false
         synchronized(this) {
             // If it ends after this line, onEnded waits for the lock and cancels what is started here.
             if (sessions.session(caller, sessionId) == null) return false

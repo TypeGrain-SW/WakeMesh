@@ -123,6 +123,22 @@ class PairingAccessTest {
     }
 
     @Test
+    fun `an old confirmation is enough to cancel`() = onDevice {
+        val ui = PrivateUi(it, manages = true)
+        repeat(16) { _ ->
+            advanceTimeBy(SessionManager.FRESH_AUTH_MS / 20)
+            ui.client.touch(OWN_UID, ui.sessionId)
+        }
+        assertTrue(ui.pair(invite))
+        val invitation = ui.invitation()
+        advanceTimeBy(SessionManager.FRESH_AUTH_MS / 4)
+        assertEquals(invitation, ui.pairing.last())
+        assertFalse(ui.pair(PairingCommand.Confirm))
+        assertTrue(ui.pair(PairingCommand.Cancel))
+        assertFalse(isOpen(invitation))
+    }
+
+    @Test
     fun `an old confirmation is not enough`() = onDevice {
         val ui = PrivateUi(it, manages = true)
         repeat(20) { _ ->

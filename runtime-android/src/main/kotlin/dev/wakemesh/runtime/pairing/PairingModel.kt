@@ -116,11 +116,11 @@ interface PairingHost {
     val mayUseNetwork: Boolean
 
     /**
-     * Makes [socket] use the network of [localAddress]. Blocks.
+     * Makes [socket] use the local network that leads to [target]. Blocks.
      *
      * @throws java.io.IOException
      */
-    fun bindToLocalNetwork(socket: Socket)
+    fun bindToLocalNetwork(socket: Socket, target: InetAddress)
 
     /** Address in the local network, or null. Blocks. */
     fun localAddress(): InetAddress?
