@@ -59,4 +59,23 @@ class LateChangeTest {
             assertTrue(node.ringsToday().isEmpty(), "${order.map { it.origin.messageId }} ${node.occurrence(today)}")
         }
     }
+
+    // A Snooze is known from a snapshot under the name of its writer and then comes itself.
+
+    @Test
+    fun `the same Snooze under another author does not ring a finished round again`() {
+        val phone = TestNode(P, FakeClock(eve)).apply { edit(workAlarm()) }
+        phone.runTo(clock("07:05:00"))
+        val resume = clock("07:06:00")
+        phone.apply(Input.RemoteSnooze(remote(B, "snapshot", clock("07:05:00")), today, 42, 1, resume))
+        phone.runTo(clock("07:16:00"))
+        phone.apply(Input.RingTimeout(today))
+        assertEquals(Phase.TIMED_OUT, phone.phase(today))
+        val before = phone.ringsToday()
+        val own = Input.RemoteSnooze(remote(O, "snooze", clock("07:05:00")), today, 42, 1, resume)
+        assertEquals(ResultCode.APPLIED, phone.apply(own).reply.code)
+        assertEquals(O, phone.occurrence(today).snooze?.senderId, "the register still converges")
+        assertEquals(before, phone.ringsToday())
+        assertEquals(Phase.TIMED_OUT, phone.phase(today))
+    }
 }
