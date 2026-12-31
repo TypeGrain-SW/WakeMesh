@@ -67,7 +67,8 @@ internal fun checkZone(value: String, field: String) =
     ensure(value in ianaZones, field, "must be a known IANA zone")
 
 internal fun checkCapabilities(values: List<String>, field: String): WireError? =
-    ensure(values.all { CAPABILITY_PATTERN.matches(it) }, field, "has a badly formed capability")
+    ensure(values.size <= Wm1.MAX_CAPABILITIES, field, "has too many entries")
+        ?: ensure(values.all { CAPABILITY_PATTERN.matches(it) }, field, "has a badly formed capability")
         ?: checkUnique(values, field)
 
 internal fun checkUnique(values: List<*>, field: String) =
