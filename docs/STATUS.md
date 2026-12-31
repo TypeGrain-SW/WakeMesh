@@ -23,8 +23,8 @@
 
 | Этап | Зависит от | Статус | Доказательства / блокер |
 |---|---|---|---|
-| M0 | — | RUNNING | A00, A01 приняты, ждёт A02 |
-| M1 | M0 | PENDING | Для приёмки нужны перезагрузка планшета с кабелем, тестовый PIN и разрешение на слышимый звук |
+| M0 | — | PASS | A00–A02 приняты. Пробелы стенда: docs/hardware/risks.md. Команды CI зафиксированы, на GitHub не запускались: remote нет |
+| M1 | M0 | RUNNING | Для приёмки нужны перезагрузка планшета с кабелем, тестовый PIN и разрешение на слышимый звук |
 | M2 | M1 | PENDING | |
 | M3 | M2 | PENDING | Семь реальных ночей |
 | M4 | M3 | PENDING | |
@@ -43,11 +43,11 @@
 |---|---|---|---|---|---|
 | A00 | — | оркестратор | корень, app (каркас), CI, ADR-001 | PASS | `:domain:test :protocol:test :simulator:test :app:lintDebug :app:assembleDebug`: успешно, 3 теста, 0 замечаний lint. CI на GitHub не запускался |
 | A01 | — | субагент | tools/device-audit, docs/hardware | PASS | self-test 13 OK, серийных номеров в файлах 0. Пробы возможностей из приложения NOT-RUN |
-| A02 | A00 | субагент | protocol | RUNNING | |
-| A03 | A00 | субагент | domain, кроме publicapi | RUNNING | Первым публикует типы для A04 и A08 |
+| A02 | A00 | субагент | protocol | PASS | 6e132c8, `:protocol:test --rerun-tasks`: 158 тестов, 0 ошибок (включая fuzz 500 000 кадров). Схема и валидаторы просмотрены оркестратором. Работа на ART NOT-RUN |
+| A03 | A00 | субагент | domain, кроме publicapi | RUNNING | Типы a16ae6e и reducer a9a8495 опубликованы, ждём тесты и ADR-002 |
 | A05 | A00 | субагент | app/src/**/ui, строки ресурсов | RUNNING | |
-| A04 | A03 (типы) | — | runtime-android | PENDING | |
-| A06 | A02 | — | security | PENDING | |
+| A04 | A03 (типы) | субагент | runtime-android: storage, scheduling, audio, receiver | RUNNING | База включает a9a8495 |
+| A06 | A02 | субагент | runtime-android: security, ADR-004 | RUNNING | |
 | A07 | A03, A04, A06 | — | runtime, AIDL, манифест | PENDING | |
 | A08 | A02, A03 | — | simulator | PENDING | |
 | A09 | A02, A06 | — | transport | PENDING | |
@@ -61,3 +61,4 @@ T01–T20: NOT-RUN.
 
 - applicationId `dev.wakemesh.app`, временный до релиза.
 - targetSdk 36, переход на 37 до начала M2 ([ADR-001](adr/001-sdk-and-modules.md)).
+- Fixtures WM/1 попадают в APK как ресурсы. Исключить из release при интеграции A07.
