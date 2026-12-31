@@ -219,7 +219,7 @@ class EffectExecutorTest {
         val check = core.alarms.ringTimers().keys.single { it.purpose == TriggerPurpose.CHECK }
         assertEquals(today, check.occurrenceId)
 
-        core.clock.advanceTo(core.clock.utcMs + EffectExecutor.RELAUNCH_DELAY_MS)
+        core.clock.advanceTo(core.clock.utcMs + RingWatchdog.SOON_MS)
         core.fireDue()
         assertEquals(listOf(today), core.audio.starts)
     }

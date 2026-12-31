@@ -3,6 +3,7 @@ package dev.wakemesh.runtime.core
 import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.TriggerPurpose
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.runtime.audio.AlarmAudioController
 import dev.wakemesh.runtime.audio.AlarmPlayer
@@ -13,6 +14,7 @@ import dev.wakemesh.runtime.audio.PlaybackService
 import dev.wakemesh.runtime.audio.PlayerFactory
 import dev.wakemesh.runtime.audio.RingQueue
 import dev.wakemesh.runtime.scheduling.FakeAudio
+import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.storage.at
 import java.io.File
@@ -142,7 +144,7 @@ class SoundRecoveryTest {
         assertTrue(sound.phases.isEmpty())
         assertEquals(Phase.RINGING, it.phase(it.occurrence("2027-01-04")))
 
-        it.advanceTo("2027-01-04T07:03")
+        it.advanceTo("2027-01-04T07:02:15")
         assertEquals(2, sound.service.starts)
         sound.controller.onServiceForeground()
         advanceTimeBy(1_000)
@@ -157,12 +159,12 @@ class SoundRecoveryTest {
         sound.controller.onServiceLost()
         assertTrue(Notice.AUDIO_FAILED in it.notices)
 
-        it.advanceTo("2027-01-04T07:01")
+        it.advanceTo("2027-01-04T07:00:15")
         assertEquals(2, sound.service.starts)
     }
 
     @Test
-    fun `a broken player in a living service needs no timer`() = onDevice {
+    fun `a broken player in a living service is left to the queue`() = onDevice {
         val sound = Sound(this, it)
         sound.players.broken = true
         it.audio = sound.controller
@@ -170,7 +172,60 @@ class SoundRecoveryTest {
         sound.controller.onServiceForeground()
         advanceTimeBy(1_000)
         assertEquals(listOf(PlaybackPhase.FAILED), sound.phases)
-        assertEquals(at("2027-01-05T07:00"), it.nextTimer, "the queue repeats it itself")
+
+        it.advanceTo("2027-01-04T07:01")
+        assertEquals(1, sound.service.starts)
+    }
+
+    /** Android restarts a killed service later and later; the exact alarm does not wait for that. */
+    @Test
+    fun `every death of the process in a ring is repaired by the next check`() = onDevice {
+        it.advanceTo("2027-01-04T07:00")
+        for (check in listOf("07:00:15", "07:00:30", "07:00:45")) {
+            it.restartProcess()
+            assertTrue(it.playing.isEmpty())
+            it.advanceTo("2027-01-04T$check")
+            assertEquals(setOf(it.occurrence("2027-01-04")), it.playing, check)
+        }
+    }
+
+    @Test
+    fun `a check does not touch a sounding ring`() = onDevice {
+        it.advanceTo("2027-01-04T07:00")
+        val shown = it.public.station.ringing
+        val notices = it.notices.toList()
+        it.advanceTo("2027-01-04T07:05")
+
+        assertEquals(1, it.soundSources.size)
+        assertEquals(notices, it.notices)
+        assertEquals(shown, it.public.station.ringing)
+        assertEquals(at("2027-01-04T07:05:15"), it.nextTimer, "the guard goes on")
+    }
+
+    @Test
+    fun `a check that comes early is armed again`() = onDevice {
+        it.advanceTo("2027-01-04T07:00")
+        it.clock.advanceTo(at("2027-01-04T07:00:14"))
+        it.fire(it.alarms.timers.minByOrNull { entry -> entry.value }!!.key)
+        assertEquals(at("2027-01-04T07:00:29"), it.nextTimer)
+    }
+
+    @Test
+    fun `a stop and a snooze take the check away`() = onDevice {
+        fun checks() = it.alarms.ringTimers().keys.count { key -> key.purpose == TriggerPurpose.CHECK }
+        suspend fun press(action: PublicAction) {
+            val token = checkNotNull(it.public.station.ringing).token
+            it.hub.openPublic(OWN_UID) {}.act(OWN_UID, token, action)
+        }
+        it.advanceTo("2027-01-04T07:00")
+        assertEquals(1, checks())
+        press(PublicAction.SNOOZE)
+        assertEquals(0, checks())
+
+        it.advanceTo("2027-01-04T07:10")
+        assertEquals(1, checks())
+        press(PublicAction.STOP)
+        assertEquals(0, checks())
     }
 
     @Test

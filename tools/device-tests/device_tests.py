@@ -23,6 +23,10 @@ ROUNDING_SEC = 60
 REBOOT_LEAD_SEC = 130
 RING_LIMIT_SEC = REBOOT_LEAD_SEC + ROUNDING_SEC + 10
 FLAG_SECURE = 0x2000
+# Without the watchdog the system waits about four times longer after every death.
+CORE_DEATHS = 5
+# The watchdog period is 15 s, the rest is the start of the process and the polling.
+RETURN_LIMIT_SEC = 20
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
 
@@ -255,7 +259,7 @@ def processes(device: Device) -> None:
     state = device.state()
     survived = PLAYING in state and device.pid(CORE) == core and not device.pid(PACKAGE)
     device.check("the ring survives the UI", survived, state)
-    for attempt in (1, 2, 3):
+    for attempt in range(1, CORE_DEATHS + 1):
         old = device.pid(CORE)
         # A living UI would bind to the core and start it, which is not the recovery of the system.
         device.check(f"core death {attempt}: no UI process", not device.pid(PACKAGE))
@@ -263,7 +267,7 @@ def processes(device: Device) -> None:
         device.sh(f"run-as {PACKAGE} kill -9 {old}")
         back = False
         # No STATE here: the command itself would start the process.
-        while not back and time.monotonic() - killed < 25:
+        while not back and time.monotonic() - killed < RETURN_LIMIT_SEC:
             back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
         details = f"{time.monotonic() - killed:.1f} s"
         device.check(f"core death {attempt}: the ring is back", back and not device.pid(PACKAGE), details)

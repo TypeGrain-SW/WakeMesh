@@ -4,7 +4,6 @@ import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
-import dev.wakemesh.domain.model.EffectResult
 import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
@@ -19,6 +18,7 @@ import dev.wakemesh.runtime.receiver.CoreEntryPoint
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.scheduling.EffectHost
+import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.security.Admission
 import dev.wakemesh.runtime.security.Caller
 import dev.wakemesh.runtime.security.LocalCommand
@@ -70,6 +70,8 @@ class NodeCore(
     /** Opened once: a repeated attempt after a failure must not open a second database. */
     private val main by lazy { parts.openMain() }
 
+    private val watchdog = RingWatchdog(parts.scheduler, parts.audio) { parts.now().utcMs }
+
     /** Touched only by the queue. */
     private var node: NodeRuntime? = null
 
@@ -100,11 +102,10 @@ class NodeCore(
         serial {
             val runtime = runtime(source, retries)
             if (input is Input.TimerFired) runtime.adoptTimer(input.key, parts.directBoot, parts.now().utcMs)
-            reduce(runtime, input, source)
-            // Late results come only from the player. A lost service forgets its sounds, whatever it said before.
-            if (input is Input.EffectCompleted && input.result == EffectResult.Failed) {
-                runtime.executor.retrySilentRings(runtime.stored.state)
-            }
+            val isCheck = source == WakeSource.EXACT_ALARM && input is Input.Reconcile
+            // A CHECK during a sounding ring has nothing to repair. A reconciliation would announce the ring again.
+            if (!isCheck || !watchdog.allSound(runtime.stored.state)) reduce(runtime, input, source)
+            if (isCheck) watchdog.follow(runtime.stored.state, renews = true)
             if (input == PERIODIC) workOutbox(runtime)
         }
     }
@@ -282,6 +283,7 @@ class NodeCore(
         scheduler = parts.scheduler,
         audio = parts.audio,
         notices = parts.notices,
+        watchdog = watchdog,
         outbox = main?.outbox,
         utcNow = { parts.now().utcMs },
     )
@@ -304,6 +306,7 @@ class NodeCore(
         runtime.commit(transition.state, mustPersist)
         // The ring notification reads the published token, so it must be there before the sound starts.
         publish(runtime)
+        watchdog.follow(runtime.stored.state)
         runtime.projectionSaved = runtime.executor.run(transition.effects, source, Host(runtime))
         if (transition.effects.any { it is Effect.Broadcast }) workOutbox(runtime)
         publish(runtime)
