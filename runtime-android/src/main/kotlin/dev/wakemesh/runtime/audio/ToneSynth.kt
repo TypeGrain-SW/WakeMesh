@@ -14,25 +14,38 @@ object ToneSynth {
     private const val WAV_HEADER_BYTES = 44
     private const val BYTES_PER_SAMPLE = 2
 
-    /** Bundled default sound: a rising three-note motif. */
-    val DEFAULT_MOTIF = listOf(
-        ToneStep(659.25, 220), ToneStep(0.0, 60),
-        ToneStep(783.99, 220), ToneStep(0.0, 60),
-        ToneStep(1046.5, 420), ToneStep(0.0, 620),
+    /** How much the wave is flattened: more is louder at the same peak, and harsher. */
+    private const val DRIVE = 2.5
+
+    private val RISING_NOTES = listOf(
+        ToneStep(1046.5, 150), ToneStep(0.0, 30),
+        ToneStep(1318.5, 150), ToneStep(0.0, 30),
+        ToneStep(1568.0, 240),
     )
 
+    /** Bundled default sound: a rising three-note motif, twice, with short pauses. */
+    val DEFAULT_MOTIF = RISING_NOTES + ToneStep(0.0, 60) + RISING_NOTES + ToneStep(0.0, 280)
+
     /** Built-in replacement for a broken file: an insistent double beep, easy to tell from the default. */
-    val FALLBACK_BEEP = listOf(ToneStep(880.0, 180), ToneStep(0.0, 120), ToneStep(880.0, 180), ToneStep(0.0, 520))
+    val FALLBACK_BEEP = listOf(ToneStep(1174.7, 180), ToneStep(0.0, 120), ToneStep(1174.7, 180), ToneStep(0.0, 240))
 
     /** Mono 16-bit samples of one loop. Every step fades at its edges to avoid clicks. */
     fun samples(steps: List<ToneStep>): ShortArray = steps.flatMap { step ->
         val count = SAMPLE_RATE * step.durationMs / 1000
         List(count) { index ->
             val edge = minOf(index, count - 1 - index, EDGE_SAMPLES).toDouble() / EDGE_SAMPLES
-            val wave = StrictMath.sin(2 * Math.PI * step.frequencyHz * index / SAMPLE_RATE)
-            (wave * edge * AMPLITUDE * Short.MAX_VALUE).toInt().toShort()
+            val phase = 2 * Math.PI * step.frequencyHz * index / SAMPLE_RATE
+            (timbre(phase) * edge * AMPLITUDE * Short.MAX_VALUE).toInt().toShort()
         }
     }.toShortArray()
+
+    /**
+     * A pure tone sounds quiet from the small speaker of a tablet even at the highest volume. The overtones lie
+     * at 2-5 kHz, where such speakers and the ear are at their best.
+     */
+    private fun timbre(phase: Double): Double = StrictMath.tanh(
+        DRIVE * (StrictMath.sin(phase) + 0.8 * StrictMath.sin(2 * phase) + 0.6 * StrictMath.sin(3 * phase)),
+    )
 
     fun wav(samples: ShortArray): ByteArray {
         val dataBytes = samples.size * BYTES_PER_SAMPLE

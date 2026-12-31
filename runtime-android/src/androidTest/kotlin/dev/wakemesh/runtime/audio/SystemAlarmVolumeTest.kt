@@ -44,7 +44,7 @@ class SystemAlarmVolumeTest {
         assertEquals((device.max * 0.6f).toInt(), device.level)
         for (elapsed in 0L..40_000L step 1_000) volume.onRinging(elapsed)
         assertEquals(device.max, device.level)
-        assertEquals(1, VolumeFile(file).load())
+        assertEquals(1, VolumeFile(file).load()?.own)
 
         volume.onSilence()
         assertEquals(1, device.level)
@@ -76,7 +76,7 @@ class SystemAlarmVolumeTest {
             shell("cmd notification set_dnd none")
             waitUntil { !device.mayRaise }
             instrumentation.runOnMainSync(volume::onSilence)
-            assertEquals(2, VolumeFile(file).load())
+            assertEquals(2, VolumeFile(file).load()?.own)
         } finally {
             shell("cmd notification set_dnd off")
         }
