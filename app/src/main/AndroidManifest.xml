@@ -7,8 +7,9 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_wakemesh"
         android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_wakemesh"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <!-- The only exported component: the public clock. It ignores the data of its intent. -->

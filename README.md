@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./WakeMesh-Brand/github/readme-dark.png">
+  <img src="./WakeMesh-Brand/github/readme-light.png" width="100%" alt="WakeMesh — One alarm. Every room.">
+</picture>
+
 # WakeMesh
 
 Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Правила: [AGENTS.md](AGENTS.md).
