@@ -29,6 +29,8 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
@@ -191,6 +193,8 @@ class PairingManagerTest {
         phone.manager.confirm()
         assertEquals(PairingProblem.CONNECTION, station.problem())
         assertEquals(PairingState.Idle, phone.manager.state.value)
+        // The station notices the end before the phone has come to the saving.
+        withTimeout(10_000) { scope.coroutineContext.job.children.toList().joinAll() }
         assertNull(phone.group)
         assertNull(station.group)
     }
