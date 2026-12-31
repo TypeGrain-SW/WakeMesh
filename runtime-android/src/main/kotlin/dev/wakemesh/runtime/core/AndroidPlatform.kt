@@ -91,7 +91,11 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
 
     override suspend fun post(notice: Effect.Notify) {
         val show = { show(notice.notice.name, textOf(notice.notice)) }
-        if (notice.notice == Notice.AUDIO_FAILED) audioFailure.once(ringOf(notice), show) else show()
+        if (notice.notice == Notice.AUDIO_FAILED) {
+            audioFailure.once(ringOf(notice), show)
+        } else {
+            val _ = show()
+        }
     }
 
     /** Once per boot: a process that starts again with the same damage must not return a dismissed notice. */

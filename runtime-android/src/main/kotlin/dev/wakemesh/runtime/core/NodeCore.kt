@@ -191,7 +191,7 @@ class NodeCore(
         val answer = CompletableDeferred<T>()
         queue.send {
             // One failed step must not end the queue. The caller gets the failure.
-            runCatching { block() }.fold(answer::complete, answer::completeExceptionally)
+            val _ = runCatching { block() }.fold(answer::complete, answer::completeExceptionally)
         }
         return answer.await()
     }

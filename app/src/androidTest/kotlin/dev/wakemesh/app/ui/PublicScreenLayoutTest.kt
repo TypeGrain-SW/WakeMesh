@@ -109,7 +109,7 @@ class PublicScreenLayoutTest(private val language: Language, private val screen:
     private fun assertTextFits(buttonTag: String) {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNode(hasAnyAncestor(hasTestTag(buttonTag)), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { val _ = it(layouts) }
         assertFalse(buttonTag, layouts.single().hasVisualOverflow)
     }
 
