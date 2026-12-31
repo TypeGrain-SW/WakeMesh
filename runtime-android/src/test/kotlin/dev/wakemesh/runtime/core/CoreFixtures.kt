@@ -107,6 +107,9 @@ class CoreDevice(
     var transport: PeerTransport = PeerTransport.None
     val keys by lazy { testKeys(newKeyStore().identity) }
     val logs = mutableListOf<String>()
+
+    /** What the keeper was told, and whether something played at that moment. */
+    val kept = mutableListOf<Pair<Boolean, Boolean>>()
     val notices = mutableListOf<Notice>()
     val soundSources = mutableListOf<WakeSource>()
     var facts = PlatformFacts()
@@ -176,6 +179,7 @@ class CoreDevice(
                     override fun send(peer: DeviceId, frame: ByteArray) = transport.send(peer, frame)
                 },
                 log = { logs += it },
+                linkKeeper = { kept += it to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },
                 storageNotice = { storageNotices += it },
             ),
             createPairing = { PairingManager(LoopbackHost(it, clock = { test.testScheduler.currentTime }), process, UnconfinedTestDispatcher(test.testScheduler)) },

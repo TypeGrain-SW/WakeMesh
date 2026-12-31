@@ -293,6 +293,22 @@ class DeliveryTest {
     }
 
     @Test
+    fun `the process is kept alive only while there are peers, and never before the sound`() = onPair {
+        it.phone.core.refresh()
+        assertEquals(setOf(false to false), it.phone.kept.toSet())
+        it.start()
+        assertTrue(it.phone.kept.last().first)
+
+        it.saveForBoth()
+        it.phone.kept.clear()
+        it.phone.advanceTo("2027-01-04T07:00")
+        assertEquals(true to true, it.phone.kept.first())
+        it.phone.kept.clear()
+        it.phone.core.refresh()
+        assertEquals(listOf(true to true), it.phone.kept)
+    }
+
+    @Test
     fun `an unreadable queue does not cost the alarm`() = onPair {
         it.start()
         it.saveForBoth()

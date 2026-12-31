@@ -37,6 +37,11 @@ fun interface StorageNotice {
 }
 
 /** Everything the core needs from the outside. */
+/** Keeps this process alive while there are peers. Called often and only after the sounds. Must not wait or throw. */
+fun interface LinkKeeper {
+    fun keep(hasPeers: Boolean)
+}
+
 class CoreParts(
     val isUnlocked: () -> Boolean,
     val directBoot: DirectBootStorage,
@@ -53,6 +58,7 @@ class CoreParts(
     /** Throws a [StorageException] when they cannot be used. Asked again after every change of the group. */
     val nodeKeys: () -> NodeKeys = { throw StorageException("No keys") },
     val transport: PeerTransport = PeerTransport.None,
+    val linkKeeper: LinkKeeper = LinkKeeper {},
     val storageNotice: StorageNotice = StorageNotice {},
     /** Technical messages only: no names, tokens or IDs. */
     val log: (String) -> Unit = {},
