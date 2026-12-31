@@ -52,7 +52,8 @@ class PinnedTlsTest {
             val connection = tls.accept(listener.accept().apply { soTimeout = 5_000 })
             connection.socket.use {
                 it.outputStream.write(7)
-                it.inputStream.read()
+                // A client that hangs up right after the handshake may look like the ordinary end of the stream.
+                if (it.inputStream.read() != 8) throw IOException("no answer")
             }
             connection.tlsKey
         },

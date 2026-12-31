@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // Certificates for tests, also of the modules that use this one.
+    `java-test-fixtures`
 }
 
 dependencies {

@@ -8,6 +8,7 @@ import dev.wakemesh.runtime.audio.AlarmAudio
 import dev.wakemesh.runtime.scheduling.NoticeSink
 import dev.wakemesh.runtime.security.PublicSettings
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
 import java.time.ZoneId
@@ -71,6 +72,9 @@ class CoreParts(
  * last Stop or Snooze, or until it can no longer ring; it survives the next ring and a restart of the UI.
  */
 data class PublicSnapshot(val station: PublicStationState, val otherStationMayRing: Boolean)
+
+/** This node and its group. [group] is null while the node is alone. */
+data class NodeGroup(val deviceId: String, val epoch: Long, val group: GroupRecord?)
 
 /** Input for private views. It never leaves the core process as a whole. */
 internal data class CoreView(val state: State, val facts: PlatformFacts, val storageOk: Boolean)
