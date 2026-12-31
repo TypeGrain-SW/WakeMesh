@@ -62,12 +62,19 @@ class CoreProcessTest {
     /** T06: the death of Core. The timer belongs to the system, the plan to the storage. */
     @Test
     fun anAlarmSurvivesTheDeathOfCore(): Unit = runBlocking {
-        val before = with(station) { signIn().add(StationOnDevice.daily()) }
+        // The plan is shown first and the answer of the system scheduler a moment later.
+        val before = with(station) {
+            val session = signIn()
+            val id = session.add(StationOnDevice.daily()).draft.alarmId
+            session.shown { shown -> shown.alarms.single { it.draft.alarmId == id }.status.single().armed != ArmedState.UNKNOWN }
+                .alarms.single { it.draft.alarmId == id }
+        }
 
         station.silence()
         with(station) {
             public { true }
-            val after = signIn().shown().alarms.single { it.draft.alarmId == before.draft.alarmId }
+            val after = signIn().shown { shown -> shown.alarms.any { it.draft == before.draft && it.status == before.status } }
+                .alarms.single { it.draft.alarmId == before.draft.alarmId }
             assertEquals(before.draft, after.draft)
             assertEquals(before.nextUtcMs, after.nextUtcMs)
             assertEquals(before.status, after.status)
