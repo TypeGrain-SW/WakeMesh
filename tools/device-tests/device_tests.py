@@ -425,7 +425,9 @@ def appear_on_top(device: Device, is_allowed: bool) -> Iterator[None]:
     try:
         yield
     finally:
-        device.sh(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW {found[1] if found else 'default'}")
+        restore = f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW {found[1] if found else 'default'}"
+        if not device.run("shell", restore, timeout=20)[0]:
+            device.log("NOT RESTORED. Run: adb shell", restore)
 
 
 def notification_over_launcher(device: Device) -> None:

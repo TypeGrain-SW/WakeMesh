@@ -17,6 +17,7 @@ import dev.wakemesh.app.ui.fake.sampleSnapshot
 import dev.wakemesh.app.ui.schedule.AlarmListScreen
 import dev.wakemesh.app.ui.schedule.ListActions
 import dev.wakemesh.app.ui.schedule.ScheduleUi
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -39,10 +40,13 @@ class StationListTest {
             onCreate = { clicks += "create" }, onEdit = { clicks += "edit" }, onSkip = { _, _, _ -> clicks += "skip" },
             onFix = {}, onDevices = {}, onUnlockEditing = { clicks += "unlock" }, onClose = {},
         )
+        val alarm = snapshot.alarms.first()
+        snapshot = snapshot.copy(alarms = listOf(alarm.copy(skippedDates = listOf(LocalDate.of(2027, 1, 3)))))
         compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
 
         compose.onNodeWithText(text(R.string.schedule_station)).assertExists()
         compose.onNodeWithText(text(R.string.schedule_add)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.alarm_skipped).substringBefore("%"), substring = true).assertExists()
         // Devices, close and the confirmation. No alarm can be opened or skipped.
         assertEquals(3, compose.onAllNodes(hasClickAction() and isEnabled()).fetchSemanticsNodes().size)
         compose.onNodeWithText(text(R.string.pair_unlock)).performClick()

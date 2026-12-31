@@ -10,6 +10,7 @@ import dev.wakemesh.runtime.core.ipc.stationRole
 import dev.wakemesh.runtime.core.ipc.toParcel
 import dev.wakemesh.runtime.pairing.PairingProblem
 import dev.wakemesh.runtime.pairing.PairingState
+import dev.wakemesh.runtime.pairing.isPairingCode
 import dev.wakemesh.runtime.pairing.localAddressOf
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
@@ -64,6 +65,16 @@ class PairingAccessTest {
         assertFalse(ui.pair(invite))
         assertTrue(ui.pairing.isEmpty())
         assertThrows<ForeignCallerException> { ui.client.pair(OWN_UID + 1, ui.sessionId, invite) }
+    }
+
+    @Test
+    fun `the code of a station is recognised, other codes are not`() = onDevice {
+        val ui = PrivateUi(it, manages = true)
+        assertTrue(ui.pair(invite))
+        val code = checkNotNull(ui.invitation().code)
+        assertTrue(isPairingCode(code))
+        listOf("", "https://example.org", "WM1:", code.dropLast(4), "WM2:" + code.drop(4)).forEach { assertFalse(isPairingCode(it), it) }
+        assertTrue(ui.pair(PairingCommand.Cancel))
     }
 
     @Test

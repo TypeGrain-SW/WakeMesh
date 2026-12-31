@@ -158,10 +158,17 @@ class PrivateAccess(
         override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) =
             edit { it.skip(id, alarmId, date.toString(), skipped) }
 
+        override fun inviteByCode() = pair { it.pairInvite(id, true) }
+
         override fun inviteByAddress() = pair { it.pairInvite(id, false) }
 
+        override fun joinByCode(code: String, role: StationRole, canControlRing: Boolean) {
+            val rights = rights(canControlRing)
+            pair { it.pairByCode(id, code, role.name, rights) }
+        }
+
         override fun joinByAddress(address: String, port: Int, role: StationRole, canControlRing: Boolean) {
-            val rights = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
+            val rights = rights(canControlRing)
             pair { it.pairByAddress(id, address, port, role.name, rights) }
         }
 
@@ -175,6 +182,8 @@ class PrivateAccess(
             pairing.value = PairingUi.Idle
             true
         }
+
+        private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
 
         private fun pair(call: (IPrivateChannel) -> Boolean) {
             val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {

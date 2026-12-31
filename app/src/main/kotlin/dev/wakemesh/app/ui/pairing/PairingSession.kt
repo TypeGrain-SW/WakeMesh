@@ -17,6 +17,8 @@ sealed interface PairingUi {
         val port: Int,
         /** SystemClock.elapsedRealtime. */
         val deadlineMs: Long,
+        /** Text of the QR code, a secret. Null when the owner types the address. */
+        val code: String? = null,
     ) : PairingUi
 
     data class Comparing(
@@ -51,7 +53,12 @@ sealed interface Check {
 interface PairingSession {
     val pairing: StateFlow<PairingUi>
 
+    /** The phone scans a QR code. */
+    fun inviteByCode()
+
     fun inviteByAddress()
+
+    fun joinByCode(code: String, role: StationRole, canControlRing: Boolean)
 
     fun joinByAddress(address: String, port: Int, role: StationRole, canControlRing: Boolean)
 

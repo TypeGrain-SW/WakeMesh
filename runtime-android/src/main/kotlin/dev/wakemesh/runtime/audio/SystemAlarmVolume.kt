@@ -40,14 +40,17 @@ class SystemAlarmVolume(private val context: Context) : DeviceVolume {
         val main = Handler(Looper.getMainLooper())
         manager.registerAudioDeviceCallback(
             object : AudioDeviceCallback() {
-                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = action()
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                    // The level may belong to the headphones for a moment longer.
+                    main.postDelayed(action, VISIBLE_DELAY_MS)
+                }
             },
             main,
         )
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 // The stream may get its level back a little later than the mode changes.
-                main.postDelayed(action, UNMUTE_DELAY_MS)
+                main.postDelayed(action, VISIBLE_DELAY_MS)
             }
         }
         val filter = IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
@@ -55,7 +58,7 @@ class SystemAlarmVolume(private val context: Context) : DeviceVolume {
     }
 
     private companion object {
-        const val UNMUTE_DELAY_MS = 1_000L
+        const val VISIBLE_DELAY_MS = 1_000L
 
         /** A sudden maximum in the ears is dangerous. A Bluetooth speaker cannot be told from headphones. */
         val PERSONAL_OUTPUTS = setOf(
@@ -80,20 +83,21 @@ class VolumeFile(file: File) : VolumeMemory {
 
     private val file = AtomicFile(file)
 
-    override fun load(): Int? = try {
-        file.readFully().decodeToString().toIntOrNull()
+    override fun load(): SavedVolume? = try {
+        val levels = file.readFully().decodeToString().split(' ').mapNotNull(String::toIntOrNull)
+        if (levels.size == 3) SavedVolume(levels[0], levels[1], levels[2]) else null
     } catch (_: IOException) {
         null
     }
 
-    override fun save(level: Int): Boolean {
+    override fun save(volume: SavedVolume): Boolean {
         val stream = try {
             file.startWrite()
         } catch (_: IOException) {
             return false
         }
         return try {
-            stream.write(level.toString().encodeToByteArray())
+            stream.write("${volume.own} ${volume.from} ${volume.to}".encodeToByteArray())
             file.finishWrite(stream)
             true
         } catch (_: IOException) {
