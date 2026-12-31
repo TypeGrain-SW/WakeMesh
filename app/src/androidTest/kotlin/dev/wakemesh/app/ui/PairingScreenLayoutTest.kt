@@ -3,6 +3,8 @@ package dev.wakemesh.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.LayoutDirection
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -38,6 +41,7 @@ import dev.wakemesh.app.ui.pairing.PairingForm
 import dev.wakemesh.app.ui.pairing.PairingScreen
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
+import dev.wakemesh.app.ui.pairing.readQr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,6 +112,11 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         val bounds = image.getUnclippedBoundsInRoot()
         assertEquals(bounds.width.value, bounds.height.value, 1f)
         assertTrue("${bounds.width}", bounds.width >= 200.dp)
+        val pixels = image.captureToImage().toPixelMap()
+        val luma = ByteArray(pixels.width * pixels.height) {
+            (pixels[it % pixels.width, it / pixels.width].luminance() * 255).toInt().toByte()
+        }
+        assertEquals(code, readQr(luma, pixels.width, pixels.width, pixels.height))
         // The address belongs to the other way, where the whole keys are compared.
         compose.onAllNodesWithText("192.0.2.123", substring = true).assertCountEquals(0)
     }

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -49,9 +50,13 @@ internal fun readQr(luma: ByteArray, rowStride: Int, width: Int, height: Int): S
     }
 }
 
-/** Always dark on white: many readers do not see an inverted code. */
+/**
+ * Always dark on white: many readers do not see an inverted code.
+ *
+ * @param maxSize the code has to be on the screen as a whole
+ */
 @Composable
-internal fun QrImage(text: String) {
+internal fun QrImage(text: String, maxSize: Dp) {
     val image = remember(text) {
         val matrix = qrMatrix(text)
         val pixels = IntArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE }
@@ -60,7 +65,7 @@ internal fun QrImage(text: String) {
     Image(
         bitmap = image,
         contentDescription = stringResource(R.string.pair_code_description),
-        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f),
+        modifier = Modifier.widthIn(max = minOf(360.dp, maxSize)).fillMaxWidth().aspectRatio(1f),
         filterQuality = FilterQuality.None,
     )
 }

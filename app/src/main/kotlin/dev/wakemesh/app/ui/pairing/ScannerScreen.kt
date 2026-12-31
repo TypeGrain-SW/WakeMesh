@@ -64,14 +64,15 @@ internal fun Scanner(onFound: (String) -> Unit, onKeepOpen: () -> Unit, onStop: 
         currentStop()
     }
     Said(stringResource(if (hasFailed) R.string.pair_scan_failed else R.string.pair_scan_text))
+    if (isForeign) Text(stringResource(R.string.pair_scan_foreign), color = MaterialTheme.colorScheme.error)
+    // Above the picture, which takes the whole height of a tablet on its side.
+    OutlinedButton(onStop) { Text(stringResource(R.string.editor_cancel)) }
     if (!hasFailed) {
         CameraView(
             onText = { if (isPairingCode(it)) onFound(it) else isForeign = true },
             onFailed = { hasFailed = true },
         )
     }
-    if (isForeign) Text(stringResource(R.string.pair_scan_foreign), color = MaterialTheme.colorScheme.error)
-    OutlinedButton(onStop) { Text(stringResource(R.string.editor_cancel)) }
 }
 
 @Composable

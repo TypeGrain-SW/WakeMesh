@@ -4,7 +4,7 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.isolateAuto
@@ -53,6 +54,7 @@ import dev.wakemesh.app.ui.schedule.ToggleRow
 import dev.wakemesh.runtime.pairing.PairingProblem
 import kotlinx.coroutines.delay
 
+private val ScreenPadding = 16.dp
 private const val DIGITS_TOGETHER = 4
 private const val MAX_PORT = 65_535
 private const val SECOND_MS = 1_000L
@@ -104,9 +106,10 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
         }
     }
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            val codeSize = maxHeight - ScreenPadding * 2
             Column(
-                Modifier.widthIn(max = ContentMaxWidth).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                Modifier.widthIn(max = ContentMaxWidth).fillMaxSize().verticalScroll(rememberScrollState()).padding(ScreenPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(
@@ -125,7 +128,7 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
                         Said(stringResource(R.string.pair_preparing))
                         OutlinedButton(actions.onCancel) { Text(stringResource(R.string.editor_cancel)) }
                     }
-                    is PairingUi.Inviting -> Invitation(ui, actions.onCancel)
+                    is PairingUi.Inviting -> Invitation(ui, codeSize, actions.onCancel)
                     is PairingUi.Comparing -> Comparison(ui, actions)
                     PairingUi.Done -> {
                         Said(stringResource(R.string.pair_done))
@@ -161,11 +164,11 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             }
         }
         ToggleRow(stringResource(R.string.pair_control), form.canControlRing) { form.canControlRing = it }
-        Button(actions.onScan) { Text(stringResource(R.string.pair_scan_button)) }
         if (form.isCameraRefused) {
             Said(stringResource(R.string.pair_camera_refused))
             OutlinedButton(actions.onSettings) { Text(stringResource(R.string.issue_open_settings)) }
         }
+        Button(actions.onScan) { Text(stringResource(R.string.pair_scan_button)) }
         HorizontalDivider()
         Text(stringResource(R.string.pair_address_text))
         OutlinedTextField(
@@ -209,10 +212,10 @@ private fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun Invitation(ui: PairingUi.Inviting, onCancel: () -> Unit) {
+private fun Invitation(ui: PairingUi.Inviting, codeSize: Dp, onCancel: () -> Unit) {
     if (ui.code != null) {
         Said(stringResource(R.string.pair_invite_code_text))
-        QrImage(ui.code)
+        QrImage(ui.code, codeSize)
     } else {
         Said(stringResource(R.string.pair_invite_text))
         Text(stringResource(R.string.pair_invite_address, isolateLtr(ui.address)), style = MaterialTheme.typography.headlineSmall)
