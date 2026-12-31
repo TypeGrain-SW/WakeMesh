@@ -1,5 +1,11 @@
 package dev.wakemesh.simulator.node
 
+import dev.wakemesh.delivery.DeliveryPolicy
+import dev.wakemesh.delivery.isCovered
+import dev.wakemesh.delivery.snapshotInputs
+import dev.wakemesh.delivery.toPayload
+import dev.wakemesh.delivery.toSnapshotRecords
+import dev.wakemesh.delivery.toSyncRequest
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
@@ -17,11 +23,6 @@ import dev.wakemesh.protocol.assembleSnapshot
 import dev.wakemesh.protocol.v1.OccurrenceOutcome
 import dev.wakemesh.protocol.v1.Snapshot
 import dev.wakemesh.protocol.v1.SnapshotRecord
-import dev.wakemesh.simulator.mapping.isCovered
-import dev.wakemesh.simulator.mapping.snapshotInputs
-import dev.wakemesh.simulator.mapping.toPayload
-import dev.wakemesh.simulator.mapping.toSnapshotRecords
-import dev.wakemesh.simulator.mapping.toSyncRequest
 import dev.wakemesh.simulator.net.Station
 
 /**

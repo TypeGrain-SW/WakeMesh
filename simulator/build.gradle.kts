@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":delivery"))
     implementation(project(":domain"))
     implementation(project(":protocol"))
     testImplementation(platform(libs.junit.bom))

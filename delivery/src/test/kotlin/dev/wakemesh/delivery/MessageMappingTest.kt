@@ -1,4 +1,4 @@
-package dev.wakemesh.simulator.mapping
+package dev.wakemesh.delivery
 
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
@@ -17,36 +17,32 @@ import dev.wakemesh.protocol.EncodeResult
 import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.WireCodec
-import dev.wakemesh.simulator.World
-import dev.wakemesh.simulator.net.Station
-import dev.wakemesh.simulator.scenario.Step
-import dev.wakemesh.simulator.scenario.alarmSpec
-import dev.wakemesh.simulator.scenario.at
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import java.time.DayOfWeek
 import java.time.LocalDate
 
 class MessageMappingTest {
     private val codec = WireCodec()
     private val message = MessageId("70000000-0000-4000-8000-000000000001")
     private val sent = at("2026-12-30T22:00:00")
-    private val origin = Origin.Remote(Station.P.id, message, 1, sent)
-    private val id = OccurrenceId(World.alarmId(1), LocalDate.parse("2026-12-31"))
+    private val origin = Origin.Remote(PHONE, message, 1, sent)
+    private val id = OccurrenceId(ALARM, LocalDate.parse("2026-12-31"))
     private val base = at("2026-12-31T07:00:00")
 
     /** Domain, WM/1 bytes and back. */
     private fun transfer(outbound: Outbound): Pair<ByteArray, Payload> {
-        val header = EnvelopeHeader(World.GROUP_ID, Station.P.id.value, Station.B.id.value, message.value, 1, sent, sent + 60_000)
-        val encoded = codec.encode(header, outbound.toPayload(Station.P.id)) as EncodeResult.Encoded
+        val header = EnvelopeHeader(GROUP, PHONE.value, BEDROOM.value, message.value, 1, sent, sent + 60_000)
+        val encoded = codec.encode(header, outbound.toPayload(PHONE)) as EncodeResult.Encoded
         return encoded.bytes to (codec.decode(encoded.bytes) as DecodeResult.Decoded).payload
     }
 
     @Test
     fun `a plan loses only its private label`() {
-        val spec = alarmSpec(Step.SetAlarm(42, "07:00")).copy(movedRevision = 41)
+        val spec = alarmSpec(setOf(DayOfWeek.SUNDAY, DayOfWeek.THURSDAY)).copy(movedRevision = 41)
         val stamps = listOf(
             OccurrenceStamp(id.date, base, skipped = true),
             OccurrenceStamp(id.date.plusDays(3), base + 3 * 86_400_000L, skipped = false, skipRevision = 43, movedRevision = 0),

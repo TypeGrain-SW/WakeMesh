@@ -1,10 +1,10 @@
 package dev.wakemesh.simulator.check
 
+import dev.wakemesh.delivery.DeliveryPolicy
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.simulator.World
 import dev.wakemesh.simulator.net.Station
-import dev.wakemesh.simulator.node.DeliveryPolicy
 
 /** Rules that hold once all nodes are on, connected and had time to synchronize (R2, R3, R4). */
 class Convergence(private val world: World, private val checker: InvariantChecker) {

@@ -1,5 +1,12 @@
 package dev.wakemesh.simulator.node
 
+import dev.wakemesh.delivery.DeliveryPolicy
+import dev.wakemesh.delivery.ack
+import dev.wakemesh.delivery.occurrenceId
+import dev.wakemesh.delivery.originalResult
+import dev.wakemesh.delivery.toAck
+import dev.wakemesh.delivery.toInput
+import dev.wakemesh.delivery.toPayload
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Input
@@ -21,12 +28,6 @@ import dev.wakemesh.protocol.checkFreshness
 import dev.wakemesh.protocol.v1.Ack
 import dev.wakemesh.protocol.v1.Envelope
 import dev.wakemesh.simulator.World
-import dev.wakemesh.simulator.mapping.ack
-import dev.wakemesh.simulator.mapping.occurrenceId
-import dev.wakemesh.simulator.mapping.originalResult
-import dev.wakemesh.simulator.mapping.toAck
-import dev.wakemesh.simulator.mapping.toInput
-import dev.wakemesh.simulator.mapping.toPayload
 import dev.wakemesh.simulator.net.Frame
 import dev.wakemesh.simulator.net.Station
 
@@ -107,7 +108,7 @@ class Messenger(private val node: SimNode) {
         // Without a link the entry waits for the next one.
         if (!world.network.isUp(node.station, peer)) return
         transmit(peer, key.messageId, entry.payload, entry.sentUtcMs, entry.expiresUtcMs, entry.corr, number)
-        node.later(DeliveryPolicy.retryDelayMs(number, world.jitter)) { attempt(key, loop, number + 1) }
+        node.later(DeliveryPolicy.retryDelayMs(number, world.jitter::nextLong)) { attempt(key, loop, number + 1) }
     }
 
     /** The epoch is current at every attempt: a member keeps its messages after a change of the group. */

@@ -16,10 +16,10 @@
 
 ```bash
 # JVM-модули и симулятор, Android SDK не нужен
-./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :channel:test :simulator:test
+./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :channel:test :delivery:test :simulator:test
 
 # Полная проверка
-./gradlew :domain:test :protocol:test :channel:test :simulator:test :app:lintDebug :app:assembleDebug
+./gradlew :domain:test :protocol:test :channel:test :delivery:test :simulator:test :app:lintDebug :app:assembleDebug
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальные тесты `:app:connectedDebugAndroidTest` запускайте только на явно выбранном тестовом устройстве (`ANDROID_SERIAL`).
