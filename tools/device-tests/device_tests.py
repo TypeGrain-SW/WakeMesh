@@ -27,7 +27,7 @@ FLAG_SECURE = 0x2000
 CORE_DEATHS = 5
 # SessionManager.IDLE_TIMEOUT_MS, and a turn late enough to tell a prolonged session from an ordinary one.
 IDLE_SEC = 30
-LATE_TURN_SEC = 18
+LATE_TURN_SEC = 20
 # The watchdog period is 15 s, the rest is the start of the process and the polling.
 RETURN_LIMIT_SEC = 20
 # The app shows the notification again every 8 s.
@@ -438,16 +438,20 @@ def asks_for_confirmation(device: Device) -> bool:
     return "BiometricPrompt" in device.focus() and not shows_private(device)
 
 
-def confirm_with_pin(device: Device) -> None:
+def confirm_with_pin(device: Device) -> float:
+    """Returns the moment of the confirmation."""
     pin = os.environ.get("WM_PIN", "")
     if not pin.isdigit():
         sys.exit("Set WM_PIN to the PIN of the test device")
     time.sleep(1)
     if "BiometricPrompt" not in device.focus():
-        return device.check("the dialog is there for the PIN", False, device.focus())
+        device.check("the dialog is there for the PIN", False, device.focus())
+        return time.monotonic()
     device.sh(f"input text {pin}")
     device.key(KEY_ENTER)
+    confirmed = time.monotonic()
     time.sleep(3)
+    return confirmed
 
 
 def foreign(device: Device) -> None:
@@ -473,9 +477,11 @@ def foreign(device: Device) -> None:
     for start in ("running", "cold"):
         if start == "cold":
             remove_ui(device)
+            device.check("the UI process is gone", not device.pid(PACKAGE))
         device.sh(f"am start -n {MAIN} {link} {extras}")
         time.sleep(4)
-        shown = "MainActivity" in device.focus() and "Unlock" in device.texts() and not private_records(device)
+        shown = "MainActivity" in device.focus() and "Unlock" in device.texts() and not shows_private(device)
+        shown = shown and not private_records(device)
         device.check(f"a foreign intent opens only the clock, {start} start", shown, device.focus())
     unresolved = "unable to resolve" in device.sh(f"am start {link} -p {PACKAGE} 2>&1").lower()
     device.check("a link has no handler", unresolved)
@@ -485,10 +491,58 @@ def foreign(device: Device) -> None:
     device.key(KEY_HOME)
 
 
+def require_emulator(device: Device) -> None:
+    if device.sh("getprop ro.kernel.qemu; getprop ro.boot.qemu").split()[:1] != ["1"]:
+        sys.exit("This check changes the settings of the device, so it runs on an emulator only")
+
+
+def talkback(device: Device) -> None:
+    """T20: TalkBack names Snooze and Stop and presses them. Emulator with Google services, see README.md."""
+    require_emulator(device)
+    service = "com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService"
+
+    def touch(at: tuple[int, int], times: int) -> None:
+        """Touches of `input` pass by TalkBack, those of the emulator console do not."""
+        for down in (1, 0) * times:
+            device.run("emu", "event", "mouse", str(at[0]), str(at[1]), "0", str(down), timeout=10)
+
+    def read_and_press(word: str, expected: str) -> None:
+        found = re.search(rf'text="{word}[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', device.screen())
+        if not found:
+            return device.check(f"{word} is on the screen", False)
+        left, top, right, bottom = map(int, found.groups())
+        at = (left + right) // 2, (top + bottom) // 2
+        # The dump of the screen has suspended TalkBack.
+        time.sleep(12)
+        device.sh("logcat -c")
+        touch(at, 1)
+        time.sleep(3)
+        said = re.findall(r"ttsOutput= ?(\S.*?)  +queueMode", device.sh("logcat -d"))
+        device.check(f"{word} is named as a button", any(re.match(rf"{word}\b.*\. Button", text) for text in said), said)
+        device.check(f"one touch does not press {word}", "mode=RINGING" in device.state())
+        touch(at, 2)
+        time.sleep(2)
+        device.check(f"{word} by a double tap", expected in device.state(), device.state())
+
+    device.prepare()
+    device.ring_soon(15)
+    device.key(KEY_HOME)
+    device.key(KEY_SLEEP)
+    try:
+        device.sh(f"settings put secure enabled_accessibility_services {service}; settings put secure accessibility_enabled 1")
+        device.expect_ring("rings")
+        time.sleep(3)
+        read_and_press("Snooze", "mode=SNOOZED")
+        device.expect_ring("rings again after the snooze", 90)
+        time.sleep(3)
+        read_and_press("Stop", IDLE)
+    finally:
+        device.sh("settings delete secure enabled_accessibility_services; settings put secure accessibility_enabled 0")
+
+
 def rotation(device: Device) -> None:
     """T11: a rotation neither opens nor keeps a session. Turns the screen: emulator only. Needs WM_PIN."""
-    if device.sh("getprop ro.kernel.qemu; getprop ro.boot.qemu").split()[:1] != ["1"]:
-        sys.exit("This check changes the rotation of the device, so it runs on an emulator only")
+    require_emulator(device)
     device.prepare()
     names = ("user_rotation", "accelerometer_rotation")
     before = {name: device.sh(f"settings get system {name}").strip() for name in names}
@@ -514,8 +568,7 @@ def rotation(device: Device) -> None:
         turn(1)
         device.open_app()
         device.check("turned while hidden: asks again", asks_for_confirmation(device))
-        confirm_with_pin(device)
-        opened = time.monotonic()
+        opened = confirm_with_pin(device)
         device.check("opens again", shows_private(device))
         time.sleep(max(0.0, LATE_TURN_SEC - (time.monotonic() - opened)))
         turn(0)
@@ -589,6 +642,7 @@ def state(device: Device) -> None:
 def main() -> int:
     every = (
         state, ring, lock, reboot, permissions, processes, dark, unlocked, service, moved, private, foreign, rotation,
+        talkback,
     )
     checks = {check.__name__: check for check in every}
     parser = argparse.ArgumentParser(description=__doc__)
