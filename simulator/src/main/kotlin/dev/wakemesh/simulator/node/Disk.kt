@@ -42,8 +42,9 @@ class Disk(state: State) {
         image = image.copy(journal = image.journal + (id to entry.copy(attempts = entry.attempts + 1)))
     }
 
+    /** A message that is already there keeps its send time and deadline. */
     fun putOutbox(entries: List<QueuedMessage>) {
-        image = image.copy(outbox = image.outbox + entries.associateBy { it.key })
+        image = image.copy(outbox = image.outbox + entries.filter { it.key !in image.outbox }.associateBy { it.key })
     }
 
     fun removeOutbox(keys: Collection<MessageKey>) {
