@@ -45,6 +45,9 @@ class AlarmDraftTest {
     @Test
     fun `snooze and label have limits`() {
         assertEquals(setOf(DraftError.SNOOZE_RANGE), errors(valid.copy(snoozeSec = 0)))
+        // RFC 7 and WM/1 allow at most 15 minutes.
+        assertEquals(emptySet<DraftError>(), errors(valid.copy(snoozeSec = 15 * 60)))
+        assertEquals(setOf(DraftError.SNOOZE_RANGE), errors(valid.copy(snoozeSec = 15 * 60 + 1)))
         assertEquals(setOf(DraftError.LABEL_TOO_LONG), errors(valid.copy(label = "x".repeat(MAX_LABEL_LENGTH + 1))))
     }
 

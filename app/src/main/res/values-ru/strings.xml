@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="core_not_ready">Будильники ещё не настроены</string>
     <string name="public_clock_description">Время: %1$s</string>
     <string name="public_unlock">Разблокировать</string>
     <string name="public_core_disconnected">Нет связи со службой будильника. Состояние будильника неизвестно</string>
@@ -71,7 +70,7 @@
     <string name="error_no_targets">Выберите хотя бы одну станцию</string>
     <string name="error_unknown_target">Снимите выбор со станции, которой больше нет в группе</string>
     <string name="error_delay_range">Задержка должна быть от 0 до 60 минут</string>
-    <string name="error_snooze_range">Откладывать можно на срок от 1 до 60 минут</string>
+    <string name="error_snooze_range">Откладывать можно на срок от 1 до 15 минут</string>
     <string name="error_label_too_long">Слишком длинное название</string>
     <string name="save_conflict">Будильник изменён в другом месте. Закройте редактор и откройте снова</string>
     <string name="save_session_ended">Доступ завершён. Разблокируйте снова</string>

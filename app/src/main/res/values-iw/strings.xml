@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="core_not_ready">השעונים המעוררים עדיין לא הוגדרו</string>
     <string name="public_clock_description">השעה: %1$s</string>
     <string name="public_unlock">ביטול נעילה</string>
     <string name="public_core_disconnected">אין חיבור לשירות השעון המעורר. מצב השעון המעורר אינו ידוע</string>
@@ -71,7 +70,7 @@
     <string name="error_no_targets">יש לבחור לפחות תחנה אחת</string>
     <string name="error_unknown_target">יש לבטל את הבחירה בתחנה שכבר לא בקבוצה</string>
     <string name="error_delay_range">ההשהיה צריכה להיות בין 0 ל־60 דקות</string>
-    <string name="error_snooze_range">הדחייה צריכה להיות בין דקה ל־60 דקות</string>
+    <string name="error_snooze_range">הדחייה צריכה להיות בין דקה ל־15 דקות</string>
     <string name="error_label_too_long">השם ארוך מדי</string>
     <string name="save_conflict">השעון המעורר שונה במקום אחר. יש לסגור את העורך ולפתוח שוב</string>
     <string name="save_session_ended">הגישה הסתיימה. יש לבטל את הנעילה שוב</string>

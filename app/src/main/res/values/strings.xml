@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">WakeMesh</string>
-    <string name="core_not_ready">Alarms are not set up yet</string>
     <string name="public_clock_description">Time: %1$s</string>
     <string name="public_unlock">Unlock</string>
     <string name="public_core_disconnected">No connection to the alarm service. Alarm status is unknown</string>
@@ -72,7 +71,7 @@
     <string name="error_no_targets">Choose at least one station</string>
     <string name="error_unknown_target">Clear the station that is no longer in the group</string>
     <string name="error_delay_range">The delay must be from 0 to 60 minutes</string>
-    <string name="error_snooze_range">The snooze must be from 1 to 60 minutes</string>
+    <string name="error_snooze_range">The snooze must be from 1 to 15 minutes</string>
     <string name="error_label_too_long">The name is too long</string>
     <string name="save_conflict">This alarm was changed elsewhere. Close the editor and open it again</string>
     <string name="save_session_ended">Access has ended. Unlock again</string>

@@ -7,7 +7,7 @@ import java.time.ZonedDateTime
 
 const val MAX_DELAY_SEC = 60 * 60
 const val MIN_SNOOZE_SEC = 60
-const val MAX_SNOOZE_SEC = 60 * 60
+const val MAX_SNOOZE_SEC = 15 * 60
 const val STEP_SEC = 60
 const val MAX_LABEL_LENGTH = 80
 
