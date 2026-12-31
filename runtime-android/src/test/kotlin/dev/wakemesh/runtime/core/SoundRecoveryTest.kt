@@ -274,21 +274,32 @@ class SoundRecoveryTest {
         val shown = mutableListOf<Long>()
         val reopened = mutableListOf<Long>()
         backgroundScope.launch {
-            followRing(token, MutableStateFlow(true), { reach }, { shown += currentTime }, { reopened += currentTime }, {})
+            val again = { now: RingReach ->
+                when (now) {
+                    RingReach.OTHER_APP -> shown += currentTime
+                    RingReach.LOCK_SCREEN -> reopened += currentTime
+                    RingReach.OWN_SCREEN, RingReach.LEAVE -> Unit
+                }
+            }
+            followRing(token, MutableStateFlow(true), { reach }, { shown += currentTime }, again, {})
         }
         advanceTimeBy(2 * SHOW_AGAIN_MS + 1)
         assertEquals(listOf(0, SHOW_AGAIN_MS, 2 * SHOW_AGAIN_MS), shown)
 
-        reach = RingReach.LEAVE
+        reach = RingReach.OWN_SCREEN
         advanceTimeBy(5 * SHOW_AGAIN_MS)
         assertEquals(3, shown.size, "the ring screen has its own buttons")
         assertEquals(0, reopened.size)
         reach = RingReach.LOCK_SCREEN
         advanceTimeBy(SHOW_AGAIN_MS)
         assertEquals(3 to 1, shown.size to reopened.size, "the lock screen has no buttons")
+        advanceTimeBy(REOPEN_PAUSE_MS - SHOW_AGAIN_MS)
+        assertEquals(1, reopened.size, "the user may be entering the PIN")
+        advanceTimeBy(SHOW_AGAIN_MS)
+        assertEquals(REOPEN_PAUSE_MS, reopened[1] - reopened[0])
         token.value = null
         advanceTimeBy(5 * SHOW_AGAIN_MS)
-        assertEquals(3 to 1, shown.size to reopened.size, "nothing comes back after a Stop")
+        assertEquals(3 to 2, shown.size to reopened.size, "nothing comes back after a Stop")
     }
 
     @Test

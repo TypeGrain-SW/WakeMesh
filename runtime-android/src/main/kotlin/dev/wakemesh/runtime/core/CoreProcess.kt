@@ -126,10 +126,14 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
                     manager.cancel(REOPEN_ID)
                     manager.notify(ringNotification.notificationId, ringNotification.create(context))
                 },
-                // The system opens the full-screen intent of a new notification only, not of an updated one.
-                reopen = {
-                    manager.cancel(REOPEN_ID)
-                    manager.notify(REOPEN_ID, ringNotification.create(context))
+                again = {
+                    if (it != RingReach.LEAVE) manager.cancel(REOPEN_ID)
+                    when (it) {
+                        RingReach.OWN_SCREEN, RingReach.LEAVE -> Unit
+                        RingReach.OTHER_APP -> manager.notify(ringNotification.notificationId, ringNotification.create(context))
+                        // The system opens the full-screen intent of a new notification only, not of an updated one.
+                        RingReach.LOCK_SCREEN -> manager.notify(REOPEN_ID, ringNotification.create(context))
+                    }
                 },
                 // Does nothing while the service still shows it; the service removes it with itself.
                 hide = {

@@ -29,6 +29,8 @@ CORE_DEATHS = 5
 RETURN_LIMIT_SEC = 20
 # The app shows the notification again every 8 s.
 SHOWN_AGAIN_SEC = 12
+# The next time the ring screen leaves the user a pause for the PIN or an emergency number.
+REOPENED_AGAIN_SEC = 40
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
 
@@ -204,13 +206,13 @@ def lock(device: Device) -> None:
     device.key(KEY_HOME)
     device.key(KEY_SLEEP)
     device.expect_ring("rings")
-    for name, key in (("Home", KEY_HOME), ("Back", KEY_BACK)):
+    for name, key, limit in (("Home", KEY_HOME, SHOWN_AGAIN_SEC), ("Back", KEY_BACK, REOPENED_AGAIN_SEC)):
         device.check(f"before {name}: Stop above the keyguard", device.offers("Stop") and device.is_locked(), device.focus())
         device.key(key)
         time.sleep(1)
         left = "RingActivity" not in device.focus()
         pressed = time.monotonic()
-        while "RingActivity" not in device.focus() and time.monotonic() - pressed < SHOWN_AGAIN_SEC:
+        while "RingActivity" not in device.focus() and time.monotonic() - pressed < limit:
             device.key(KEY_WAKE)
             time.sleep(0.5)
         back = left and "RingActivity" in device.focus() and device.is_locked()

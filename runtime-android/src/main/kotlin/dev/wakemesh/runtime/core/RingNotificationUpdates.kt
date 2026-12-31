@@ -9,9 +9,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 /** One UI takes the small ring notification off an unlocked screen after about 5 s, and Stop goes with it. */
 internal const val SHOW_AGAIN_MS = 8_000L
 
+/** Pause after the ring screen has been opened again: time to enter the PIN or an emergency number. */
+internal const val REOPEN_PAUSE_MS = 4 * SHOW_AGAIN_MS
+
 /** Where the user can find Stop while something rings. */
 internal enum class RingReach {
-    /** A screen of this application is in front, the display is off, or the user is on a call: leave it. */
+    /** A screen of this application is in front. */
+    OWN_SCREEN,
+
+    /** The display is off, the user is on a call, or the system does not let the ring screen open. */
     LEAVE,
 
     /** Another application is in front on an unlocked device. */
@@ -26,24 +32,27 @@ internal enum class RingReach {
  * refused, its buttons and full-screen intent are the only way to notice the ring. [hide] is repeated
  * after the end of the sound, because the service keeps its notification while it lives.
  *
- * @param reach is asked every [SHOW_AGAIN_MS]: the notification is shown again, or [reopen] opens the ring screen.
+ * @param again gets the answer of [reach] every [SHOW_AGAIN_MS], but the lock screen only once in [REOPEN_PAUSE_MS].
  */
 internal suspend fun followRing(
     token: Flow<String?>,
     hasSound: Flow<Boolean>,
     reach: () -> RingReach,
     show: () -> Unit,
-    reopen: () -> Unit,
+    again: (RingReach) -> Unit,
     hide: () -> Unit,
 ) = combine(token, hasSound, ::Pair).distinctUntilChanged().collectLatest { (current, _) ->
     if (current == null) return@collectLatest hide()
     show()
+    var pauseMs = 0L
     while (true) {
         delay(SHOW_AGAIN_MS)
-        when (reach()) {
-            RingReach.LEAVE -> Unit
-            RingReach.OTHER_APP -> show()
-            RingReach.LOCK_SCREEN -> reopen()
+        pauseMs -= SHOW_AGAIN_MS
+        val now = reach()
+        if (now == RingReach.LOCK_SCREEN) {
+            if (pauseMs > 0) continue
+            pauseMs = REOPEN_PAUSE_MS
         }
+        again(now)
     }
 }

@@ -43,11 +43,16 @@ internal class AndroidPlatform(private val context: Context) {
 
     fun ringReach(): RingReach {
         // The ring screen stays above the lock screen when the user only turns the display off.
-        if (!power.isInteractive || isOwnScreenInFront()) return RingReach.LEAVE
+        if (!power.isInteractive) return RingReach.LEAVE
+        if (isOwnScreenInFront()) return RingReach.OWN_SCREEN
         if (!keyguard.isKeyguardLocked) return RingReach.OTHER_APP
         // A call may have its own screen above the lock screen.
-        return if (sound.mode == AudioManager.MODE_NORMAL) RingReach.LOCK_SCREEN else RingReach.LEAVE
+        val mayOpen = sound.mode == AudioManager.MODE_NORMAL && canOpenFullScreen()
+        return if (mayOpen) RingReach.LOCK_SCREEN else RingReach.LEAVE
     }
+
+    private fun canOpenFullScreen(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || notifications.canUseFullScreenIntent()
 
     private fun isOwnScreenInFront(): Boolean {
         // The system lists only the processes of this application here.
@@ -61,7 +66,7 @@ internal class AndroidPlatform(private val context: Context) {
         return PlatformFacts(
             exactAlarms = alarms.canScheduleExactAlarms(),
             notifications = notifications.areNotificationsEnabled(),
-            fullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || notifications.canUseFullScreenIntent(),
+            fullScreen = canOpenFullScreen(),
             audible = !notifications.mutesAlarms(),
             batteryPercent = battery?.let(::percent),
             externalPower = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
