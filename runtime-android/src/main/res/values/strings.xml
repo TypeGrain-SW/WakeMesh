@@ -14,4 +14,7 @@
     <string name="runtime_notice_audio_failed">The alarm sound could not be played</string>
     <string name="runtime_notice_storage">Alarm data cannot be read. Alarms that are already set should still ring, but they cannot be changed. Open the app to try again.</string>
     <string name="runtime_notice_tzdata">The time zone rules have changed. Check the alarm time.</string>
+    <string name="runtime_link_channel">Connection of your devices</string>
+    <string name="runtime_link_title">Working together with your devices</string>
+    <string name="runtime_link_text">On the same network, Stop and alarm changes are shared</string>
 </resources>

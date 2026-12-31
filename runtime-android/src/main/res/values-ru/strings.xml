@@ -16,4 +16,7 @@
     <string name="runtime_notice_audio_failed">Не удалось воспроизвести звук будильника</string>
     <string name="runtime_notice_storage">Не удалось прочитать данные будильников. Уже поставленные должны прозвонить, но изменить их нельзя. Откройте приложение, чтобы повторить попытку.</string>
     <string name="runtime_notice_tzdata">Правила часового пояса изменились. Проверьте время будильника.</string>
+    <string name="runtime_link_channel">Связь между устройствами</string>
+    <string name="runtime_link_title">Работа с вашими устройствами</string>
+    <string name="runtime_link_text">В одной сети передаются остановка и изменения будильников</string>
 </resources>

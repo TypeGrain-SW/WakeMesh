@@ -22,6 +22,7 @@ import dev.wakemesh.runtime.core.ipc.CoreBinder
 import dev.wakemesh.runtime.lan.AndroidLanSystem
 import dev.wakemesh.runtime.lan.LanEvents
 import dev.wakemesh.runtime.lan.LanTransport
+import dev.wakemesh.runtime.lan.SystemLinkKeeper
 import dev.wakemesh.runtime.pairing.AndroidPairingHost
 import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.receiver.UserUnlockedReceiver
@@ -105,6 +106,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             facts = platform::facts,
             nodeKeys = { keyStore.require() },
             transport = lan,
+            linkKeeper = SystemLinkKeeper(context),
             log = { Log.w(TAG, it) },
         ),
         createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup), scope) },
@@ -114,6 +116,8 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
 
     /** Buttons of the notification act as one more public client of this process. */
     private val notificationClient = hub.openPublic(Process.myUid()) {}
+
+    internal fun homeScreen(): PendingIntent? = screens.home()
 
     fun start() {
         watchSystem()

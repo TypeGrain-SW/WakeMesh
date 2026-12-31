@@ -153,7 +153,14 @@ class NodeCore(
             reduce(runtime, Input.Reconcile(ReconcileReason.PERMISSION_CHANGED), WakeSource.SYSTEM)
         } else {
             publish(runtime)
+            keepLink(runtime)
         }
+    }
+
+    /** The locked storage knows nothing about the peers, so it changes nothing. A damaged one cannot use a connection. */
+    private fun keepLink(runtime: NodeRuntime) {
+        if (runtime.mode == StorageMode.LOCKED) return
+        parts.linkKeeper.keep(runtime.mode == StorageMode.FULL && runtime.stored.state.household.members.size > 1)
     }
 
     /** The transport has a new connection to [peer]. What was sent before may be lost. */
@@ -384,6 +391,7 @@ class NodeCore(
         watchdog.follow(runtime.stored.state)
         runtime.projectionSaved = runtime.executor.run(effects, source, Host(runtime))
         publish(runtime)
+        keepLink(runtime)
     }
 
     /** What the delivery of one opened storage may do with the core. */
