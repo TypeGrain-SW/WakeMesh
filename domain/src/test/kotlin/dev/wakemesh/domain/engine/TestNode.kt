@@ -77,6 +77,13 @@ class TestNode(val id: DeviceId, val clock: FakeClock, household: Household = HO
         return transition
     }
 
+    /** Independent copy with its own clock, platform and history. */
+    fun fork(): TestNode = TestNode(id, FakeClock(clock.utcMs)).also {
+        it.state = state
+        it.timers.putAll(timers)
+        it.playing.addAll(playing)
+    }
+
     fun occurrence(id: OccurrenceId): Occurrence = state.occurrences.getValue(id)
 
     fun phase(id: OccurrenceId): Phase = occurrence(id).phase
