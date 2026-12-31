@@ -50,6 +50,9 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     var cut = false
     var soundUtcMs = 0L
 
+    /** Boot of the last sound, resumed ones included. */
+    var soundBoot = ""
+
     /** The same moment in true time: the clock of the node may be corrected while it rings. */
     var soundSince = 0L
 
@@ -103,7 +106,9 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
         resumeUtcMs = resume
         since = now
         // The sound that is on now is the ring of a time that has already come.
-        doneRound = if (sounding && triggerUtcMs <= sample.utcMs) round else minOf(doneRound, round - 1)
+        val isThatRing = sounding && triggerUtcMs <= sample.utcMs
+        doneRound = if (isThatRing) round else minOf(doneRound, round - 1)
+        if (isThatRing) soundedRound = round
     }
 
     /**

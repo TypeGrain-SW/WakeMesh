@@ -134,7 +134,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 is Input.Reconcile -> {
                     plan.clockCorrected(node.clock.bootId, utc)
                     // After a reboot the ten minutes are counted by the clock, right or wrong.
-                    plan.rings.values.filter { it.isCutByReboot(node.clock.bootId) && utc - it.soundUtcMs >= RING_MS }.forEach { it.cut = false }
+                    plan.rings.values.filter { it.cut && it.soundBoot != node.clock.bootId && utc - it.soundUtcMs >= RING_MS }.forEach { it.cut = false }
                 }
                 is Input.PeerAck -> confirmation(node, input, before, transition.state)
                 else -> Unit
@@ -228,6 +228,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
             ring.soundSince = world.loop.now
             ringLog += Triple(node.station, id, world.loop.now)
         }
+        ring.soundBoot = node.clock.bootId
         ring.cut = false
         ring.sounding = true
         ring.doneRound = ring.round
