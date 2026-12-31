@@ -7,7 +7,8 @@ import dev.wakemesh.domain.model.State
 data class StoredState(val state: State, val sequence: Long)
 
 sealed interface LoadResult {
-    data class Loaded(val stored: StoredState) : LoadResult
+    /** [damage] is set when a part of the data was lost and an older version is used. */
+    data class Loaded(val stored: StoredState, val damage: Exception? = null) : LoadResult
 
     /** Nothing was ever saved: the node is not set up. */
     data object Empty : LoadResult

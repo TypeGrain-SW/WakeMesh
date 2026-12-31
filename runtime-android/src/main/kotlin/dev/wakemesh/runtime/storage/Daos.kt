@@ -92,6 +92,9 @@ interface OutboxDao {
     )
     suspend fun countAttempt(messageId: String, recipientId: String, atUtcMs: Long)
 
+    @Query("UPDATE outbox SET deadlineUtcMs = :deadlineUtcMs WHERE messageId = :messageId")
+    suspend fun setDeadline(messageId: String, deadlineUtcMs: Long)
+
     @Query("UPDATE outbox SET lastAck = :code WHERE messageId = :messageId AND recipientId = :recipientId")
     suspend fun setAck(messageId: String, recipientId: String, code: String)
 

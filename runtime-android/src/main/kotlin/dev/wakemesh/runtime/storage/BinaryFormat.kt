@@ -25,9 +25,11 @@ internal class FieldWriter {
     /** Names survive reordering of the constants. */
     fun enum(value: Enum<*>) = text(value.name)
 
-    fun text(value: String) = value.toByteArray(Charsets.UTF_8).let {
-        out.writeInt(it.size)
-        out.write(it)
+    fun text(value: String) = bytes(value.toByteArray(Charsets.UTF_8))
+
+    fun bytes(value: ByteArray) {
+        out.writeInt(value.size)
+        out.write(value)
     }
 
     fun <T> list(values: Collection<T>, write: (T) -> Unit) {
@@ -56,7 +58,9 @@ internal class FieldReader(bytes: ByteArray) {
 
     inline fun <reified E : Enum<E>> enum(): E = enumValueOf(text())
 
-    fun text(): String = ByteArray(size()).also(input::readFully).toString(Charsets.UTF_8)
+    fun text(): String = bytes().toString(Charsets.UTF_8)
+
+    fun bytes(): ByteArray = ByteArray(size()).also(input::readFully)
 
     fun <T> list(read: () -> T): List<T> = List(size()) { read() }
 

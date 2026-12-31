@@ -1,0 +1,144 @@
+package dev.wakemesh.runtime.storage
+
+import dev.wakemesh.domain.engine.WakeEngine
+import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Outbound
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.PresenceReport
+import dev.wakemesh.domain.model.PresenceRule
+import dev.wakemesh.domain.model.PresenceState
+import dev.wakemesh.domain.model.PresenceStatus
+import dev.wakemesh.domain.model.ReconcileReason
+import dev.wakemesh.domain.model.SnoozeVector
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TimeSample
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class LockedMergeTest {
+    private val today = occ("2027-01-04")
+    private val evening = at("2027-01-03T22:00")
+    private val base = at("2027-01-04T07:00")
+    private val planned = WakeEngine().reduce(emptyState(), upsert(alarm(), evening), FakeClock(evening).now()).state
+
+    private val ring = LockedEvent.RingStarted(today, 42, 0, TimeSample(base, 1, "boot-2"))
+    private val snooze = snoozed(1, base + 600_000, "s1")
+    private val stop = LockedEvent.Stopped(today, 42, MessageId("x1"), base + 60_000)
+
+    private fun snoozed(round: Int, resume: Long, message: String, revision: Long = 42) =
+        LockedEvent.Snoozed(today, revision, SnoozeVector(round, resume, B, MessageId(message)), resume - 600_000)
+
+    private fun merge(vararg events: LockedEvent, state: State = planned) = LockedMerge.merge(state, events.toList())
+
+    private fun State.today() = occurrences.getValue(today)
+
+    @Test
+    fun `stop wins over any snooze in every order`() {
+        val events = listOf(ring, snooze, stop, snoozed(3, base + 900_000, "s3"))
+        val results = permutations(events).map { LockedMerge.merge(planned, it) }
+        assertEquals(1, results.toSet().size)
+        assertEquals(Phase.DISMISSED, results.first().today().phase)
+    }
+
+    @Test
+    fun `merging twice changes nothing`() {
+        listOf(listOf(ring), listOf(ring, snooze), listOf(ring, snooze, stop)).forEach { events ->
+            val once = LockedMerge.merge(planned, events)
+            assertEquals(once, LockedMerge.merge(once, events))
+        }
+    }
+
+    @Test
+    fun `stop is announced to the other nodes and kept for duplicates`() {
+        val merged = merge(ring, stop)
+        val sent = merged.pendingEffects.values.filterIsInstance<Effect.Broadcast>().single { it.messageId.value == "x1" }
+        assertEquals(setOf(P, O), sent.recipients)
+        assertEquals(Outbound.Stop(today, 42, 0), sent.message)
+        assertEquals(setOf(P, O), merged.today().delivery?.unconfirmed)
+        assertTrue(merged.inbox.keys.any { it.senderId == B && it.messageId.value == "x1" })
+        assertTrue(merged.pendingEffects.values.none { it is Effect.ArmTimer && it.plan.key.occurrenceId == today })
+    }
+
+    @Test
+    fun `snooze moves all targets and only the last one is sent`() {
+        val merged = merge(ring, snooze, snoozed(2, base + 1_200_000, "s2"))
+        assertEquals(Phase.SNOOZED, merged.today().phase)
+        assertEquals(base + 1_200_000, merged.today().targets.getValue(B).triggerUtcMs)
+        assertEquals(base + 1_500_000, merged.today().targets.getValue(O).triggerUtcMs)
+        val sent = merged.pendingEffects.values.filterIsInstance<Effect.Broadcast>().filter { it.message is Outbound.Snooze }
+        assertEquals(listOf("s2"), sent.map { it.messageId.value })
+    }
+
+    @Test
+    fun `a newer plan keeps its time against an old snooze but not against stop`() {
+        val edited = WakeEngine()
+            .reduce(planned, upsert(alarm(time = "08:00", revision = 43), evening + 1), FakeClock(evening + 1).now()).state
+        val snoozedOld = merge(ring, snooze, state = edited)
+        assertNull(snoozedOld.today().snooze)
+        assertEquals(edited.today().phase, snoozedOld.today().phase)
+        assertEquals(Phase.DISMISSED, merge(ring, stop, state = edited).today().phase)
+    }
+
+    @Test
+    fun `a removed alarm is not revived`() {
+        val state = planned.copy(occurrences = planned.occurrences - today)
+        assertEquals(state, merge(ring, snooze, stop, state = state))
+    }
+
+    @Test
+    fun `an outcome of an old round does not end a newer one`() {
+        val merged = merge(ring, LockedEvent.Closed(today, 42, 0, Phase.TIMED_OUT, base + 600_000), snooze)
+        assertEquals(Phase.SNOOZED, merged.today().phase)
+    }
+
+    @Test
+    fun `reconcile after a merge neither repeats a finished ring nor touches tomorrow`() {
+        val clock = FakeClock(base + 300_000).also { it.reboot() }
+        val merged = merge(ring, stop)
+        val next = WakeEngine().reduce(merged, Input.Reconcile(ReconcileReason.BOOT), clock.now())
+        assertTrue(next.effects.none { it is Effect.StartAudio })
+        val armed = next.effects.filterIsInstance<Effect.ArmTimer>().map { it.plan.key.occurrenceId }
+        assertEquals(listOf(occ("2027-01-05")), armed)
+    }
+
+    @Test
+    fun `the plan holds nothing private`() {
+        val plan = DirectBootPlan.of(StoredState(planned, 3), evening)
+        val text = DirectBootPlan.encode(plan).toString(Charsets.ISO_8859_1)
+        assertFalse(text.contains(SECRET_LABEL))
+        assertFalse(text.contains(ZONE.id))
+        assertTrue(plan.occurrences.all { it.targets.keys == setOf(B) && it.delivery == null })
+        assertTrue(plan.toState().alarms.isEmpty())
+    }
+
+    @Test
+    fun `a sound name that is not technical is replaced`() {
+        val spec = alarm().let { it.copy(targets = it.targets.map { t -> t.copy(soundProfile = "Songs/Anna.mp3") }) }
+        val state = WakeEngine().reduce(emptyState(), upsert(spec, evening), FakeClock(evening).now()).state
+        val plan = DirectBootPlan.of(StoredState(state, 1), evening)
+        assertTrue(plan.occurrences.all { it.targets.getValue(B).soundProfile == "default" })
+    }
+
+    @Test
+    fun `confirmed absence stays silent before unlock and doubt rings`() {
+        val away = PresenceReport(PresenceStatus.AWAY_CONFIRMED, evening, base + 1)
+        fun phaseAtRing(presence: PresenceState): Phase {
+            val state = WakeEngine().reduce(
+                emptyState().copy(presence = presence), upsert(alarm(presence = PresenceRule.HOME_ONLY), evening), FakeClock(evening).now(),
+            ).state
+            val clock = FakeClock(base).also { it.reboot() }
+            val locked = DirectBootPlan.of(StoredState(state, 1), evening).toState()
+            return WakeEngine().reduce(locked, Input.Reconcile(ReconcileReason.BOOT), clock.now()).state.today().phase
+        }
+        assertEquals(Phase.SUPPRESSED, phaseAtRing(PresenceState(automatic = away)))
+        assertEquals(Phase.RINGING, phaseAtRing(PresenceState(automatic = away.copy(validUntilUtcMs = base - 1))))
+    }
+
+    private fun <T> permutations(items: List<T>): List<List<T>> =
+        if (items.isEmpty()) listOf(emptyList()) else items.flatMap { item -> permutations(items - item).map { listOf(item) + it } }
+}
