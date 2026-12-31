@@ -49,7 +49,7 @@ class LoopbackHost(private val core: NodeCore, private val clock: () -> Long) : 
 
     override fun localAddress(): InetAddress = InetAddress.getLoopbackAddress()
 
-    override fun bindToLocalNetwork(socket: Socket) = Unit
+    override fun bindToLocalNetwork(socket: Socket, target: InetAddress) = Unit
 
     override fun monotonicMs() = clock()
 

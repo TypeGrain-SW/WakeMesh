@@ -74,7 +74,7 @@ class PairingManagerTest {
         override fun keys(mayReplace: Boolean) = keys
         override val mayUseNetwork get() = isAllowed
         override fun localAddress() = address
-        override fun bindToLocalNetwork(socket: Socket) = Unit
+        override fun bindToLocalNetwork(socket: Socket, target: InetAddress) = Unit
         override fun monotonicMs() = clock.get()
         override fun utcMs() = clock.get()
         override fun newId() = UUID.randomUUID().toString()

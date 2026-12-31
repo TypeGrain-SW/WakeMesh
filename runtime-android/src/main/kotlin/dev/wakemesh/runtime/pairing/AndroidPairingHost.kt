@@ -25,6 +25,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 
 /** Known networks are reported at once, so this is only for a slow system. */
 private const val NETWORK_WAIT_MS = 2_000L
@@ -59,11 +60,11 @@ internal class AndroidPairingHost(
         return store.create()
     }
 
-    override fun localAddress(): InetAddress? = localNetwork()?.second
+    override fun localAddress(): InetAddress? = localNetwork { true }?.second
 
     /** The system would send it over the mobile network when the Wi-Fi has no internet. */
-    override fun bindToLocalNetwork(socket: Socket) {
-        val network = localNetwork()?.first ?: throw IOException("no local network")
+    override fun bindToLocalNetwork(socket: Socket, target: InetAddress) {
+        val network = localNetwork { properties -> properties.routes.any { !it.isDefaultRoute && it.matches(target) } }?.first ?: throw IOException("no local network")
         network.bindSocket(socket)
     }
 
@@ -73,23 +74,28 @@ internal class AndroidPairingHost(
 
     override fun newId(): String = UUID.randomUUID().toString()
 
-    /** Wi-Fi or Ethernet, also without internet. Never the mobile network and never a VPN. */
-    private fun localNetwork(): Pair<Network, InetAddress>? {
+    /**
+     * Wi-Fi or Ethernet, also without internet. Never the mobile network and never a VPN. With both connected,
+     * a network that [fits] wins, and any other is only used when none does.
+     */
+    private fun localNetwork(fits: (LinkProperties) -> Boolean): Pair<Network, InetAddress>? {
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         val found = CompletableFuture<Pair<Network, InetAddress>>()
+        val other = AtomicReference<Pair<Network, InetAddress>?>(null)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                localAddressOf(properties.linkAddresses.map { it.address })?.let { found.complete(network to it) }
+                val address = localAddressOf(properties.linkAddresses.map { it.address }) ?: return
+                if (fits(properties)) found.complete(network to address) else other.compareAndSet(null, network to address)
             }
         }
         connectivity.registerNetworkCallback(request, callback)
         return try {
             found.get(NETWORK_WAIT_MS, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
-            null
+            other.get()
         } finally {
             connectivity.unregisterNetworkCallback(callback)
         }
