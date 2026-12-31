@@ -1,0 +1,221 @@
+package dev.wakemesh.runtime.storage
+
+import dev.wakemesh.domain.model.AlarmId
+import dev.wakemesh.domain.model.AlarmRecord
+import dev.wakemesh.domain.model.AlarmSpec
+import dev.wakemesh.domain.model.AlarmTarget
+import dev.wakemesh.domain.model.Delivery
+import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.domain.model.Dismissal
+import dev.wakemesh.domain.model.Household
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Occurrence
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.PresenceReport
+import dev.wakemesh.domain.model.PresenceState
+import dev.wakemesh.domain.model.Ringing
+import dev.wakemesh.domain.model.SkipMark
+import dev.wakemesh.domain.model.SnoozeVector
+import dev.wakemesh.domain.model.TargetPlan
+import dev.wakemesh.domain.model.TimeSample
+import java.time.DayOfWeek
+import java.time.LocalTime
+import java.time.ZoneId
+
+/** Node fields that have no table of their own. */
+internal data class NodeHeader(val household: Household, val presence: PresenceState, val bootId: String?)
+
+/**
+ * Payloads of the state tables. Version 1 is frozen by a golden test: change a format only by adding
+ * a new version and keeping the old reader.
+ */
+internal object StateCodec {
+    const val VERSION = 1
+
+    fun encode(value: NodeHeader) = encodePayload(VERSION) {
+        with(value.household) {
+            text(ownerId.value)
+            long(membershipEpoch)
+            list(members) { text(it.value) }
+            list(controllers) { text(it.value) }
+        }
+        with(value.presence) {
+            long(manualSeq)
+            long(automaticSeq)
+            listOf(manual, automatic, localContact).forEach { optional(it, ::report) }
+        }
+        optional(value.bootId, ::text)
+    }
+
+    fun decodeHeader(bytes: ByteArray): NodeHeader = decode(bytes) {
+        val household = Household(
+            ownerId = deviceId(),
+            membershipEpoch = long(),
+            members = list(::deviceId).toSet(),
+            controllers = list(::deviceId).toSet(),
+        )
+        val presence = PresenceState(long(), long(), optional(::report), optional(::report), optional(::report))
+        NodeHeader(household, presence, optional(::text))
+    }
+
+    fun encode(value: AlarmRecord) = encodePayload(VERSION) {
+        text(value.alarmId.value)
+        text(value.writerId.value)
+        long(value.revision)
+        optional(value.spec, ::spec)
+        list(value.stamps.entries) { (date, utcMs) ->
+            date(date)
+            long(utcMs)
+        }
+        list(value.skips.entries) { (date, mark) ->
+            date(date)
+            long(mark.revision)
+            bool(mark.skipped)
+        }
+        long(value.effectiveFromUtcMs)
+        optional(value.materializedOn, ::date)
+    }
+
+    fun decodeAlarm(bytes: ByteArray): AlarmRecord = decode(bytes) {
+        AlarmRecord(
+            alarmId = AlarmId(text()),
+            writerId = deviceId(),
+            revision = long(),
+            spec = optional(::spec),
+            stamps = list { date() to long() }.toMap(),
+            skips = list { date() to SkipMark(long(), bool()) }.toMap(),
+            effectiveFromUtcMs = long(),
+            materializedOn = optional(::date),
+        )
+    }
+
+    fun encode(value: Occurrence) = encodePayload(VERSION) {
+        occurrenceId(value.id)
+        long(value.planRevision)
+        long(value.baseUtcMs)
+        long(value.firstBaseUtcMs)
+        int(value.snoozeSec)
+        list(value.targets.values, ::targetPlan)
+        enum(value.phase)
+        bool(value.tzMismatch)
+        long(value.generation)
+        optional(value.snooze, ::snooze)
+        optional(value.ringing) { time(it.started) }
+        optional(value.armFailure, ::enum)
+        optional(value.dismissal) {
+            text(it.senderId.value)
+            text(it.messageId.value)
+        }
+        optional(value.delivery) { delivery ->
+            text(delivery.messageId.value)
+            list(delivery.unconfirmed) { text(it.value) }
+        }
+        optional(value.closedUtcMs, ::long)
+    }
+
+    fun decodeOccurrence(bytes: ByteArray): Occurrence = decode(bytes) {
+        Occurrence(
+            id = occurrenceId(),
+            planRevision = long(),
+            baseUtcMs = long(),
+            firstBaseUtcMs = long(),
+            snoozeSec = int(),
+            targets = list(::targetPlan).associateBy { it.deviceId },
+            phase = enum(),
+            tzMismatch = bool(),
+            generation = long(),
+            snooze = optional(::snooze),
+            ringing = optional { Ringing(time()) },
+            armFailure = optional { enum() },
+            dismissal = optional { Dismissal(deviceId(), MessageId(text())) },
+            delivery = optional { Delivery(MessageId(text()), list(::deviceId).toSet()) },
+            closedUtcMs = optional(::long),
+        )
+    }
+
+    private fun <T> decode(bytes: ByteArray, read: FieldReader.() -> T): T = decodePayload(bytes) { version ->
+        if (version != VERSION) unsupportedVersion(version)
+        read()
+    }
+}
+
+internal fun FieldWriter.occurrenceId(id: OccurrenceId) {
+    text(id.alarmId.value)
+    date(id.date)
+}
+
+internal fun FieldReader.occurrenceId() = OccurrenceId(AlarmId(text()), date())
+
+internal fun FieldReader.deviceId() = DeviceId(text())
+
+internal fun FieldWriter.time(value: TimeSample) {
+    long(value.utcMs)
+    long(value.monotonicMs)
+    text(value.bootId)
+}
+
+internal fun FieldReader.time() = TimeSample(long(), long(), text())
+
+internal fun FieldWriter.snooze(value: SnoozeVector) {
+    int(value.round)
+    long(value.resumeUtcMs)
+    text(value.senderId.value)
+    text(value.messageId.value)
+}
+
+internal fun FieldReader.snooze() = SnoozeVector(int(), long(), deviceId(), MessageId(text()))
+
+internal fun FieldWriter.report(value: PresenceReport) {
+    enum(value.status)
+    long(value.observedUtcMs)
+    long(value.validUntilUtcMs)
+}
+
+internal fun FieldReader.report() = PresenceReport(enum(), long(), long())
+
+internal fun FieldWriter.spec(value: AlarmSpec) {
+    text(value.alarmId.value)
+    long(value.revision)
+    text(value.writerId.value)
+    text(value.zoneId.id)
+    int(value.localTime.toSecondOfDay())
+    list(value.targets) {
+        text(it.deviceId.value)
+        int(it.offsetSec)
+        enum(it.presence)
+        text(it.soundProfile)
+    }
+    list(value.weekdays) { int(it.value) }
+    optional(value.oneShotDate, ::date)
+    bool(value.enabled)
+    enum(value.unknownPolicy)
+    int(value.snoozeSec)
+    optional(value.privateLabel, ::text)
+}
+
+internal fun FieldReader.spec() = AlarmSpec(
+    alarmId = AlarmId(text()),
+    revision = long(),
+    writerId = deviceId(),
+    zoneId = ZoneId.of(text()),
+    localTime = LocalTime.ofSecondOfDay(int().toLong()),
+    targets = list { AlarmTarget(deviceId(), int(), enum(), text()) },
+    weekdays = list { DayOfWeek.of(int()) }.toSet(),
+    oneShotDate = optional(::date),
+    enabled = bool(),
+    unknownPolicy = enum(),
+    snoozeSec = int(),
+    privateLabel = optional(::text),
+)
+
+private fun FieldWriter.targetPlan(value: TargetPlan) {
+    text(value.deviceId.value)
+    int(value.offsetSec)
+    enum(value.presenceRule)
+    enum(value.unknownPolicy)
+    text(value.soundProfile)
+    long(value.triggerUtcMs)
+    enum(value.armState)
+}
+
+private fun FieldReader.targetPlan() = TargetPlan(deviceId(), int(), enum(), enum(), text(), long(), enum())
