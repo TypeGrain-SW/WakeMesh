@@ -1,0 +1,14 @@
+name: Задача
+description: Новая возможность, испытание, решение или обслуживание
+body:
+  - type: textarea
+    id: why
+    attributes: { label: Зачем, description: "Раздел RFC, если он есть" }
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes: { label: "Готово, когда", value: "- [ ] " }
+    validations: { required: true }
+  - type: input
+    id: depends
+    attributes: { label: Зависит от }

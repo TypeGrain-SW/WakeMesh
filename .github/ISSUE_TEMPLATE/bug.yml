@@ -1,0 +1,32 @@
+name: Ошибка
+description: Будильник не прозвонил, прозвонил лишний раз или приложение работает неверно
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Репозиторий публичный. Не прикладывайте PIN, серийные номера, адреса, личные журналы и записи. Об уязвимостях пишите по [SECURITY.md](https://github.com/TypeGrain-SW/WakeMesh/blob/main/SECURITY.md)."
+  - type: textarea
+    id: actual
+    attributes: { label: Что произошло, description: "Время по часам устройства, что было на экране, был ли звук" }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Что ожидалось }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Как повторить }
+    validations: { required: true }
+  - type: input
+    id: environment
+    attributes: { label: Модель, версия Android и ревизия приложения }
+    validations: { required: true }
+  - type: checkboxes
+    id: state
+    attributes:
+      label: Состояние устройства
+      options:
+        - label: Экран был заблокирован
+        - label: После перезагрузки до первой разблокировки
+        - label: Не было сети
+        - label: Работа от батареи

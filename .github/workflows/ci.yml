@@ -20,7 +20,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :simulator:test
   android:
-    name: Android lint and debug APK
+    name: Android tests, lint and debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -28,4 +28,4 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :domain:test :protocol:test :app:lintDebug :app:assembleDebug
+      - run: ./gradlew :runtime-android:testDebugUnitTest :app:testDebugUnitTest :runtime-android:lintDebug :app:lintDebug :app:assembleDebug :runtime-android:assembleDebugAndroidTest :app:assembleDebugAndroidTest
