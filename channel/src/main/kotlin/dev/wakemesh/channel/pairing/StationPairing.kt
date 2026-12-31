@@ -72,12 +72,15 @@ class StationPairing internal constructor(
         return PairingTicket(host, port, KeyFingerprint.of(self.tlsKey), nonce, nowUtcMs + PairingInvitation.LIFETIME_MS)
     }
 
-    /** Also disconnects the peer that took the invitation. Too late when the composition is being saved. */
+    /**
+     * Also disconnects the peer that took the invitation. Too late when the composition is being saved.
+     * Does not block, so a screen may call it.
+     */
     @Synchronized
     fun cancel() {
         if (saving != null) return
         invitation = invitation.cancel(nowMs())
-        claimed?.close()
+        claimed?.abort()
     }
 
     /**
@@ -134,8 +137,11 @@ class StationPairing internal constructor(
 
         override fun decline() {
             // While confirm() is running the connection is its own, and closing it is the only safe answer.
-            if (isAnswered.compareAndSet(false, true)) link.refuse(PairingFailure.DECLINED)
-            cancel()
+            try {
+                if (isAnswered.compareAndSet(false, true)) link.refuse(PairingFailure.DECLINED)
+            } finally {
+                cancel()
+            }
         }
 
         /** Exactly what the owner saw on this screen, signed by the key from this very connection. */
@@ -249,6 +255,7 @@ interface StationSession {
      */
     fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership
 
+    /** Tells the phone, so it may block like [confirm]: never on the main thread. */
     fun decline()
 }
 

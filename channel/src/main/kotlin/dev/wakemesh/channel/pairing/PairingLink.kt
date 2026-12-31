@@ -49,7 +49,7 @@ internal fun storing(store: () -> Unit) = try {
     throw PairingException(PairingFailure.STORAGE_ERROR, e)
 }
 
-/** Messages of a pairing over one connection. Blocking, not thread-safe except for [close]. */
+/** Messages of a pairing over one connection. Blocking, not thread-safe except for [close] and [abort]. */
 internal class PairingLink(private val connection: PinnedConnection) : Closeable {
     val peerKey get() = connection.tlsKey
     private val input = connection.socket.inputStream
@@ -109,6 +109,9 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
     }
 
     override fun close() = connection.close()
+
+    /** Hangs up without a word and without blocking. */
+    fun abort() = connection.abort()
 
     private fun PairingRefused.failure(): PairingFailure =
         wireValueOrNull<PairingFailure>(reason)?.takeIf { it <= PairingFailure.STORAGE_ERROR } ?: PairingFailure.INVALID

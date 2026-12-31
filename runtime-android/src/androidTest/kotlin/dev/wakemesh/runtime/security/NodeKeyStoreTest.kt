@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.security
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.UserManager
 import android.security.keystore.KeyInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,13 @@ import dev.wakemesh.channel.OpenResult
 import dev.wakemesh.channel.PeerTrust
 import dev.wakemesh.channel.PinnedTls
 import dev.wakemesh.channel.SealResult
+import dev.wakemesh.channel.pairing.NodeIdentity
+import dev.wakemesh.channel.pairing.PairingException
+import dev.wakemesh.channel.pairing.PairingFailure
+import dev.wakemesh.channel.pairing.PhonePairing
+import dev.wakemesh.channel.pairing.StationPairing
+import dev.wakemesh.channel.pairing.anyPeerWhilePairing
+import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.EncodeResult
 import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.MembershipResult
@@ -208,6 +216,38 @@ class NodeKeyStoreTest {
                 val wrongStation = PinnedTls(phone.tls, PeerTrust { it == phone.tlsPublicKey })
                 assertTrue(runCatching { wrongStation.connect(plain()) }.exceptionOrNull() is IOException)
                 assertTrue(runCatching { another.get(10, TimeUnit.SECONDS) }.isFailure)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    /** Android forbids any network work on the main thread, also a polite end of TLS. */
+    @Test
+    fun aScreenMayCancelThePairingOnTheMainThread() {
+        val phone = phoneStore.create()
+        val station = stationStore.create()
+        fun NodeKeys.identity(id: String) = NodeIdentity(id, tlsPublicKey, signKey, hpke.publicKey)
+        val pairing = StationPairing(station.identity(STATION), "tablet", hasCode = true, SystemClock::elapsedRealtime)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                val ticket = pairing.ticket("127.0.0.1", listener.localPort, System.currentTimeMillis())
+                val served = executor.submit(
+                    Callable { pairing.serve(PinnedTls(station.tls, anyPeerWhilePairing).accept(listener.accept())) },
+                )
+                val client = PinnedTls(phone.tls, ticket.trust).connect(Socket(listener.inetAddress, listener.localPort))
+                PhonePairing.start(client, phone.identity(PHONE), ticket).use { onPhone ->
+                    onPhone.offer(GROUP, DeviceRole.BEDROOM, emptySet())
+                    assertEquals(onPhone.check, served.get(10, TimeUnit.SECONDS).check)
+                    var failure: Throwable? = null
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                        failure = runCatching { pairing.cancel() }.exceptionOrNull()
+                    }
+                    assertNull("$failure", failure)
+                    val seen = runCatching { onPhone.awaitAccepted() }.exceptionOrNull()
+                    assertEquals(PairingFailure.CONNECTION, (seen as? PairingException)?.failure)
+                }
             }
         } finally {
             executor.shutdownNow()
