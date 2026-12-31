@@ -1,5 +1,7 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.FrameSealer
+import dev.wakemesh.channel.SealResult
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.channel.pairing.GroupOwner
@@ -13,10 +15,14 @@ import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.protocol.DeviceRole
+import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.MemberRight
+import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.receiver.WakeSource
+import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.OWN_UID
 import java.io.File
 import java.time.LocalTime
@@ -35,6 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 private const val GROUP = "10000000-0000-4000-8000-000000000001"
+private const val THIRD = "c0000000-0000-4000-8000-000000000001"
 
 /** A phone and a station with real storage formats, encryption and signatures. Only the network is a list. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -58,15 +65,13 @@ class DeliveryTest {
             station.core.refresh()
             phone.transport = wire(phone, station)
             station.transport = wire(station, phone)
-            composition = owner().found(GROUP, 2, station.identity().asMember(DeviceRole.BEDROOM, rights))
+            composition = owner().found(GROUP, 2, station.identityOf().asMember(DeviceRole.BEDROOM, rights))
             phone.core.changeGroup(composition, composition.nextTrust)
             station.core.changeGroup(composition, composition.nextTrust)
         }
 
-        fun owner() = GroupOwner(phone.identity(), phone.keys.signer)
+        fun owner() = GroupOwner(phone.identityOf(), phone.keys.signer)
 
-        private fun CoreDevice.identity() =
-            NodeIdentity(state.self.value, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
 
         private fun wire(from: CoreDevice, to: CoreDevice) = object : PeerTransport {
             override fun isConnected(peer: DeviceId) = isUp && peer == to.state.self
@@ -77,10 +82,11 @@ class DeliveryTest {
             }
         }
 
-        suspend fun connect() {
+        suspend fun connect(stationFirst: Boolean = false, phoneSpeaks: Boolean = true) {
             isUp = true
-            phone.core.onLinkUp(station.state.self)
-            station.core.onLinkUp(phone.state.self)
+            if (stationFirst) station.core.onLinkUp(phone.state.self)
+            if (phoneSpeaks) phone.core.onLinkUp(station.state.self)
+            if (!stationFirst) station.core.onLinkUp(phone.state.self)
             test.runCurrent()
         }
 
@@ -102,6 +108,12 @@ class DeliveryTest {
 
         fun ring(): OccurrenceId = phone.occurrence("2027-01-04")
     }
+
+    private fun CoreDevice.identityOf() = keys.identityOf(state.self.value)
+
+    private fun NodeKeys.identityOf(id: String) = NodeIdentity(id, tlsPublicKey, signKey, hpke.publicKey)
+
+    private fun strangerKeys() = testKeys(newKeyStore().identity)
 
     private fun onPair(block: suspend TestScope.(Pair) -> Unit) = runTest { block(Pair(this)) }
 
@@ -317,5 +329,108 @@ class DeliveryTest {
         it.phone.core.refresh()
         it.phone.advanceTo("2027-01-04T07:00")
         assertEquals(setOf(it.ring()), it.phone.playing)
+    }
+
+    /** A frame of the phone in the epoch that the station knows. */
+    private suspend fun Pair.sendToStation(document: VerifiedMembership) {
+        val header = EnvelopeHeader(
+            GROUP, phone.state.self.value, station.state.self.value, "d0000000-0000-4000-8000-000000000001",
+            composition.document.epoch, phone.clock.utcMs, phone.clock.utcMs + 60_000,
+        )
+        val sealer = FrameSealer(phone.state.self.value, phone.keys.signer, WireCodec())
+        val sealed = sealer.seal(header, Payload.Membership(document.message), composition) as SealResult.Sealed
+        station.core.onFrame(phone.state.self, sealed.frame)
+    }
+
+    private val CoreDevice.epoch get() = state.household.membershipEpoch
+
+    private fun Pair.withThird(epoch: Long = 3): VerifiedMembership {
+        val third = strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)
+        return (composition.document.epoch until epoch).fold(composition) { last, _ -> owner().add(last, third, mayReplace = true) }
+    }
+
+    @Test
+    fun `a connected station learns the new composition at once`() = onPair {
+        it.start()
+        it.connect()
+        it.phone.core.changeGroup(it.withThird(), it.composition.nextTrust)
+        runCurrent()
+
+        assertEquals(3, it.station.epoch)
+        assertTrue(DeviceId(THIRD) in it.station.state.household.members)
+        assertEquals(3, it.station.memory.saved().state.household.membershipEpoch)
+        it.saveForBoth()
+        assertEquals(1, it.station.state.alarms.size)
+    }
+
+    @Test
+    fun `a Stop from a station with an old composition is not lost`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.disconnect()
+        it.phone.core.changeGroup(it.withThird(), it.composition.nextTrust)
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.STOP)
+        assertEquals(setOf(it.ring()), it.phone.playing)
+        // The station speaks first, so its Stop meets another epoch.
+        it.connect(stationFirst = true)
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        assertEquals(3, it.station.epoch)
+        assertTrue(it.phone.playing.isEmpty())
+        assertFalse(it.station.public.otherStationMayRing)
+        assertTrue(it.station.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `the node with the older composition gets the newer one when only it speaks`() = onPair {
+        it.start()
+        it.phone.core.changeGroup(it.withThird(), it.composition.nextTrust)
+        it.connect(phoneSpeaks = false)
+        assertEquals(3, it.station.epoch)
+    }
+
+    @Test
+    fun `an older, a foreign and a composition without this node change nothing`() = onPair {
+        it.start()
+        it.connect()
+        val before = it.station.state.household
+        val own = it.phone.identityOf()
+        val stranger = strangerKeys()
+        val third = strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)
+        val station = it.station.identityOf()
+
+        // Signed with a key that is not the key of the owner, although the document says so.
+        val forged = GroupOwner(own.copy(signKey = stranger.signKey), stranger.signer)
+        it.sendToStation(forged.found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(GROUP, 1, station.asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(GROUP, 2, station.asMember(DeviceRole.OFFICE)))
+        it.sendToStation(it.owner().found(GROUP, 9, third))
+        // The place of this station belongs to another device.
+        it.sendToStation(it.owner().found(GROUP, 9, station.copy(hpkeKey = stranger.hpke.publicKey).asMember(DeviceRole.BEDROOM)))
+        runCurrent()
+        assertEquals(before, it.station.state.household)
+
+        it.sendToStation(it.owner().found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
+        assertEquals(9, it.station.epoch)
+    }
+
+    @Test
+    fun `a composition that the disk refuses is not in force and comes again`() = onPair {
+        it.start()
+        it.connect()
+        it.station.diskFull = true
+        it.phone.core.changeGroup(it.withThird(), it.composition.nextTrust)
+        runCurrent()
+        assertEquals(2, it.station.epoch)
+
+        it.station.diskFull = false
+        it.saveForBoth()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, it.station.epoch)
+        assertEquals(1, it.station.state.alarms.size)
     }
 }
