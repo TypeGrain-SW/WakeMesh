@@ -1,0 +1,161 @@
+package dev.wakemesh.runtime.security
+
+import android.content.Context
+import android.security.keystore.KeyInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.protobuf.ByteString
+import dev.wakemesh.channel.EcdsaP256Verifier
+import dev.wakemesh.channel.FrameOpener
+import dev.wakemesh.channel.FrameSealer
+import dev.wakemesh.channel.HpkeKeys
+import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.SealResult
+import dev.wakemesh.protocol.EncodeResult
+import dev.wakemesh.protocol.EnvelopeHeader
+import dev.wakemesh.protocol.MembershipResult
+import dev.wakemesh.protocol.MembershipTrust
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.protocol.WireCodec
+import dev.wakemesh.protocol.encodeMembershipDocument
+import dev.wakemesh.protocol.membershipSigningInput
+import dev.wakemesh.protocol.v1.AlarmDelete
+import dev.wakemesh.protocol.v1.Member
+import dev.wakemesh.protocol.v1.Membership
+import dev.wakemesh.protocol.v1.MembershipDocument
+import java.io.File
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.Signature
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+private const val GROUP = "10000000-0000-4000-8000-000000000001"
+private const val PHONE = "20000000-0000-4000-8000-000000000001"
+private const val STATION = "20000000-0000-4000-8000-000000000002"
+private const val NOW = 1_800_000_000_000L
+
+/** Real Android Keystore. Uses its own aliases and directories, never the identity of the installed app. */
+@RunWith(AndroidJUnit4::class)
+class NodeKeyStoreTest {
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val directory = File(context.cacheDir, "node-keys-test")
+    private val phoneStore = store("phone")
+    private val stationStore = store("station")
+
+    private fun store(name: String) = NodeKeyStore(File(directory, name), "wakemesh.test.$name")
+
+    @Before
+    @After
+    fun clean() {
+        phoneStore.delete()
+        stationStore.delete()
+        directory.deleteRecursively()
+    }
+
+    private fun NodeKeyStore.ready() = (load() as NodeKeysState.Ready).keys
+
+    private fun member(id: String, role: String, keys: NodeKeys): Member = Member.newBuilder()
+        .setDeviceId(id).setRole(role)
+        .setTlsKey(keys.tlsPublicKey).setSignKey(keys.signKey).setHpkeKey(keys.hpke.publicKey)
+        .build()
+
+    private fun composition(phone: NodeKeys, station: NodeKeys): VerifiedMembership {
+        val document = MembershipDocument.newBuilder().setGroupId(GROUP).setEpoch(1).setOwnerId(PHONE)
+            .addMembers(member(PHONE, "PHONE", phone)).addMembers(member(STATION, "BEDROOM", station)).build()
+        val bytes = ByteString.copyFrom((encodeMembershipDocument(document) as EncodeResult.Encoded).bytes)
+        val signature = ByteString.copyFrom(phone.signer.sign(membershipSigningInput(bytes)))
+        val message = Membership.newBuilder().setDocument(bytes).setSignature(signature).build()
+        val trust = MembershipTrust(GROUP, PHONE, phone.signKey)
+        return (VerifiedMembership.verify(message, trust, EcdsaP256Verifier) as MembershipResult.Verified).membership
+    }
+
+    @Test
+    fun aFrameTravelsBetweenTwoStoredIdentities() {
+        val phone = phoneStore.create()
+        stationStore.create()
+        // A new instance is what the next process start sees.
+        val station = store("station").ready()
+        val members = composition(phone, station)
+        val payload = Payload.AlarmDelete(
+            AlarmDelete.newBuilder().setAlarmId("30000000-0000-4000-8000-000000000001").setRevision(3).build(),
+        )
+        val header = EnvelopeHeader(GROUP, PHONE, STATION, "40000000-0000-4000-8000-000000000001", 1, NOW, NOW + 60_000)
+        val sealed = FrameSealer(PHONE, phone.signer, WireCodec()).seal(header, payload, members) as SealResult.Sealed
+        val opened = FrameOpener(STATION, station.hpke, WireCodec()).open(sealed.frame, members, NOW)
+        assertEquals(payload, (opened as OpenResult.Opened).message.payload)
+    }
+
+    @Test
+    fun theIdentitySurvivesARestartAndIsReplacedOnlyOnRequest() {
+        assertEquals(NodeKeysState.Missing, stationStore.load())
+        val created = stationStore.create()
+        val loaded = store("station").ready()
+        assertEquals(created.signKey, loaded.signKey)
+        assertEquals(created.tlsPublicKey, loaded.tlsPublicKey)
+        assertEquals(created.hpke.publicKey, loaded.hpke.publicKey)
+
+        val replaced = stationStore.create()
+        assertNotEquals(created.signKey, replaced.signKey)
+        assertNotEquals(created.hpke.publicKey, replaced.hpke.publicKey)
+        stationStore.delete()
+        assertEquals(NodeKeysState.Missing, stationStore.load())
+    }
+
+    @Test
+    fun keysOfAnotherIdentityOrALostKeystoreAreNotAccepted() {
+        stationStore.create()
+        phoneStore.create()
+        File(directory, "phone/hpke").copyTo(File(directory, "station/hpke"), overwrite = true)
+        assertTrue(stationStore.load() is NodeKeysState.Unusable)
+
+        stationStore.create()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("wakemesh.test.station.sign")
+        assertTrue(stationStore.load() is NodeKeysState.Unusable)
+    }
+
+    @Test
+    fun privateKeysStayInTheKeystoreAndNeedNobody() {
+        val keys = stationStore.create()
+        assertNull(keys.tlsKey.encoded)
+        val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(keys.tlsKey, KeyInfo::class.java)
+        assertFalse(info.isUserAuthenticationRequired)
+        // Neither key is readable in the file.
+        val stored = File(directory, "station/hpke").readBytes()
+        assertTrue(stored.isNotEmpty())
+        assertThrowsSecurity { HpkeKeys.unwrap(stored, PlainWrapper, ByteArray(0)) }
+    }
+
+    /** Conscrypt signs the hash of the TLS handshake in this way. */
+    @Test
+    fun theTlsKeySignsAReadyHash() {
+        val keys = stationStore.create()
+        val hash = ByteArray(32) { it.toByte() }
+        val signature = Signature.getInstance("NONEwithECDSA").run { initSign(keys.tlsKey); update(hash); sign() }
+        val valid = Signature.getInstance("NONEwithECDSA").run {
+            initVerify(keys.tlsCertificate.publicKey)
+            update(hash)
+            verify(signature)
+        }
+        assertTrue(valid)
+        assertArrayEquals(keys.tlsPublicKey.toByteArray(), keys.tlsCertificate.publicKey.encoded)
+    }
+
+    private object PlainWrapper : dev.wakemesh.channel.KeyWrapper {
+        override fun wrap(plaintext: ByteArray, associatedData: ByteArray) = plaintext
+        override fun unwrap(wrapped: ByteArray, associatedData: ByteArray) = wrapped
+    }
+
+    private fun assertThrowsSecurity(block: () -> Unit) {
+        assertTrue(runCatching(block).exceptionOrNull() is java.security.GeneralSecurityException)
+    }
+}

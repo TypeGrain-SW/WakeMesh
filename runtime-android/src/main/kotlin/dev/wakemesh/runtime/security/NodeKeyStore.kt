@@ -1,0 +1,162 @@
+package dev.wakemesh.runtime.security
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.google.protobuf.ByteString
+import dev.wakemesh.channel.HpkeKeys
+import dev.wakemesh.channel.KeyWrapper
+import dev.wakemesh.runtime.storage.DurableFile
+import dev.wakemesh.runtime.storage.FileContent
+import java.io.File
+import java.security.GeneralSecurityException
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.ProviderException
+import java.security.Signature
+import java.security.cert.X509Certificate
+import java.security.spec.ECGenParameterSpec
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private const val PROVIDER = "AndroidKeyStore"
+
+/**
+ * Creates and loads the keys of this node. Keystore calls are slow: do not use it on the main thread.
+ * Works only after the first unlock, because [directory] is in the credential encrypted storage.
+ *
+ * No key asks for a person or an unlocked device: a station sends Stop from its lock screen.
+ */
+class NodeKeyStore(directory: File, private val prefix: String = "wakemesh.node") {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "node-keys"))
+
+    // Written last and deleted first, so an interrupted creation reads as Missing.
+    private val hpkeFile = DurableFile(directory, "hpke", encode = { it: ByteArray -> it }, decode = { it })
+    private val keystore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+
+    fun load(): NodeKeysState = when (val stored = hpkeFile.read()) {
+        FileContent.Missing -> NodeKeysState.Missing
+        is FileContent.Corrupt -> NodeKeysState.Unusable(stored.cause)
+        is FileContent.Valid -> try {
+            val identity = identity()
+            NodeKeysState.Ready(identity.with(HpkeKeys.unwrap(stored.value, wrapper(), identity.binding)))
+        } catch (e: GeneralSecurityException) {
+            NodeKeysState.Unusable(e)
+        } catch (e: ProviderException) {
+            NodeKeysState.Unusable(e)
+        }
+    }
+
+    /**
+     * Replaces the identity. The composition that named the previous keys is void after this.
+     *
+     * @throws GeneralSecurityException, [ProviderException] or StorageException, then [load] gives Missing.
+     */
+    fun create(): NodeKeys {
+        delete()
+        generateSigning("tls") { setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256) }
+        generateSigning("sign") { setDigests(KeyProperties.DIGEST_SHA256) }
+        generateWrapping()
+        val identity = identity()
+        val hpke = HpkeKeys.generate()
+        hpkeFile.write(hpke.wrapped(wrapper(), identity.binding))
+        return identity.with(hpke)
+    }
+
+    fun delete() {
+        hpkeFile.delete()
+        listOf("tls", "sign", "wrap").map(::alias).filter(keystore::containsAlias).forEach(keystore::deleteEntry)
+    }
+
+    private fun alias(name: String) = "$prefix.$name"
+
+    // TLS hashes the handshake itself and asks the Keystore to sign the result as it is (DIGEST_NONE).
+    private fun generateSigning(name: String, allowDigests: KeyGenParameterSpec.Builder.() -> KeyGenParameterSpec.Builder) {
+        val spec = KeyGenParameterSpec.Builder(alias(name), KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .allowDigests()
+            .build()
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).apply { initialize(spec) }.generateKeyPair()
+    }
+
+    private fun generateWrapping() {
+        val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        val spec = KeyGenParameterSpec.Builder(alias("wrap"), purposes)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply { init(spec) }.generateKey()
+    }
+
+    private fun identity() = Identity(
+        tlsKey = key("tls"),
+        tlsCertificate = certificate("tls"),
+        signKey = key("sign"),
+        signPublic = ByteString.copyFrom(certificate("sign").publicKey.encoded),
+    )
+
+    private inline fun <reified K> key(name: String): K =
+        keystore.getKey(alias(name), null) as? K ?: throw GeneralSecurityException("key $name is missing")
+
+    private fun certificate(name: String): X509Certificate =
+        keystore.getCertificate(alias(name)) as? X509Certificate
+            ?: throw GeneralSecurityException("certificate $name is missing")
+
+    private fun wrapper() = KeystoreWrapper(key("wrap"))
+}
+
+private class Identity(
+    val tlsKey: PrivateKey,
+    val tlsCertificate: X509Certificate,
+    val signKey: PrivateKey,
+    val signPublic: ByteString,
+) {
+    /** Keys of two different creations must not be mixed. Both parts have a fixed length. */
+    val binding: ByteArray = "WakeMesh/node-keys/1".encodeToByteArray() + 0 +
+        tlsCertificate.publicKey.encoded + signPublic.toByteArray()
+
+    fun with(hpke: HpkeKeys) = NodeKeys(
+        tlsKey = tlsKey,
+        tlsCertificate = tlsCertificate,
+        signKey = signPublic,
+        signer = { message ->
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(signKey)
+                update(message)
+                sign()
+            }
+        },
+        hpke = hpke,
+    )
+}
+
+/** AES-256-GCM in the Keystore, `iv(12) | ciphertext`. The Keystore chooses the IV. */
+private class KeystoreWrapper(private val key: SecretKey) : KeyWrapper {
+    override fun wrap(plaintext: ByteArray, associatedData: ByteArray): ByteArray = cipher().run {
+        init(Cipher.ENCRYPT_MODE, key)
+        check(iv.size == IV_BYTES) { "unexpected IV size" }
+        updateAAD(associatedData)
+        iv + doFinal(plaintext)
+    }
+
+    override fun unwrap(wrapped: ByteArray, associatedData: ByteArray): ByteArray {
+        if (wrapped.size <= IV_BYTES) throw AEADBadTagException("wrapped key is too short")
+        return cipher().run {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, wrapped, 0, IV_BYTES))
+            updateAAD(associatedData)
+            doFinal(wrapped, IV_BYTES, wrapped.size - IV_BYTES)
+        }
+    }
+
+    private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
+
+    private companion object {
+        const val IV_BYTES = 12
+        const val TAG_BITS = 128
+    }
+}

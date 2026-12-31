@@ -1,15 +1,18 @@
 package dev.wakemesh.channel
 
+import com.google.crypto.tink.Aead
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.hybrid.HpkeParameters
 import com.google.crypto.tink.hybrid.HpkePrivateKey
 import com.google.crypto.tink.hybrid.HpkePublicKey
 import com.google.crypto.tink.hybrid.HybridConfig
 import com.google.crypto.tink.util.Bytes
 import com.google.protobuf.ByteString
+import java.security.GeneralSecurityException
 
 /** The only accepted suite. `NO_PREFIX` keeps the output equal to `enc | ct` of RFC 9180. */
 internal object Hpke {
@@ -35,6 +38,14 @@ internal object Hpke {
         KeysetHandle.newBuilder().addEntry(entry.withRandomId().makePrimary()).build()
 }
 
+/** Encrypts the private `hpke` key for storage. The wrapping key must never leave the device. */
+interface KeyWrapper {
+    fun wrap(plaintext: ByteArray, associatedData: ByteArray): ByteArray
+
+    /** @throws java.security.GeneralSecurityException when the bytes or [associatedData] do not fit. */
+    fun unwrap(wrapped: ByteArray, associatedData: ByteArray): ByteArray
+}
+
 /**
  * The node's `hpke` key pair. After a rotation the keyset also holds the previous key, and a frame is
  * opened with the one that fits.
@@ -54,10 +65,31 @@ class HpkeKeys(internal val keyset: KeysetHandle) {
 
     internal fun open(sealed: ByteArray, info: ByteArray): ByteArray = decrypt.decrypt(sealed, info)
 
+    /** The only way to store the private key. [associatedData] binds it to the other keys of the node. */
+    fun wrapped(wrapper: KeyWrapper, associatedData: ByteArray): ByteArray =
+        TinkProtoKeysetFormat.serializeEncryptedKeyset(keyset, wrapper.toAead(), associatedData, RegistryConfiguration.get())
+
     override fun toString(): String = "HpkeKeys(size=${keyset.size()})"
 
     companion object {
         fun generate(): HpkeKeys =
             HpkeKeys(Hpke.keysetOf(KeysetHandle.generateEntryFromParameters(Hpke.PARAMETERS)))
+
+        /** @throws java.security.GeneralSecurityException when the bytes were not made by [wrapped] with the same data. */
+        fun unwrap(wrapped: ByteArray, wrapper: KeyWrapper, associatedData: ByteArray): HpkeKeys {
+            // Registers the key type before it is parsed.
+            val expected = Hpke.PARAMETERS
+            val keyset = TinkProtoKeysetFormat.parseEncryptedKeyset(wrapped, wrapper.toAead(), associatedData, RegistryConfiguration.get())
+            if (keyset.primary.key.parameters != expected) throw GeneralSecurityException("stored key has another suite")
+            return HpkeKeys(keyset)
+        }
+
+        private fun KeyWrapper.toAead() = object : Aead {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray?): ByteArray =
+                wrap(plaintext, associatedData ?: ByteArray(0))
+
+            override fun decrypt(ciphertext: ByteArray, associatedData: ByteArray?): ByteArray =
+                unwrap(ciphertext, associatedData ?: ByteArray(0))
+        }
     }
 }
