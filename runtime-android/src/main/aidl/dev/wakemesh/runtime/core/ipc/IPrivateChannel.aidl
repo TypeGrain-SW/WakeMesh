@@ -1,0 +1,19 @@
+package dev.wakemesh.runtime.core.ipc;
+
+import dev.wakemesh.runtime.core.ipc.AlarmParcel;
+
+/** One private client. Every command needs the live session ID and is checked again by Core. */
+interface IPrivateChannel {
+    /** Returns a request ID for the system dialog. */
+    @nullable String beginAuth();
+    /** Returns a session ID, or null when the request is refused. */
+    @nullable String finishAuth(String requestId, String method);
+    oneway void cancelAuth(String requestId);
+    oneway void touch(String sessionId);
+    oneway void lock();
+    oneway void hidden();
+    /** The commands return the name of EditResult. */
+    String save(String sessionId, in AlarmParcel alarm);
+    String remove(String sessionId, String alarmId, long baseRevision);
+    String skip(String sessionId, String alarmId, String date, boolean skip);
+}

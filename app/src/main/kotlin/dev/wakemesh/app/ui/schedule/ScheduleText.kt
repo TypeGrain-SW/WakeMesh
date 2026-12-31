@@ -9,6 +9,8 @@ import dev.wakemesh.app.ui.common.formatDate
 import dev.wakemesh.app.ui.common.orderedIsoDays
 import dev.wakemesh.app.ui.common.splitSeconds
 import dev.wakemesh.app.ui.common.dayName
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ReadinessIssue
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
@@ -45,10 +47,22 @@ internal fun DraftError.message(): Int = when (this) {
 }
 
 @StringRes
-internal fun SaveResult.message(): Int = when (this) {
-    SaveResult.REVISION_CONFLICT -> R.string.save_conflict
-    SaveResult.SESSION_ENDED -> R.string.save_session_ended
-    SaveResult.SAVED, SaveResult.FAILED -> R.string.save_failed
+internal fun EditResult.message(): Int = when (this) {
+    EditResult.CONFLICT -> R.string.save_conflict
+    EditResult.SESSION_ENDED -> R.string.save_session_ended
+    EditResult.ALREADY_RANG -> R.string.save_already_rang
+    EditResult.IN_PAST -> R.string.error_in_past
+    EditResult.SKIP_LIMIT -> R.string.save_skip_limit
+    EditResult.INVALID -> R.string.save_invalid
+    EditResult.SAVED, EditResult.FAILED -> R.string.save_failed
+}
+
+@StringRes
+internal fun ReadinessIssue.message(): Int = when (this) {
+    ReadinessIssue.STORAGE_FAILED -> R.string.issue_storage
+    ReadinessIssue.EXACT_ALARMS_OFF -> R.string.issue_exact_alarms
+    ReadinessIssue.NOTIFICATIONS_OFF -> R.string.issue_notifications
+    ReadinessIssue.FULL_SCREEN_OFF -> R.string.issue_full_screen
 }
 
 @StringRes

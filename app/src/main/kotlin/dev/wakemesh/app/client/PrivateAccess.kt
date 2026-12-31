@@ -1,0 +1,148 @@
+package dev.wakemesh.app.client
+
+import dev.wakemesh.app.ui.schedule.AlarmDraft
+import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
+import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ipc.IPrivateCallback
+import dev.wakemesh.runtime.core.ipc.IPrivateChannel
+import dev.wakemesh.runtime.core.ipc.ScheduleParcel
+import dev.wakemesh.runtime.security.AuthMethod
+import dev.wakemesh.runtime.security.EndReason
+import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val CONNECT_LIMIT_MS = 5_000L
+private const val TOUCH_INTERVAL_MS = 1_000L
+
+/** Way to a private session. There is one private channel for the UI process. */
+class PrivateAccess(
+    private val source: CoreSource,
+    private val scope: CoroutineScope,
+    private val monotonicMs: () -> Long,
+) {
+    private val lock = Any()
+    private var client: Client? = null
+    private val mutableSession = MutableStateFlow<CoreSession?>(null)
+
+    /** Null as soon as Core ends the session, the private screen is hidden or Core dies. */
+    val session: StateFlow<PrivateScheduleSession?> = mutableSession.asStateFlow()
+
+    init {
+        scope.launch {
+            source.core.collect {
+                synchronized(lock) { client = null }
+                mutableSession.value = null
+            }
+        }
+    }
+
+    /** Announces the system dialog to Core. Null when Core is not available. */
+    suspend fun begin(): String? {
+        mutableSession.value = null
+        val current = open() ?: return null
+        return scope.ipc(null) { current.channel?.beginAuth() }
+    }
+
+    /** @return false when Core refuses, for example because the request is too old. */
+    suspend fun finish(requestId: String, method: AuthMethod): Boolean {
+        val current = synchronized(lock) { client } ?: return false
+        val endsBefore = current.ends
+        val id = scope.ipc(null) { current.channel?.finishAuth(requestId, method.name) } ?: return false
+        return synchronized(lock) {
+            // The callbacks come on other threads and may overtake the answer.
+            if (client !== current || current.ends != endsBefore) return@synchronized false
+            val granted = CoreSession(id, current)
+            current.last?.takeIf { it.first == id }?.let { granted.schedule.value = it.second }
+            mutableSession.value = granted
+            true
+        }
+    }
+
+    fun cancel(requestId: String) = tell { it.cancelAuth(requestId) }
+
+    /** The private screen is not visible any more. The UI closes at once, whatever Core answers. */
+    fun hidden() {
+        mutableSession.value = null
+        tell { it.hidden() }
+    }
+
+    fun lock() {
+        mutableSession.value = null
+        tell { it.lock() }
+    }
+
+    private fun tell(call: (IPrivateChannel) -> Unit) {
+        val channel = synchronized(lock) { client }?.channel ?: return
+        scope.launch { ipc(Unit) { call(channel) } }
+    }
+
+    private suspend fun open(): Client? {
+        synchronized(lock) { client }?.let { return it }
+        val core = withTimeoutOrNull(CONNECT_LIMIT_MS) { source.core.filterNotNull().first() } ?: return null
+        val opened = Client()
+        opened.channel = scope.ipc(null) { core.openPrivate(opened) } ?: return null
+        return synchronized(lock) { if (source.core.value === core) opened.also { client = it } else null }
+    }
+
+    private inner class Client : IPrivateCallback.Stub() {
+        @Volatile
+        var channel: IPrivateChannel? = null
+
+        @Volatile
+        var last: Pair<String, ScheduleSnapshot>? = null
+
+        /** Counts ended sessions. */
+        @Volatile
+        var ends = 0
+
+        override fun onSchedule(sessionId: String, schedule: ScheduleParcel) {
+            val snapshot = schedule.toSnapshot()
+            synchronized(lock) {
+                last = sessionId to snapshot
+                mutableSession.value?.takeIf { it.id == sessionId && it.client === this }?.schedule?.value = snapshot
+            }
+        }
+
+        override fun onSessionEnded(reason: String) {
+            // This end was caused by the new request itself and may arrive after its success.
+            if (reason == EndReason.REAUTHENTICATION.name) return
+            synchronized(lock) {
+                ends++
+                last = null
+                if (mutableSession.value?.client === this) mutableSession.value = null
+            }
+        }
+    }
+
+    private inner class CoreSession(val id: String, val client: Client) : PrivateScheduleSession {
+        override val schedule = MutableStateFlow<ScheduleSnapshot?>(null)
+        private var touchedMs = Long.MIN_VALUE
+
+        override suspend fun save(draft: AlarmDraft) = edit { it.save(id, draft.toParcel()) }
+
+        override suspend fun delete(alarmId: String, baseRevision: Long) = edit { it.remove(id, alarmId, baseRevision) }
+
+        override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) =
+            edit { it.skip(id, alarmId, date.toString(), skipped) }
+
+        override fun touch() {
+            val now = monotonicMs()
+            synchronized(this) {
+                if (touchedMs != Long.MIN_VALUE && now - touchedMs < TOUCH_INTERVAL_MS) return
+                touchedMs = now
+            }
+            tell { it.touch(id) }
+        }
+
+        private suspend fun edit(call: (IPrivateChannel) -> String): EditResult =
+            scope.ipc(EditResult.FAILED) { client.channel?.let { EditResult.valueOf(call(it)) } ?: EditResult.FAILED }
+    }
+}

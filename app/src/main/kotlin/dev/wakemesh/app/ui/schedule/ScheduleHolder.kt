@@ -1,8 +1,13 @@
 package dev.wakemesh.app.ui.schedule
 
+import dev.wakemesh.runtime.core.EditResult
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -12,10 +17,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.time.Clock
-import java.time.ZonedDateTime
 
 sealed interface ScheduleUi {
     /** No session: nothing private may be on the screen. */
@@ -23,7 +25,12 @@ sealed interface ScheduleUi {
 
     data object Loading : ScheduleUi
 
-    data class Alarms(val snapshot: ScheduleSnapshot) : ScheduleUi
+    data class Alarms(
+        val snapshot: ScheduleSnapshot,
+        val isBusy: Boolean = false,
+        /** Why the last skip was refused. */
+        val error: EditResult? = null,
+    ) : ScheduleUi
 
     data class Editing(
         val draft: AlarmDraft,
@@ -31,10 +38,13 @@ sealed interface ScheduleUi {
         /** Empty until the first attempt to save. */
         val errors: Set<DraftError>,
         val isSaving: Boolean,
-        val saveError: SaveResult?,
-        val isConfirmingDiscard: Boolean,
+        val saveError: EditResult?,
+        val confirmation: EditorConfirmation?,
     ) : ScheduleUi
 }
+
+/** A question over the editor. */
+enum class EditorConfirmation { DISCARD, DELETE }
 
 private data class Editor(
     val session: PrivateScheduleSession,
@@ -42,9 +52,11 @@ private data class Editor(
     val draft: AlarmDraft = original,
     val showErrors: Boolean = false,
     val isSaving: Boolean = false,
-    val saveError: SaveResult? = null,
-    val isConfirmingDiscard: Boolean = false,
+    val saveError: EditResult? = null,
+    val confirmation: EditorConfirmation? = null,
 )
+
+private data class ListState(val session: PrivateScheduleSession, val isBusy: Boolean, val error: EditResult?)
 
 /**
  * Lives exactly as long as the unlocked session in [sessions]. When the session disappears or is
@@ -56,7 +68,8 @@ class ScheduleHolder(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val editor = MutableStateFlow<Editor?>(null)
-    private var saveJob: Job? = null
+    private val list = MutableStateFlow<ListState?>(null)
+    private var editJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val ui: StateFlow<ScheduleUi> = sessions
@@ -64,7 +77,9 @@ class ScheduleHolder(
             if (session == null) {
                 flowOf(ScheduleUi.Locked)
             } else {
-                combine(session.schedule, editor) { snapshot, edit -> toUi(snapshot, edit?.takeIf { it.session === session }) }
+                combine(session.schedule, editor, list) { snapshot, edit, shown ->
+                    toUi(snapshot, edit?.takeIf { it.session === session }, shown?.takeIf { it.session === session })
+                }
             }
         }
         .stateIn(scope, SharingStarted.Eagerly, ScheduleUi.Locked)
@@ -72,10 +87,9 @@ class ScheduleHolder(
     init {
         scope.launch {
             sessions.collectLatest { session ->
-                if (editor.value?.session !== session) {
-                    saveJob?.cancel()
-                    editor.value = null
-                }
+                if (editor.value?.session !== session) editor.value = null
+                if (list.value?.session !== session) list.value = null
+                if (editor.value == null && list.value == null) editJob?.cancel()
             }
         }
     }
@@ -92,22 +106,27 @@ class ScheduleHolder(
         open(session, item.draft)
     }
 
-    fun change(transform: (AlarmDraft) -> AlarmDraft) = updateEditor {
-        if (it.isSaving) it else it.copy(draft = transform(it.draft), saveError = null)
+    fun change(transform: (AlarmDraft) -> AlarmDraft) {
+        updateEditor { if (it.isSaving) it else it.copy(draft = transform(it.draft), saveError = null) }
+        sessions.value?.touch()
     }
 
     /** Closes at once when nothing would be lost, otherwise asks. */
     fun close() {
         val current = currentEditor() ?: return
         if (current.isSaving) return
-        if (current.draft == current.original) editor.value = null else updateEditor { it.copy(isConfirmingDiscard = true) }
+        if (current.draft == current.original) editor.value = null else ask(EditorConfirmation.DISCARD)
     }
 
     fun discard() {
         if (currentEditor()?.isSaving == false) editor.value = null
     }
 
-    fun keepEditing() = updateEditor { it.copy(isConfirmingDiscard = false) }
+    fun keepEditing() = updateEditor { it.copy(confirmation = null) }
+
+    fun askToDelete() {
+        if (currentEditor()?.draft?.alarmId != null) ask(EditorConfirmation.DELETE)
+    }
 
     fun save() {
         val current = currentEditor() ?: return
@@ -117,27 +136,61 @@ class ScheduleHolder(
             updateEditor { it.copy(showErrors = true) }
             return
         }
-        val saving = current.copy(isSaving = true, showErrors = true, saveError = null)
+        run(current) { it.save(current.draft.normalized()) }
+    }
+
+    /** A one-shot that has already rung cannot move to a later time, but the same values may become a new alarm. */
+    fun saveAsNew() {
+        updateEditor { if (it.isSaving) it else it.copy(draft = it.draft.copy(alarmId = null, baseRevision = null)) }
+        save()
+    }
+
+    fun delete() {
+        val current = currentEditor() ?: return
+        val alarmId = current.draft.alarmId ?: return
+        if (current.isSaving) return
+        run(current) { it.delete(alarmId, current.draft.baseRevision ?: 0) }
+    }
+
+    fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) {
+        val session = sessions.value ?: return
+        val before = list.value
+        if (before?.session === session && before.isBusy) return
+        val busy = ListState(session, isBusy = true, error = null)
+        if (!list.compareAndSet(before, busy)) return
+        editJob = scope.launch {
+            val result = call { session.setSkipped(alarmId, date, skipped) }
+            list.compareAndSet(busy, ListState(session, isBusy = false, error = result.takeIf { it != EditResult.SAVED }))
+        }
+    }
+
+    /** The editor closes only after Core has accepted the change. */
+    private fun run(current: Editor, action: suspend (PrivateScheduleSession) -> EditResult) {
+        val saving = current.copy(isSaving = true, showErrors = true, saveError = null, confirmation = null)
         if (!editor.compareAndSet(current, saving)) return
-        saveJob = scope.launch {
-            val result = callSave(current.session, current.draft.normalized())
-            val next = if (result == SaveResult.SAVED) null else saving.copy(isSaving = false, saveError = result)
+        list.value = null
+        editJob = scope.launch {
+            val result = call { action(current.session) }
+            val next = if (result == EditResult.SAVED) null else saving.copy(isSaving = false, saveError = result)
             editor.compareAndSet(saving, next)
         }
     }
 
-    private suspend fun callSave(session: PrivateScheduleSession, draft: AlarmDraft): SaveResult = try {
-        session.save(draft)
+    private suspend fun call(action: suspend () -> EditResult): EditResult = try {
+        action()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // The editor stays open with the draft and shows the failure.
-        SaveResult.FAILED
+        // The screen stays as it was and shows the failure.
+        EditResult.FAILED
     }
 
     private fun open(session: PrivateScheduleSession, draft: AlarmDraft) {
         editor.compareAndSet(null, Editor(session, draft))
     }
+
+    private fun ask(question: EditorConfirmation) =
+        updateEditor { if (it.isSaving) it else it.copy(confirmation = question) }
 
     private fun currentEditor(): Editor? = editor.value?.takeIf { it.session === sessions.value }
 
@@ -146,22 +199,22 @@ class ScheduleHolder(
         editor.update { it?.let(transform) }
     }
 
-    private fun toUi(snapshot: ScheduleSnapshot?, edit: Editor?): ScheduleUi = when {
+    private fun toUi(snapshot: ScheduleSnapshot?, edit: Editor?, shown: ListState?): ScheduleUi = when {
         snapshot == null -> ScheduleUi.Loading
-        edit == null -> ScheduleUi.Alarms(snapshot)
+        edit == null -> ScheduleUi.Alarms(snapshot, shown?.isBusy == true, shown?.error)
         else -> ScheduleUi.Editing(
             draft = edit.draft,
             snapshot = snapshot,
             errors = if (edit.showErrors) errorsOf(edit.draft, snapshot) else emptySet(),
             isSaving = edit.isSaving,
             saveError = edit.saveError,
-            isConfirmingDiscard = edit.isConfirmingDiscard,
+            confirmation = edit.confirmation,
         )
     }
 
     private fun errorsOf(draft: AlarmDraft, snapshot: ScheduleSnapshot): Set<DraftError> = validateDraft(
         draft = draft,
         stationIds = snapshot.stations.mapTo(mutableSetOf()) { it.deviceId },
-        now = ZonedDateTime.ofInstant(clock.instant(), snapshot.zone),
+        now = ZonedDateTime.ofInstant(clock.instant(), draft.zone ?: snapshot.zone),
     )
 }

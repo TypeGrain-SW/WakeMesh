@@ -2,4 +2,16 @@
 <resources>
     <string name="runtime_ring_channel">צלצול שעון מעורר</string>
     <string name="runtime_ring_title">שעון מעורר</string>
+    <string name="runtime_ring_stop">עצירה</string>
+    <plurals name="runtime_ring_snooze">
+        <item quantity="one">דחייה בדקה (%d)</item>
+        <item quantity="two">דחייה ב־%d דקות</item>
+        <item quantity="other">דחייה ב־%d דקות</item>
+    </plurals>
+    <string name="runtime_notice_channel">בעיות בשעון המעורר</string>
+    <string name="runtime_notice_missed">צלצול של שעון מעורר הוחמץ</string>
+    <string name="runtime_notice_timed_out">השעון המעורר צלצל ללא מענה</string>
+    <string name="runtime_notice_arm_failed">לא ניתן לכוון את השעון המעורר. ייתכן שהוא לא יצלצל.</string>
+    <string name="runtime_notice_audio_failed">לא ניתן להשמיע את צליל השעון המעורר</string>
+    <string name="runtime_notice_tzdata">כללי אזור הזמן השתנו. יש לבדוק את שעת השעון המעורר.</string>
 </resources>

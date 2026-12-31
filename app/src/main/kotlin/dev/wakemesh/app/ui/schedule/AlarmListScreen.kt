@@ -16,31 +16,39 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.ClockTick
+import dev.wakemesh.app.ui.common.formatDate
 import dev.wakemesh.app.ui.common.formatMoment
 import dev.wakemesh.app.ui.common.formatTime
 import dev.wakemesh.app.ui.common.isolateAuto
+import dev.wakemesh.runtime.core.ReadinessIssue
+import java.time.LocalDate
 
 internal val ContentMaxWidth = 640.dp
 
+class ListActions(
+    val onCreate: () -> Unit,
+    val onEdit: (alarmId: String) -> Unit,
+    val onSkip: (alarmId: String, date: LocalDate, skipped: Boolean) -> Unit,
+    val onFix: (ReadinessIssue) -> Unit,
+    val onClose: () -> Unit,
+)
+
 @Composable
-fun AlarmListScreen(
-    snapshot: ScheduleSnapshot,
-    tick: ClockTick,
-    onCreate: () -> Unit,
-    onEdit: (alarmId: String) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions, modifier: Modifier = Modifier) {
+    val snapshot = ui.snapshot
     LazyColumn(
         modifier = modifier.widthIn(max = ContentMaxWidth).fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -54,35 +62,64 @@ fun AlarmListScreen(
         }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onCreate) { Text(stringResource(R.string.schedule_add)) }
-                OutlinedButton(onClose) { Text(stringResource(R.string.schedule_close)) }
+                Button(actions.onCreate) { Text(stringResource(R.string.schedule_add)) }
+                OutlinedButton(actions.onClose) { Text(stringResource(R.string.schedule_close)) }
+            }
+        }
+        items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
+        ui.error?.let { error ->
+            item {
+                Text(
+                    stringResource(error.message()),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
         if (snapshot.alarms.isEmpty()) item { Text(stringResource(R.string.schedule_empty)) }
-        items(snapshot.alarms) { AlarmCard(it, snapshot, tick, onEdit) }
+        items(snapshot.alarms, key = { it.draft.alarmId.orEmpty() }) { AlarmCard(it, ui, tick, actions) }
+    }
+}
+
+/** The alarm may fail for this reason. The button opens the system page; nothing is granted here. */
+@Composable
+private fun IssueCard(issue: ReadinessIssue, onFix: (ReadinessIssue) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(issue.message()), color = MaterialTheme.colorScheme.error)
+            if (issue != ReadinessIssue.STORAGE_FAILED) {
+                OutlinedButton({ onFix(issue) }) { Text(stringResource(R.string.issue_open_settings)) }
+            }
+        }
     }
 }
 
 @Composable
-private fun AlarmCard(item: AlarmItem, snapshot: ScheduleSnapshot, tick: ClockTick, onEdit: (String) -> Unit) {
+private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions) {
+    val snapshot = ui.snapshot
     val draft = item.draft
     val editLabel = stringResource(R.string.schedule_edit)
     Card(Modifier.fillMaxWidth()) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(onEdit) }
+                .clickable(onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(actions.onEdit) }
                 .padding(16.dp),
         ) {
             Text(formatTime(draft.time, tick.style), style = MaterialTheme.typography.displaySmall)
             Text(repeatText(draft, tick.style.locale))
             if (draft.label.isNotBlank()) Text(isolateAuto(draft.label))
             if (!draft.enabled) Text(stringResource(R.string.alarm_disabled), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (draft.enabled) Text(nextRingText(item, tick))
         }
-        draft.targets.forEach { (deviceId, delaySec) ->
+        SkipButtons(item, tick, ui.isBusy, actions.onSkip)
+        // An alarm that is off has no timers, so there is nothing to report about them.
+        val shownTargets = if (draft.enabled && item.nextUtcMs != null) draft.targets else emptyMap()
+        shownTargets.forEach { (deviceId, delaySec) ->
             HorizontalDivider()
             StationStatusRow(
                 name = stationName(snapshot.stations, deviceId),
+                isSelf = snapshot.stations.any { it.deviceId == deviceId && it.name == null },
                 delaySec = delaySec,
                 status = item.status.find { it.deviceId == deviceId },
                 tick = tick,
@@ -93,11 +130,44 @@ private fun AlarmCard(item: AlarmItem, snapshot: ScheduleSnapshot, tick: ClockTi
 
 @Composable
 internal fun stationName(stations: List<Station>, deviceId: String): String =
-    stations.find { it.deviceId == deviceId }?.let { isolateAuto(it.name) } ?: stringResource(R.string.station_removed)
+    when (val station = stations.find { it.deviceId == deviceId }) {
+        null -> stringResource(R.string.station_removed)
+        else -> station.name?.let(::isolateAuto) ?: stringResource(R.string.station_self)
+    }
+
+@Composable
+private fun nextRingText(item: AlarmItem, tick: ClockTick): String =
+    item.nextUtcMs?.let { stringResource(R.string.alarm_next, formatMoment(it, tick.nowUtcMs, tick.style)) }
+        ?: stringResource(R.string.alarm_no_next)
+
+/** A one-shot has only one date, so it is switched off or deleted instead of being skipped. */
+@Composable
+private fun SkipButtons(
+    item: AlarmItem,
+    tick: ClockTick,
+    isBusy: Boolean,
+    onSkip: (alarmId: String, date: LocalDate, skipped: Boolean) -> Unit,
+) {
+    val alarmId = item.draft.alarmId ?: return
+    val next = item.nextDate?.takeIf { item.draft.enabled && item.draft.repeat == RepeatMode.WEEKLY }
+    if (next == null && item.skippedDates.isEmpty()) return
+    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (next != null) {
+            TextButton({ onSkip(alarmId, next, true) }, enabled = !isBusy) {
+                Text(stringResource(R.string.alarm_skip, formatDate(next, tick.style.locale)))
+            }
+        }
+        item.skippedDates.forEach { date ->
+            TextButton({ onSkip(alarmId, date, false) }, enabled = !isBusy) {
+                Text(stringResource(R.string.alarm_unskip, formatDate(date, tick.style.locale)))
+            }
+        }
+    }
+}
 
 /** Installed, last contact and risk are separate lines. A missing status shows as unknown, not as an error. */
 @Composable
-private fun StationStatusRow(name: String, delaySec: Int, status: StationStatus?, tick: ClockTick) {
+private fun StationStatusRow(name: String, isSelf: Boolean, delaySec: Int, status: StationStatus?, tick: ClockTick) {
     val armed = status?.armed ?: ArmedState.UNKNOWN
     val risk = status?.risk ?: RiskState.UNKNOWN
     val contact = status?.lastContactUtcMs?.let { formatMoment(it, tick.nowUtcMs, tick.style) }
@@ -107,7 +177,7 @@ private fun StationStatusRow(name: String, delaySec: Int, status: StationStatus?
     ) {
         Text("$name · ${delayText(delaySec)}", style = MaterialTheme.typography.titleSmall)
         StatusLine(R.string.status_armed, stringResource(armed.message()), armedColor(armed))
-        StatusLine(R.string.status_contact, contact, MaterialTheme.colorScheme.onSurface)
+        if (!isSelf) StatusLine(R.string.status_contact, contact, MaterialTheme.colorScheme.onSurface)
         StatusLine(R.string.status_risk, stringResource(risk.message()), riskColor(risk))
     }
 }
