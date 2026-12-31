@@ -34,6 +34,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальны
 | `runtime-android` | Хранение, планировщик, звук, Core |
 | `app` | Интерфейс и итоговый манифест |
 | `tools/device-audit` | Опрос стенда в режиме чтения |
+| `tools/device-tests` | Беззвучные испытания на устройстве |
 
 ## Лицензия
 

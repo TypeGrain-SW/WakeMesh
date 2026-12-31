@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Silent acceptance checks of the debug build on one chosen test device. See README.md."""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PACKAGE = "dev.wakemesh.app.debug"
+CORE = PACKAGE + ":core"
+RECEIVER = f"{PACKAGE}/dev.wakemesh.app.debug.DebugCommandReceiver"
+MAIN = f"{PACKAGE}/dev.wakemesh.app.MainActivity"
+PRIVATE = f"{PACKAGE}/dev.wakemesh.app.PrivateActivity"
+KEY_HOME, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 66, 187, 223, 224
+PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
+RING_LIMIT_SEC = 130
+FLAG_SECURE = 0x2000
+
+
+def find_adb() -> str:
+    home = os.environ.get("ANDROID_HOME")
+    local = shutil.which("adb", path=str(Path(home, "platform-tools"))) if home else None
+    found = local or shutil.which("adb")
+    if not found:
+        sys.exit("adb is not found: set ANDROID_HOME or PATH")
+    return found
+
+
+def is_secure(window: str) -> bool:
+    flags = re.search(r"\bfl=([0-9a-f]+)", window)
+    return bool(flags) and int(flags[1], 16) & FLAG_SECURE != 0
+
+
+class Device:
+    def __init__(self, serial: str) -> None:
+        self.adb = find_adb()
+        self.serial = serial
+        self.started = time.monotonic()
+        self.failed: list[str] = []
+
+    def raw(self, *args: str, timeout: float = 60) -> bytes:
+        try:
+            return subprocess.run([self.adb, "-s", self.serial, *args], capture_output=True, timeout=timeout).stdout
+        except subprocess.TimeoutExpired:
+            return b""
+
+    def sh(self, command: str) -> str:
+        return self.raw("shell", command).decode("utf-8", "replace")
+
+    def log(self, *parts: object) -> None:
+        print(f"{time.monotonic() - self.started:6.1f}", *parts, flush=True)
+
+    def check(self, name: str, passed: bool, details: object = "") -> None:
+        self.log("PASS" if passed else "FAIL", name, details)
+        if not passed:
+            self.failed.append(name)
+
+    def command(self, name: str, extra: str = "") -> str:
+        answer = self.sh(f"am broadcast -a dev.wakemesh.debug.{name} {extra} -n {RECEIVER}")
+        found = re.search(r'data="([^"]*)"', answer)
+        if not found and self.raw("get-state", timeout=10).strip() != b"device":
+            sys.exit("LINK LOST: adb does not answer, so this run proves nothing. Prefer USB")
+        return found[1] if found else "NO ANSWER"
+
+    def state(self) -> str:
+        return self.command("STATE")
+
+    def prepare(self) -> None:
+        """Nothing may ring aloud, and no older alarm may be taken for the one of this check."""
+        self.command("SILENT")
+        time.sleep(2)
+        if "sound=SILENT" not in self.state():
+            sys.exit("The silent mode is not confirmed")
+        if "readiness=NOTHING_PLANNED" not in self.state() or "playing=0" not in self.state():
+            sys.exit(f"Another alarm is planned or rings, finish it first: {self.state()}")
+
+    def ring_soon(self, seconds: int) -> None:
+        self.check("alarm saved", self.command("RING_SOON", f"--el lead_sec {seconds}") == "SAVED", self.clock())
+
+    def wait_state(self, text: str, limit: float) -> bool:
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if text in self.state():
+                return True
+            time.sleep(1)
+        return False
+
+    def expect_ring(self, name: str, limit: float = RING_LIMIT_SEC) -> None:
+        self.check(name, self.wait_state("mode=RINGING", limit), f"device time {self.clock()}")
+        time.sleep(3)
+
+    def clock(self) -> str:
+        return self.sh("date +%T").strip()
+
+    def pid(self, process: str) -> str:
+        return self.sh(f"pidof {process}").strip()
+
+    def focus(self) -> str:
+        found = re.search(r"mCurrentFocus=(.*)", self.sh("dumpsys window"))
+        return found[1].strip() if found else "?"
+
+    def is_locked(self) -> bool:
+        return "isKeyguardShowing=true" in self.sh("dumpsys window")
+
+    def key(self, code: int) -> None:
+        self.sh(f"input keyevent {code}")
+
+    def screen(self) -> str:
+        return self.raw("exec-out", "uiautomator", "dump", "/dev/tty").decode("utf-8", "replace")
+
+    def texts(self) -> list[str]:
+        return re.findall(r'(?:text|content-desc)="([^"]+)"', self.screen())
+
+    def tap(self, word: str) -> bool:
+        bounds = r'[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
+        found = re.search(rf'text="{word}[^"]*"' + bounds, self.screen())
+        if not found:
+            return False
+        left, top, right, bottom = map(int, found.groups())
+        self.sh(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+        time.sleep(2)
+        return True
+
+    def press(self, word: str, expected: str) -> None:
+        tapped = self.tap(word)
+        state = self.state()
+        self.check(f"{word} works", tapped and expected in state, state)
+
+    def open_app(self) -> None:
+        self.key(KEY_WAKE)
+        self.sh(f"am start -n {MAIN}")
+        time.sleep(4)
+
+    def timers(self) -> int:
+        return len(re.findall(r"RTC_WAKEUP #\d+: Alarm\{[^\n]*" + re.escape(PACKAGE), self.sh("dumpsys alarm")))
+
+    def ring_service_is_on(self) -> bool:
+        return "isForeground=true" in self.sh(f"dumpsys activity services {PACKAGE}")
+
+
+def snooze_and_stop_on_keyguard(device: Device) -> None:
+    device.expect_ring("rings")
+    device.check("ring screen above the keyguard", "RingActivity" in device.focus() and device.is_locked())
+    device.press("Snooze", "mode=SNOOZED")
+    device.expect_ring("rings again after the snooze", 90)
+    device.press("Stop", "playing=0")
+    device.check("still locked", device.is_locked())
+
+
+def ring(device: Device) -> None:
+    """T11, T20: a ring above the keyguard, snoozed and stopped without the PIN. Leaves the screen locked."""
+    device.prepare()
+    device.ring_soon(20)
+    device.key(KEY_HOME)
+    device.key(KEY_SLEEP)
+    snooze_and_stop_on_keyguard(device)
+
+
+def reboot(device: Device) -> None:
+    """T08: a ring before the first unlock. Needs a USB serial. Leaves the device before the first unlock."""
+    if ":" in device.serial:
+        sys.exit("Use a USB serial: adb over Wi-Fi does not survive a reboot")
+    device.prepare()
+    device.ring_soon(130)
+    device.raw("reboot")
+    time.sleep(8)
+    end = time.monotonic() + 200
+    while device.sh("getprop sys.boot_completed").strip() != "1":
+        if time.monotonic() > end:
+            sys.exit("The device has not come back over USB")
+        time.sleep(2)
+    device.log("boot completed at", device.clock())
+    device.check("before the first unlock", "RUNNING_LOCKED" in device.sh("dumpsys user"))
+    snooze_and_stop_on_keyguard(device)
+    device.log("Now unlock the device, run `state` and restore adb over Wi-Fi if you use it")
+
+
+def permissions(device: Device) -> None:
+    """T07: revoked exact alarms, then Force Stop. The screen must be unlocked."""
+    device.prepare()
+    device.ring_soon(75)
+    device.check("armed", device.timers() >= 1 and "readiness=READY" in device.state())
+    try:
+        device.sh(f"appops set {PACKAGE} SCHEDULE_EXACT_ALARM deny")
+        time.sleep(3)
+        device.check("revoked: not ready", "readiness=NOT_READY" in device.state(), f"timers {device.timers()}")
+        device.open_app()
+        device.check("revoked: the clock says it", any("not ready" in text for text in device.texts()))
+    finally:
+        device.sh(f"appops set {PACKAGE} SCHEDULE_EXACT_ALARM allow")
+    time.sleep(3)
+    device.check("allowed: armed again", device.timers() >= 1 and "readiness=READY" in device.state())
+    device.sh(f"am force-stop {PACKAGE}")
+    time.sleep(2)
+    device.check("force stop: nothing runs", not device.pid(PACKAGE) and not device.pid(CORE), f"timers {device.timers()}")
+    device.open_app()
+    device.check("opening the app arms again", device.timers() >= 1 and "readiness=READY" in device.state())
+    device.expect_ring("rings after the force stop")
+    device.press("Stop", "playing=0")
+
+
+def processes(device: Device) -> None:
+    """T06: death of the core, then of the UI, during a ring. The screen must be unlocked."""
+    device.prepare()
+    device.open_app()
+    device.ring_soon(10)
+    device.expect_ring("rings")
+    for attempt in (1, 2, 3):
+        old = device.pid(CORE)
+        killed = time.monotonic()
+        device.sh(f"run-as {PACKAGE} kill -9 {old}")
+        back = False
+        # No STATE here: the command itself would start the process.
+        while not back and time.monotonic() - killed < 25:
+            back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
+        device.check(f"core death {attempt}: the ring is back", back, f"{time.monotonic() - killed:.1f} s")
+        time.sleep(2)
+    core, ui = device.pid(CORE), device.pid(PACKAGE)
+    device.key(KEY_HOME)
+    for task in set(re.findall(r"\* Task\{\w+ #(\d+)[^\n]*wakemesh", device.sh("dumpsys activity activities"))):
+        device.sh(f"am stack remove {task}")
+    if ui:
+        device.sh(f"run-as {PACKAGE} kill -9 {ui}")
+    time.sleep(2)
+    state = device.state()
+    device.check("the ring survives the UI", "playing=1" in state and device.pid(CORE) == core, state)
+    device.open_app()
+    device.press("Stop", "playing=0")
+
+
+def private(device: Device) -> None:
+    """T11: the private screen. The screen must be unlocked, the PIN comes from WM_PIN."""
+    pin = os.environ.get("WM_PIN", "")
+    if not pin.isdigit():
+        sys.exit("Set WM_PIN to the PIN of the test device")
+
+    def is_open() -> bool:
+        return bool(PRIVATE_TEXTS & set(device.texts()))
+
+    def confirm() -> None:
+        time.sleep(1)
+        device.sh(f"input text {pin}")
+        device.key(KEY_ENTER)
+        time.sleep(3)
+
+    device.open_app()
+    device.check("asks for a confirmation", device.tap("Unlock") and not is_open(), device.focus())
+    device.check("not exported", "Permission Denial" in device.sh(f"am start -n {PRIVATE} 2>&1"))
+    confirm()
+    device.check("opens after the PIN", is_open())
+    windows = device.sh("dumpsys window windows").split("Window #")
+    shown = [window for window in windows if "PrivateActivity" in window.split("\n", 1)[0]]
+    device.check("cannot be captured", bool(shown) and all(is_secure(window) for window in shown))
+    device.key(KEY_RECENTS)
+    time.sleep(2)
+    device.key(KEY_HOME)
+    time.sleep(2)
+    device.check("gone when hidden", "PrivateActivity" not in device.sh("dumpsys activity activities"))
+    device.open_app()
+    device.check("asks again", device.tap("Unlock") and not is_open())
+    confirm()
+    device.check("opens again", is_open())
+    idle = time.monotonic()
+    while "PrivateActivity" in device.focus() and time.monotonic() - idle < 60:
+        time.sleep(1)
+    device.check("closes when idle", time.monotonic() - idle < 45, f"{time.monotonic() - idle:.0f} s")
+    device.key(KEY_HOME)
+
+
+def state(device: Device) -> None:
+    """Prints the public state of the core."""
+    device.log(device.state())
+
+
+def main() -> int:
+    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, private)}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("check", choices=checks)
+    parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")
+    options = parser.parse_args()
+    device = Device(options.serial)
+    if device.raw("get-state").strip() != b"device":
+        sys.exit("The device does not answer")
+    checks[options.check](device)
+    device.log("FAILED: " + ", ".join(device.failed) if device.failed else "ALL PASS")
+    return 1 if device.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
