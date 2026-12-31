@@ -173,6 +173,21 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a frame that arrives over the connection of another device is refused`() = onPair {
+        it.start()
+        it.connect()
+        val caught = mutableListOf<ByteArray>()
+        it.onWay = { frame -> caught += frame; null }
+        it.saveForBoth()
+        val frames = caught.toList()
+
+        frames.forEach { frame -> it.station.core.onFrame(DeviceId("c0000000-0000-4000-8000-000000000001"), frame) }
+        assertTrue(frames.isNotEmpty() && it.station.state.alarms.isEmpty())
+        frames.forEach { frame -> it.station.core.onFrame(it.phone.state.self, frame) }
+        assertEquals(1, it.station.state.alarms.size)
+    }
+
+    @Test
     fun `a Stop that the disk refuses still silences the station but is not confirmed`() = onPair {
         it.start()
         it.connect()
@@ -189,6 +204,21 @@ class DeliveryTest {
         runCurrent()
         assertFalse(it.phone.public.otherStationMayRing)
         assertEquals(Phase.DISMISSED, it.station.memory.saved().state.occurrences.getValue(it.ring()).phase)
+    }
+
+    @Test
+    fun `a Stop on a device with a full disk still reaches the other one`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.phone.diskFull = true
+        it.phone.outbox.isBroken = true
+        it.phone.press(PublicAction.STOP)
+        runCurrent()
+
+        assertTrue(it.phone.playing.isEmpty() && it.station.playing.isEmpty())
+        assertFalse(it.phone.public.otherStationMayRing)
     }
 
     @Test

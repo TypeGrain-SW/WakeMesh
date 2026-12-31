@@ -23,6 +23,8 @@ import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StorageException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlin.random.Random
 
 /** Connections to the other members of the group. No call may wait or throw. */
@@ -42,8 +44,15 @@ interface PeerTransport {
 /**
  * Messages that wait for an answer. Only plans and actions go to the disk: a status is over after minutes, and
  * the first connection after a restart brings the current one.
+ *
+ * A disk that refuses must not keep a Stop from the other devices (R4), so the message is then sent from the memory.
+ * A process that dies before the answer loses it, and the next connection compares the states of both nodes.
  */
-internal class WaitingMessages(private val outbox: Outbox, stored: List<QueuedMessage>) : MessageQueue {
+internal class WaitingMessages(
+    private val outbox: Outbox,
+    stored: List<QueuedMessage>,
+    private val log: (String) -> Unit,
+) : MessageQueue {
     private val messages = stored.associateByTo(LinkedHashMap()) { it.key }
 
     override suspend fun all() = messages.values.toList()
@@ -53,13 +62,18 @@ internal class WaitingMessages(private val outbox: Outbox, stored: List<QueuedMe
     override suspend fun put(messages: List<QueuedMessage>) {
         val new = messages.filter { it.key !in this.messages }
         val durable = new.filter { it.isDurable }
-        if (durable.isNotEmpty()) outbox.add(durable)
+        if (durable.isNotEmpty()) onDisk { outbox.add(durable) }
         new.associateByTo(this.messages) { it.key }
     }
 
     override suspend fun remove(key: MessageKey) {
-        if (messages[key]?.isDurable == true) outbox.remove(key)
-        messages.remove(key)
+        if (messages.remove(key)?.isDurable == true) onDisk { outbox.remove(key) }
+    }
+
+    private suspend fun onDisk(change: suspend () -> Unit) = try {
+        change()
+    } catch (_: StorageException) {
+        log("The queue of messages was not saved")
     }
 
     private val QueuedMessage.isDurable
@@ -146,6 +160,10 @@ internal class NodeDelivery(
     private fun nodeKeys(): NodeKeys? = try {
         parts.nodeKeys()
     } catch (_: StorageException) {
+        null
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: ProviderException) {
         null
     }
 

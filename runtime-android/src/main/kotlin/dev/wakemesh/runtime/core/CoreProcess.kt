@@ -23,6 +23,7 @@ import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.receiver.UserUnlockedReceiver
 import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
 import dev.wakemesh.runtime.scheduling.SystemAlarmClock
+import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.security.SecureTokenSource
 import dev.wakemesh.runtime.storage.DatabaseFactory
 import dev.wakemesh.runtime.storage.DirectBootStorage
@@ -64,6 +65,9 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
         actions = { hub.core.publicState.value?.station?.ringing?.let(actions::of).orEmpty() },
     )
 
+    /** Slow, and locked before the first unlock, so it opens at the first message. */
+    private val keyStore by lazy { NodeKeyStore(context) }
+
     val hub: ClientHub = ClientHub(
         ownUid = Process.myUid(),
         clock = SystemClock::elapsedRealtime,
@@ -84,6 +88,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             newId = { UUID.randomUUID().toString() },
             zone = ZoneId::systemDefault,
             facts = platform::facts,
+            nodeKeys = { keyStore.require() },
             log = { Log.w(TAG, it) },
         ),
         createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup), scope) },

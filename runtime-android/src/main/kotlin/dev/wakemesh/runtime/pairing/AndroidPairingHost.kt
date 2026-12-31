@@ -52,10 +52,10 @@ internal class AndroidPairingHost(
         writeGroup(membership, trust)
 
     override fun keys(mayReplace: Boolean): NodeKeys {
+        if (!mayReplace) return store.require()
         val state = store.load()
         if (state is NodeKeysState.Ready) return state.keys
         if (state == NodeKeysState.Locked) throw StorageException("The keys are locked")
-        if (!mayReplace) throw StorageException("The keys of this member are lost")
         if (state is NodeKeysState.Unusable) store.delete()
         return store.create()
     }

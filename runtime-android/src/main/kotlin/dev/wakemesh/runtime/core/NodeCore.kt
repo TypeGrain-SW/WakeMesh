@@ -300,7 +300,7 @@ class NodeCore(
         // Nothing is written here: the reconciliation that follows saves the merge, now or when the disk allows it.
         val merged = parts.directBoot.merge(stored.state, parts.now().utcMs, previous?.unsaved().orEmpty())
         val host = RuntimeHost()
-        val delivery = NodeDelivery(WaitingMessages(main.outbox, storedMessages()), host, parts)
+        val delivery = NodeDelivery(WaitingMessages(main.outbox, storedMessages(), parts.log), host, parts)
         return NodeRuntime(
             mode = StorageMode.FULL,
             store = main.store,
