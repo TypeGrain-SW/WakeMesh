@@ -33,9 +33,13 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
     val labels = stamps.associate { it.date to it.baseUtcMs }
     val record = if (existing != null && existing.revision == spec.revision) {
         if (labels.any { (date, utc) -> (existing.stamps[date] ?: utc) != utc }) return conflict(input.origin, spec.revision)
-        // A repeated plan may carry a skip whose own message was lost. A known newer mark wins.
-        val repeated = stamps.filter { it.skipped }.associate { it.date to SkipMark(spec.revision, true) }
-        existing.copy(stamps = existing.stamps + labels, skips = repeated + existing.skips)
+        // A repeated plan may carry a Skip or its cancellation whose own message was lost. The larger revision wins.
+        val marks = marksOf(spec.revision, stamps)
+        if (marks.any { (date, mark) -> existing.skips[date].let { it?.revision == mark.revision && it != mark } }) {
+            return conflict(input.origin, spec.revision)
+        }
+        val newer = marks.filter { (date, mark) -> mark.revision > (existing.skips[date]?.revision ?: 0) }
+        existing.copy(stamps = existing.stamps + labels, skips = existing.skips + newer)
     } else {
         AlarmRecord(
             alarmId = spec.alarmId,
@@ -141,24 +145,29 @@ private fun Reduction.conflict(origin: Origin, revision: Long): Reply {
  * nodes do not ring again today. Every future skip is repeated: only an explicit command cancels it.
  */
 private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): List<OccurrenceStamp> {
-    val skipped = { date: LocalDate -> existing?.isSkipped(date) == true }
+    val marks = existing?.skips.orEmpty()
+    val skipped = { date: LocalDate -> marks[date]?.skipped == true }
     // By time, not by phase: a false ring stopped under a wrong clock must not remove a future date.
     val started = { date: LocalDate -> state.occurrences[OccurrenceId(spec.alarmId, date)]?.let { it.baseUtcMs <= now.utcMs + Limits.SKEW_MS } == true }
     val planned = if (spec.enabled) {
         val horizon = AlarmCalendar.materialize(spec, now.utcMs + 1, Limits.HORIZON_DAYS)
         val next = AlarmCalendar.next(spec, now.utcMs) { skipped(it) || started(it) }
         (horizon + listOfNotNull(next)).distinct().filterNot { started(it.date) }
-            .map { OccurrenceStamp(it.date, it.baseUtcMs, skipped(it.date)) }
+            .map { OccurrenceStamp(it.date, it.baseUtcMs, skipped(it.date), marks[it.date]?.revision) }
     } else {
         emptyList()
     }
     val labelled = planned.map { it.date }.toSet()
-    val otherSkips = existing?.skips.orEmpty().filterValues { it.skipped }.keys.sorted()
-        .filter { it !in labelled && AlarmCalendar.isScheduled(spec, it) }
-        .map { OccurrenceStamp(it, AlarmCalendar.baseUtcMs(spec, it), skipped = true) }
+    val others = marks.filterKeys { it !in labelled && AlarmCalendar.isScheduled(spec, it) }.toSortedMap()
+        .map { (date, mark) -> OccurrenceStamp(date, AlarmCalendar.baseUtcMs(spec, date), mark.skipped, mark.revision) }
+    val (otherSkips, otherCancelled) = others.partition { it.skipped }
     // Skips that look past are sent too, because this clock may be fast. They only use the free places.
     val (future, past) = otherSkips.partition { it.baseUtcMs > now.utcMs }
-    return planned + (future + past.reversed()).take(Limits.MAX_STAMPS - planned.size)
+    // Only a repeated plan needs a cancelled skip that is newer than it. A past one would look like a planned date.
+    val cancelled = otherCancelled.filter { it.baseUtcMs > now.utcMs && marks.getValue(it.date).revision > spec.revision }
+    val extra = (future + cancelled + past.reversed()).take(Limits.MAX_STAMPS - planned.size)
+    // WM/1 requires labels in date order.
+    return (planned + extra).sortedBy { it.date }
 }
 
 private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
@@ -166,6 +175,13 @@ private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
         AlarmCalendar.isScheduled(spec, it.date) &&
             abs(it.baseUtcMs - AlarmCalendar.baseUtcMs(spec, it.date)) <= Limits.MAX_STAMP_SHIFT_MS
     }
+
+/** Revision of every skip register that the labels carry. */
+private fun marksOf(planRevision: Long, stamps: List<OccurrenceStamp>): Map<LocalDate, SkipMark> =
+    stamps.mapNotNull { stamp ->
+        val revision = stamp.skipRevision ?: planRevision.takeIf { stamp.skipped }
+        revision?.let { stamp.date to SkipMark(it, stamp.skipped) }
+    }.toMap()
 
 /**
  * A full plan replaces older skips with its own; newer Skip messages survive. The author also keeps
@@ -177,10 +193,10 @@ private fun mergedSkips(
     stamps: List<OccurrenceStamp>,
     local: Boolean,
 ): Map<LocalDate, SkipMark> {
-    val own = stamps.filter { it.skipped }.associate { it.date to SkipMark(revision, true) }
+    val own = marksOf(revision, stamps)
     val known = existing?.skips.orEmpty()
     val kept = if (local) known.filterValues { it.skipped } else emptyMap()
-    return kept + own + known.filterValues { it.revision > revision }
+    return kept + own + known.filter { (date, mark) -> mark.revision > maxOf(revision, own[date]?.revision ?: 0) }
 }
 
 /** A skip older than the plan itself says nothing about the date from which the plan is in force. */

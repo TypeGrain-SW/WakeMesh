@@ -59,7 +59,7 @@ frame = header | len(signature)(2) | signature | enc_ct
 UUID передаются 16 байтами, числа big-endian, поля фиксированной длины. Поэтому кодирование контекста однозначно.
 
 - Tink передаёт `contextInfo` как параметр [`info` HPKE](https://github.com/tink-crypto/tink-java/blob/main/src/main/java/com/google/crypto/tink/hybrid/internal/HpkeEncrypt.java), AAD остаётся пустым. Привязка sender, recipient и epoch обеспечена: при другом контексте расшифровка не удаётся.
-- Порядок приёма: размер, версия, group и recipient, sender в текущем составе, epoch, подпись, расшифровка, `WireCodec`, совпадение полей Envelope с header, `checkFreshness`, Engine. Ошибки до проверки подписи не вызывают ответа.
+- Порядок приёма: размер, версия, group и recipient, sender в текущем составе, подпись, расшифровка, `WireCodec`, совпадение полей Envelope с header, `checkEpoch`, `checkFreshness`, Engine. Эпоха проверяется после подписи: иначе узлы с разными эпохами не обменяются составом (ADR-003). Ошибки до проверки подписи не вызывают ответа.
 - HPKE не защищает от повтора. Это делают Inbox по `(sender, messageId)` и сроки. Старше 30 дней кадр отсекается сроком конверта.
 
 ### Размер

@@ -10,6 +10,7 @@ import dev.wakemesh.domain.model.EffectResult
 import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
@@ -240,6 +241,82 @@ class ReviewRegressionTest {
         station.plan(workAlarm(), listOf(OccurrenceStamp(today.date, sevenToday, skipped = true)), "resync")
         station.runTo(sevenToday)
         assertEquals(1, station.rings.size)
+    }
+
+    private fun mark(id: OccurrenceId, skipped: Boolean, revision: Long?) =
+        listOf(OccurrenceStamp(id.date, at("${id.date}T07:00:00"), skipped, revision))
+
+    private fun TestNode.skipToday(revision: Long, skip: Boolean): Reply =
+        apply(Input.SkipOccurrence(remote(P, "skip-$revision", clock.utcMs), today, revision, skip)).reply
+
+    @Test
+    fun `a repeated plan cancels a skip whose cancellation was lost`() {
+        val station = node(B)
+        station.plan()
+        assertEquals(ResultCode.APPLIED, station.skipToday(43, true).code)
+        assertEquals(ResultCode.APPLIED, station.plan(workAlarm(), mark(today, false, 44), "resync").code)
+        station.runTo(sevenToday)
+        assertEquals(listOf(today to sevenToday), station.rings)
+    }
+
+    @Test
+    fun `a late Skip older than the mark of the plan is stale`() {
+        val station = node(B)
+        station.plan(workAlarm(), mark(today, false, 44))
+        assertEquals(ResultCode.STALE, station.skipToday(43, true).code)
+        station.runTo(sevenToday)
+        assertEquals(1, station.rings.size)
+    }
+
+    @Test
+    fun `a label without a skip revision does not cancel a skip`() {
+        val station = node(B)
+        station.plan()
+        station.skipToday(43, true)
+        station.plan(workAlarm(), mark(today, false, null), "resync")
+        station.runTo(sevenToday)
+        assertEquals(0, station.rings.size)
+    }
+
+    @Test
+    fun `the larger skip revision wins in any order of repeated plans`() {
+        for (order in listOf(listOf(43L, 44L), listOf(44L, 43L))) {
+            val station = node(B)
+            station.plan()
+            order.forEach { station.plan(workAlarm(), mark(today, it == 43L, it), "resync-$it") }
+            station.runTo(sevenToday)
+            assertEquals(1, station.rings.size, "$order")
+        }
+    }
+
+    @Test
+    fun `one skip revision with two values is a conflict`() {
+        val station = node(B)
+        station.plan()
+        station.skipToday(43, true)
+        val reply = station.plan(workAlarm(), mark(today, false, 43), "resync")
+        assertEquals(Reply(ResultCode.REJECTED, Reason.REVISION_CONFLICT), reply)
+    }
+
+    @Test
+    fun `the author repeats a plan with the revisions of cancelled skips`() {
+        val far = occ("2027-01-20")
+        val phone = node(P)
+        phone.plan()
+        val station = node(B)
+        phone.lastUpsert().let { station.plan(it.spec, it.stamps) }
+        listOf(today to 43L, far to 44L).forEach { (id, revision) ->
+            phone.apply(Input.SkipOccurrence(local("skip-$revision"), id, revision, true))
+            station.apply(Input.SkipOccurrence(remote(P, "skip-$revision", station.clock.utcMs), id, revision, true))
+        }
+        // Both cancellations are lost on the way to the station.
+        listOf(today to 45L, far to 46L).forEach { (id, revision) ->
+            phone.apply(Input.SkipOccurrence(local("unskip-$revision"), id, revision, false))
+        }
+        phone.plan(message = "resync")
+        phone.lastUpsert().let { station.plan(it.spec, it.stamps, "resync") }
+        station.runTo(at("2027-01-20T08:00:00"))
+        assertTrue(station.rings.map { it.first }.containsAll(listOf(today, far)))
     }
 
     @Test

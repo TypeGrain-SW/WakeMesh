@@ -64,7 +64,7 @@ class CodecTest {
         phase = Phase.DISMISSED, ringing = null, dismissal = Dismissal(O, MessageId("m2")),
     )
     private val messages = listOf(
-        Outbound.Upsert(alarm(), listOf(OccurrenceStamp(day, 7, true))),
+        Outbound.Upsert(alarm(), listOf(OccurrenceStamp(day, 7, true, 43), OccurrenceStamp(day.plusDays(1), 8))),
         Outbound.Delete(AlarmId("work"), 44),
         Outbound.Skip(id, 45, true),
         Outbound.Stop(id, 42, 1),
