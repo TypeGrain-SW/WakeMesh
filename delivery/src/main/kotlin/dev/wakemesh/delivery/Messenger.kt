@@ -1,0 +1,239 @@
+package dev.wakemesh.delivery
+
+import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Origin
+import dev.wakemesh.domain.model.Outbound
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.Reply
+import dev.wakemesh.domain.model.ResultCode
+import dev.wakemesh.protocol.AckReason
+import dev.wakemesh.protocol.AckResult
+import dev.wakemesh.protocol.DecodeResult
+import dev.wakemesh.protocol.Freshness
+import dev.wakemesh.protocol.Kind
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.WireError
+import dev.wakemesh.protocol.checkFreshness
+import dev.wakemesh.protocol.v1.Ack
+import dev.wakemesh.protocol.v1.Envelope
+
+/**
+ * Outbox and inbound checks of one node. Delivery is at least once until the deadline: an entry
+ * leaves the Outbox on a final answer only, FAILED is retried. While there is no link the entries
+ * wait, and a new link sends them at once.
+ */
+class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
+    val sync = SyncService(node, this, snapshotPageRecords)
+
+    /** Volatile: current retry loop of every entry. */
+    private val loops = HashMap<MessageKey, Int>()
+    private var loopCounter = 0
+
+    /** Bytes of the last attempt: a retry in the same epoch is the same frame. */
+    private val encoded = HashMap<MessageKey, Pair<Long, ByteArray>>()
+
+    /** Peers whose clock is ahead of ours, to report the change and not every message. */
+    private val ahead = HashSet<DeviceId>()
+
+    /** The process of the node ends. What is in the queue stays there. */
+    fun reset() {
+        loops.clear()
+        encoded.clear()
+        ahead.clear()
+        sync.reset()
+    }
+
+    suspend fun onLinkUp(peer: DeviceId) {
+        node.queue.all().filter { it.key.recipient == peer }
+            .sortedBy { if (DeliveryPolicy.isAction(it.payload.kind)) 0 else 1 }
+            .forEach { start(it.key) }
+        sync.request(peer, "link-up")
+    }
+
+    /** Stores the message for every recipient in one transaction, then sends. */
+    suspend fun enqueue(effect: Effect.Broadcast, corr: String) {
+        val now = node.utcMs
+        val expires = DeliveryPolicy.expiresUtcMs(effect.message, node.state, now)
+        val payload = effect.message.toPayload(node.state.household.ownerId)
+        enqueue(effect.messageId, effect.recipients, payload, expires, corr)
+        when (val message = effect.message) {
+            is Outbound.Stop -> watchDelivery(effect.messageId, message.occurrenceId)
+            is Outbound.Snooze -> watchDelivery(effect.messageId, message.occurrenceId)
+            else -> Unit
+        }
+    }
+
+    private suspend fun enqueue(id: MessageId, recipients: Set<DeviceId>, payload: Payload, expiresUtcMs: Long, corr: String) {
+        val entries = recipients.sortedBy { it.value }.map {
+            QueuedMessage(MessageKey(id, it), payload, node.utcMs, expiresUtcMs, corr)
+        }
+        if (payload is Payload.AlarmArmed) recipients.forEach { dropReceipts(it, payload.message.occurrenceId, except = id) }
+        node.queue.put(entries)
+        entries.forEach { start(it.key) }
+    }
+
+    internal suspend fun enqueueStatus(peer: DeviceId, payload: Payload, corr: String) =
+        enqueue(node.newId(), setOf(peer), payload, node.utcMs + DeliveryPolicy.STATUS_TTL_MS, corr)
+
+    private suspend fun start(key: MessageKey) {
+        val loop = ++loopCounter
+        loops[key] = loop
+        attempt(key, loop, number = 0)
+    }
+
+    private suspend fun attempt(key: MessageKey, loop: Int, number: Int) {
+        if (loops[key] != loop) return
+        val entry = node.queue.find(key) ?: return
+        if (node.utcMs >= entry.expiresUtcMs) {
+            node.trace("OUTBOX_EXPIRED", "deadline", entry.corr) { listOf("kind" to entry.payload.kind, "to" to key.recipient) }
+            drop(key)
+            if (needsResync(entry.payload.kind) || entry.payload.kind == Kind.ALARM_ARMED) sync.request(key.recipient, "expired")
+            return
+        }
+        // Without a link the entry waits for the next one.
+        if (!node.isConnected(key.recipient)) return
+        transmit(entry, number)
+        node.later(DeliveryPolicy.retryDelayMs(number, node::jitter)) { attempt(key, loop, number + 1) }
+    }
+
+    /** The epoch is current at every attempt: a member keeps its messages after a change of the group. */
+    private fun transmit(message: QueuedMessage, number: Int) {
+        val epoch = node.state.household.membershipEpoch
+        val known = encoded[message.key]?.takeIf { it.first == epoch }?.second
+        val bytes = known ?: node.encode(message, epoch) ?: return
+        if (known == null && message.key in loops) encoded[message.key] = epoch to bytes
+        node.send(message, bytes, number)
+    }
+
+    /**
+     * The peer sent something that breaks WM/1. Call it only when the transport has proven the sender, and
+     * then the peer learns why.
+     */
+    fun onInvalid(from: DeviceId, error: WireError, corr: String) {
+        node.trace("REFUSED", "invalid-frame", corr) { listOf("error" to error.code, "field" to error.field) }
+        val id = error.messageId ?: return
+        val reason = error.ackReason ?: return
+        reply(from, Payload.Error(ack(MessageId(id), AckResult.REJECTED, reason)), corr)
+    }
+
+    /**
+     * The transport has proven the sender and that the message is for this node and this group. Everything
+     * else is checked here.
+     */
+    suspend fun onMessage(message: DecodeResult.Decoded, corr: String) {
+        val envelope = message.envelope
+        val payload = message.payload
+        val from = DeviceId(envelope.senderId)
+        node.trace("RECEIVE", "network", corr) { listOf("kind" to payload.kind, "from" to from) }
+        val id = MessageId(envelope.messageId)
+        val refusal = refusal(envelope)
+        if (refusal != null) {
+            node.trace("REFUSED", refusal.name, corr) { listOf("kind" to payload.kind, "from" to from) }
+            if (DeliveryPolicy.needsAck(payload.kind)) reply(from, Payload.Ack(ack(id, AckResult.REJECTED, refusal)), corr)
+            return
+        }
+        val origin = Origin.Remote(from, id, envelope.membershipEpoch, envelope.sentUtcMs)
+        when (payload) {
+            is Payload.Ack -> onAck(origin, payload.message, corr)
+            is Payload.Error -> onAck(origin, payload.message, corr)
+            else -> reply(from, Payload.Ack(handle(origin, payload, corr).toAck(id)), corr)
+        }
+    }
+
+    /**
+     * Deadline and membership. A sender clock ahead of ours is only reported: refusing a Stop or a
+     * plan because of it could cost more than applying it (RFC section 6, ADR-003).
+     */
+    private fun refusal(envelope: Envelope): AckReason? {
+        val household = node.state.household
+        if (DeviceId(envelope.senderId) !in household.members) return AckReason.FORBIDDEN
+        if (envelope.membershipEpoch < household.membershipEpoch) return AckReason.WRONG_EPOCH
+        val freshness = checkFreshness(envelope, node.utcMs)
+        if (freshness == Freshness.EXPIRED) return AckReason.EXPIRED
+        val sender = DeviceId(envelope.senderId)
+        if (freshness == Freshness.FRESH) {
+            ahead -= sender
+        } else if (ahead.add(sender)) {
+            node.trace("CLOCK_SKEW", "sender-ahead", "-") { listOf("from" to sender) }
+        }
+        return null
+    }
+
+    private suspend fun handle(origin: Origin.Remote, payload: Payload, corr: String): Reply = when (payload) {
+        is Payload.SyncRequest -> sync.onRequest(origin.senderId, corr)
+        is Payload.Snapshot -> sync.onPage(origin, payload.message, corr)
+        is Payload.AlarmTriggered -> {
+            val known = node.state.occurrences[occurrenceId(payload.message.occurrenceId)]
+            // The peer rings although this node knows the Stop: exchange the outcomes.
+            if (known?.phase == Phase.DISMISSED) sync.request(origin.senderId, "rings-after-stop")
+            ACCEPTED
+        }
+        else -> payload.toInput(origin)?.let { input ->
+            node.apply(listOf(input), "network", corr).single().also { if (input is Input.UpsertAlarm) onPlan(input, it) }
+        } ?: ACCEPTED
+    }
+
+    /** A plan that arrives after its start time may already be stopped or snoozed elsewhere. */
+    private suspend fun onPlan(input: Input.UpsertAlarm, reply: Reply) {
+        val started = input.stamps.any { it.baseUtcMs <= node.utcMs }
+        if (reply.code == ResultCode.APPLIED && started) sync.requestAll("late-plan")
+    }
+
+    private suspend fun onAck(origin: Origin.Remote, ack: Ack, corr: String) {
+        val key = MessageKey(MessageId(ack.inReplyTo), origin.senderId)
+        val entry = node.queue.find(key) ?: return
+        val result = ack.originalResult()
+        val kind = entry.payload.kind
+        if (result == ResultCode.FAILED) return
+        // By our clock the action is still valid, so the clock of the peer is wrong: it may be corrected.
+        if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return
+        if (DeliveryPolicy.isAction(kind)) node.apply(listOf(Input.PeerAck(origin, key.messageId, result)), "ack", corr)
+        drop(key)
+        if (result == ResultCode.REJECTED) {
+            node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to origin.senderId) }
+            if (needsResync(kind)) node.later(RESYNC_MS) { sync.request(origin.senderId, "rejected") }
+        }
+    }
+
+    private fun needsResync(kind: Kind) = DeliveryPolicy.isAction(kind) || DeliveryPolicy.isSchedule(kind)
+
+    private fun reply(to: DeviceId, payload: Payload, corr: String) {
+        if (!node.isConnected(to)) return
+        val now = node.utcMs
+        transmit(QueuedMessage(MessageKey(node.newId(), to), payload, now, now + DeliveryPolicy.STATUS_TTL_MS, corr), number = 0)
+    }
+
+    private suspend fun drop(key: MessageKey) {
+        loops.remove(key)
+        encoded.remove(key)
+        node.queue.remove(key)
+    }
+
+    internal suspend fun dropFor(peer: DeviceId, kind: Kind) = node.queue.all()
+        .filter { it.key.recipient == peer && it.payload.kind == kind }
+        .forEach { drop(it.key) }
+
+    /** Only the last receipt of an occurrence matters. */
+    private suspend fun dropReceipts(peer: DeviceId, occurrenceId: String, except: MessageId) = node.queue.all()
+        .filter { it.key.recipient == peer && it.key.messageId != except }
+        .filter { (it.payload as? Payload.AlarmArmed)?.message?.occurrenceId == occurrenceId }
+        .forEach { drop(it.key) }
+
+    private fun watchDelivery(id: MessageId, occurrence: OccurrenceId) = node.later(DeliveryPolicy.PARTIAL_AFTER_MS) {
+        val delivery = node.state.occurrences.values.firstNotNullOfOrNull { it.delivery?.takeIf { d -> d.messageId == id } }
+        if (delivery != null && delivery.unconfirmed.isNotEmpty()) {
+            node.trace("PARTIAL_DELIVERY", "no-answer", id.value) {
+                listOf("occ" to occurrence, "mayStillRing" to delivery.unconfirmed.sortedBy { it.value })
+            }
+        }
+    }
+
+    internal companion object {
+        val ACCEPTED = Reply(ResultCode.APPLIED)
+        private const val RESYNC_MS = 60_000L
+    }
+}
