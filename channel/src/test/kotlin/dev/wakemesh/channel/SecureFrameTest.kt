@@ -18,6 +18,7 @@ import org.junit.jupiter.api.assertThrows
 import java.security.GeneralSecurityException
 import java.security.KeyStoreException
 import java.security.ProviderException
+import java.util.stream.IntStream
 import kotlin.random.Random
 
 class SecureFrameTest {
@@ -80,16 +81,16 @@ class SecureFrameTest {
     }
 
     @Test
-    fun `random bytes never throw`() {
-        val random = Random(1)
-        repeat(20_000) { refusal(open(random.nextBytes(random.nextInt(400)))) }
-        repeat(20_000) {
+    fun `random bytes never throw`() = IntStream.range(0, 8).parallel().forEach { part ->
+        val random = Random(part)
+        repeat(2_500) { refusal(open(random.nextBytes(random.nextInt(400)))) }
+        repeat(2_500) {
             val size = random.nextInt(frame.size)
             refusal(open(frame.copyOf(size) + random.nextBytes(random.nextInt(1, 200))))
         }
         // A member may sign anything, so decryption and decoding must survive it too.
         val header = FrameHeader(GROUP, bedroom.id, office.id, 2)
-        repeat(1_000) {
+        repeat(125) {
             val sealed = random.nextBytes(random.nextInt(SecureFrame.HPKE_OVERHEAD_BYTES + 1, 400))
             val signed = writeFrame(header, bedroom.signer.sign(header.context() + sealed), sealed)
             assertEquals(FrameRefusal.DECRYPTION, refusal(open(signed)).refusal)
