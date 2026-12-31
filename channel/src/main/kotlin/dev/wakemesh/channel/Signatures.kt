@@ -9,7 +9,8 @@ import java.security.spec.X509EncodedKeySpec
 
 /**
  * Signs with the node's `sign` key. The private key stays in the Android Keystore, so the channel only
- * sees this port. The result is an ECDSA P-256 signature with SHA-256 in DER form.
+ * sees this port. The result is an ECDSA P-256 signature with SHA-256 in DER form. A failure is reported
+ * with a GeneralSecurityException or a ProviderException.
  */
 fun interface FrameSigner {
     fun sign(message: ByteArray): ByteArray

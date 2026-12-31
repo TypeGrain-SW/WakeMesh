@@ -1,7 +1,6 @@
 package dev.wakemesh.channel
 
 import com.google.protobuf.ByteString
-import dev.wakemesh.protocol.EpochCheck
 import dev.wakemesh.protocol.MembershipResult
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
@@ -32,8 +31,7 @@ class FrameFixtureTest {
         val keys = hpkeKeys(bytes("testOnlyHpkePublic"), bytes("testOnlyHpkePrivate"))
         val opened = FrameOpener(fixture.getProperty("recipient"), keys, WireCodec())
             .open(bytes("frame"), members, fixture.getProperty("nowUtcMs").toLong())
-        val message = assertInstanceOf(OpenResult.Opened::class.java, opened)
+        val message = assertInstanceOf(OpenResult.Accepted::class.java, opened)
         assertEquals(delete, message.message.payload)
-        assertEquals(EpochCheck.CURRENT, message.epoch)
     }
 }

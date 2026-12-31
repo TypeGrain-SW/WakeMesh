@@ -17,6 +17,12 @@ object Wm1 {
     /** RFC section 6: a larger clock difference is reported. */
     const val MAX_CLOCK_SKEW_MS = 5_000L
 
+    /**
+     * Longest time from `sent_utc_ms` to `expires_utc_ms`. Must stay below the retention of the Inbox:
+     * a message that outlives its Inbox record could be replayed.
+     */
+    const val MAX_LIFETIME_MS = 24 * 60 * 60_000L
+
     // Sanity limits, far above the needs of RFC section 6 (14 days, one alarm per date).
     const val MAX_OCCURRENCES = 32
     const val MAX_TARGETS = 16
