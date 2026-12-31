@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui.schedule
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,11 +41,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.ClockTick
+import dev.wakemesh.app.ui.common.LocalUserActivity
 import dev.wakemesh.app.ui.common.dayName
 import dev.wakemesh.app.ui.common.formatDate
 import dev.wakemesh.app.ui.common.formatTime
 import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.common.orderedIsoDays
+import dev.wakemesh.app.ui.common.reportsUserActivity
+import dev.wakemesh.runtime.core.EditResult
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.format.TextStyle
@@ -53,6 +57,9 @@ import java.util.Locale
 class EditorActions(
     val onChange: ((AlarmDraft) -> AlarmDraft) -> Unit,
     val onSave: () -> Unit,
+    val onSaveAsNew: () -> Unit,
+    val onDelete: () -> Unit,
+    val onDeleteConfirmed: () -> Unit,
     val onClose: () -> Unit,
     val onDiscard: () -> Unit,
     val onKeepEditing: () -> Unit,
@@ -64,6 +71,7 @@ private enum class EditorDialog { TIME, DATE }
 fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorActions, modifier: Modifier = Modifier) {
     var dialog by remember { mutableStateOf<EditorDialog?>(null) }
     val draft = ui.draft
+    val zone = draft.zone ?: ui.snapshot.zone
     Column(
         modifier = modifier
             .widthIn(max = ContentMaxWidth)
@@ -83,7 +91,7 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
             Text(stringResource(R.string.editor_time, time), style = MaterialTheme.typography.headlineSmall)
         }
         Text(
-            stringResource(R.string.editor_zone, isolateLtr(ui.snapshot.zone.id)),
+            stringResource(R.string.editor_zone, isolateLtr(zone.id)),
             style = MaterialTheme.typography.bodySmall,
         )
         RepeatSection(draft, tick.style.locale, actions.onChange) { dialog = EditorDialog.DATE }
@@ -104,11 +112,19 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
             modifier = Modifier.fillMaxWidth(),
         )
         Problems(ui)
+        if (ui.saveError == EditResult.ALREADY_RANG) {
+            Button(actions.onSaveAsNew) { Text(stringResource(R.string.editor_save_as_new)) }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(actions.onSave, enabled = !ui.isSaving) {
                 Text(stringResource(if (ui.isSaving) R.string.editor_saving else R.string.editor_save))
             }
             OutlinedButton(actions.onClose, enabled = !ui.isSaving) { Text(stringResource(R.string.editor_cancel)) }
+            if (draft.alarmId != null) {
+                TextButton(actions.onDelete, enabled = !ui.isSaving) {
+                    Text(stringResource(R.string.editor_delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
     when (dialog) {
@@ -118,7 +134,7 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
         }
 
         EditorDialog.DATE -> {
-            val today = Instant.ofEpochMilli(tick.nowUtcMs).atZone(ui.snapshot.zone).toLocalDate()
+            val today = Instant.ofEpochMilli(tick.nowUtcMs).atZone(zone).toLocalDate()
             DateDialog(draft.oneShotDate, today, tick.style.locale, onDismiss = { dialog = null }) { picked ->
                 dialog = null
                 actions.onChange { it.copy(oneShotDate = picked) }
@@ -127,7 +143,15 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
 
         null -> Unit
     }
-    if (ui.isConfirmingDiscard) DiscardDialog(actions)
+    when (ui.confirmation) {
+        EditorConfirmation.DISCARD ->
+            QuestionDialog(R.string.discard_question, R.string.discard_confirm, actions.onDiscard, actions.onKeepEditing)
+
+        EditorConfirmation.DELETE ->
+            QuestionDialog(R.string.delete_question, R.string.editor_delete, actions.onDeleteConfirmed, actions.onKeepEditing)
+
+        null -> Unit
+    }
 }
 
 @Composable
@@ -251,11 +275,12 @@ private fun Problems(ui: ScheduleUi.Editing) {
 }
 
 @Composable
-private fun DiscardDialog(actions: EditorActions) {
+private fun QuestionDialog(@StringRes question: Int, @StringRes confirm: Int, onConfirm: () -> Unit, onKeep: () -> Unit) {
     AlertDialog(
-        onDismissRequest = actions.onKeepEditing,
-        text = { Text(stringResource(R.string.discard_question)) },
-        confirmButton = { TextButton(actions.onDiscard) { Text(stringResource(R.string.discard_confirm)) } },
-        dismissButton = { TextButton(actions.onKeepEditing) { Text(stringResource(R.string.discard_keep)) } },
+        onDismissRequest = onKeep,
+        modifier = Modifier.reportsUserActivity(LocalUserActivity.current),
+        text = { Text(stringResource(question)) },
+        confirmButton = { TextButton(onConfirm) { Text(stringResource(confirm)) } },
+        dismissButton = { TextButton(onKeep) { Text(stringResource(R.string.discard_keep)) } },
     )
 }

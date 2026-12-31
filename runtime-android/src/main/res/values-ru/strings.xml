@@ -2,4 +2,17 @@
 <resources>
     <string name="runtime_ring_channel">Звонок будильника</string>
     <string name="runtime_ring_title">Будильник</string>
+    <string name="runtime_ring_stop">Остановить</string>
+    <plurals name="runtime_ring_snooze">
+        <item quantity="one">Отложить на %d минуту</item>
+        <item quantity="few">Отложить на %d минуты</item>
+        <item quantity="many">Отложить на %d минут</item>
+        <item quantity="other">Отложить на %d минуты</item>
+    </plurals>
+    <string name="runtime_notice_channel">Проблемы будильника</string>
+    <string name="runtime_notice_missed">Будильник пропущен</string>
+    <string name="runtime_notice_timed_out">Будильник звонил, но никто не ответил</string>
+    <string name="runtime_notice_arm_failed">Не удалось поставить будильник. Он может не прозвонить.</string>
+    <string name="runtime_notice_audio_failed">Не удалось воспроизвести звук будильника</string>
+    <string name="runtime_notice_tzdata">Правила часового пояса изменились. Проверьте время будильника.</string>
 </resources>

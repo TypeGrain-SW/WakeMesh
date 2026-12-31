@@ -52,9 +52,14 @@ enum class Language(val tag: String, val stop: String, val snooze: String, val d
     HEBREW("he-IL", "עצירה", "דחייה ב־10 דקות", LayoutDirection.Rtl),
 }
 
+/** A plain class: a value class such as DpSize changes the constructor, and JUnit cannot call it. */
+data class Screen(val widthDp: Int, val heightDp: Int) {
+    override fun toString() = "${widthDp}x$heightDp"
+}
+
 /** T20: Stop and Snooze are visible without scrolling, large, readable in full and never swapped. */
 @RunWith(Parameterized::class)
-class PublicScreenLayoutTest(private val language: Language, private val size: DpSize, private val fontScale: Float) {
+class PublicScreenLayoutTest(private val language: Language, private val screen: Screen, private val fontScale: Float) {
     @get:Rule
     val compose = createComposeRule()
 
@@ -66,7 +71,7 @@ class PublicScreenLayoutTest(private val language: Language, private val size: D
             1_798_700_400_000,
             TimeStyle(ZoneId.of("Asia/Jerusalem"), Locale.forLanguageTag(language.tag), is24Hour = true),
         )
-        val override = DeviceConfigurationOverride.ForcedSize(size) then
+        val override = DeviceConfigurationOverride.ForcedSize(DpSize(screen.widthDp.dp, screen.heightDp.dp)) then
             DeviceConfigurationOverride.FontScale(fontScale) then
             DeviceConfigurationOverride.Locales(LocaleList(language.tag)) then
             DeviceConfigurationOverride.LayoutDirection(language.direction)
@@ -109,17 +114,17 @@ class PublicScreenLayoutTest(private val language: Language, private val size: D
     }
 
     companion object {
-        private val sizes = listOf(
-            DpSize(320.dp, 480.dp),
-            DpSize(480.dp, 320.dp),
-            DpSize(600.dp, 960.dp),
-            DpSize(962.dp, 601.dp),
+        private val screens = listOf(
+            Screen(320, 480),
+            Screen(480, 320),
+            Screen(600, 960),
+            Screen(962, 601),
         )
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0} {1} font {2}")
         fun cases(): List<Array<Any>> = Language.entries.flatMap { language ->
-            sizes.flatMap { size -> listOf(1f, 2f).map { arrayOf(language, size, it) } }
+            screens.flatMap { screen -> listOf(1f, 2f).map { arrayOf(language, screen, it) } }
         }
     }
 }

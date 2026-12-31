@@ -5,11 +5,13 @@ import dev.wakemesh.app.ui.schedule.AlarmItem
 import dev.wakemesh.app.ui.schedule.ArmedState
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.RiskState
-import dev.wakemesh.app.ui.schedule.SaveResult
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.app.ui.schedule.Station
 import dev.wakemesh.app.ui.schedule.StationStatus
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ReadinessIssue
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
@@ -17,15 +19,34 @@ import java.util.UUID
 class FakeScheduleSession(initial: ScheduleSnapshot = sampleSnapshot()) : PrivateScheduleSession {
     override val schedule = MutableStateFlow<ScheduleSnapshot?>(initial)
 
-    override suspend fun save(draft: AlarmDraft): SaveResult {
-        val current = schedule.value ?: return SaveResult.FAILED
+    override suspend fun save(draft: AlarmDraft): EditResult {
+        val current = schedule.value ?: return EditResult.FAILED
         val saved = draft.copy(
             alarmId = draft.alarmId ?: UUID.randomUUID().toString(),
             baseRevision = (draft.baseRevision ?: 0) + 1,
         )
         val others = current.alarms.filter { it.draft.alarmId != saved.alarmId }
         schedule.value = current.copy(alarms = others + AlarmItem(saved, emptyList()))
-        return SaveResult.SAVED
+        return EditResult.SAVED
+    }
+
+    override suspend fun delete(alarmId: String, baseRevision: Long): EditResult = update { alarms ->
+        alarms.filter { it.draft.alarmId != alarmId }
+    }
+
+    override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult = update { alarms ->
+        alarms.map {
+            val dates = if (skipped) it.skippedDates + date else it.skippedDates - date
+            if (it.draft.alarmId == alarmId) it.copy(skippedDates = dates) else it
+        }
+    }
+
+    override fun touch() = Unit
+
+    private fun update(change: (List<AlarmItem>) -> List<AlarmItem>): EditResult {
+        val current = schedule.value ?: return EditResult.FAILED
+        schedule.value = current.copy(alarms = change(current.alarms))
+        return EditResult.SAVED
     }
 }
 
@@ -45,6 +66,10 @@ fun sampleSnapshot(lastContactUtcMs: Long = 1_798_700_000_000) = ScheduleSnapsho
                 StationStatus("station-b", ArmedState.ARMED, lastContactUtcMs, RiskState.NONE),
                 StationStatus("station-o", ArmedState.UNKNOWN, null, RiskState.UNKNOWN),
             ),
+            nextDate = LocalDate.parse("2027-01-01"),
+            nextUtcMs = 1_798_779_600_000,
+            skippedDates = listOf(LocalDate.parse("2027-01-03")),
         ),
     ),
+    issues = setOf(ReadinessIssue.NOTIFICATIONS_OFF),
 )

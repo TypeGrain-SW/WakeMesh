@@ -7,6 +7,7 @@ import dev.wakemesh.domain.publicapi.PublicMode
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.domain.publicapi.PublicRinging
 import dev.wakemesh.domain.publicapi.PublicStationState
+import dev.wakemesh.runtime.core.PublicSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Debug only. Behaves like a Core that answers at once with [result]. */
@@ -15,7 +16,7 @@ class FakePublicStationClient(
     var result: PublicActionResult = PublicActionResult.APPLIED,
     private val nowUtcMs: () -> Long = System::currentTimeMillis,
 ) : PublicStationClient {
-    override val state = MutableStateFlow(initial)
+    override val state = MutableStateFlow(initial?.let { PublicSnapshot(it, otherStationMayRing = false) })
 
     override suspend fun stop(token: String): PublicActionResult = apply(token) { ambientState() }
 
@@ -24,9 +25,9 @@ class FakePublicStationClient(
     }
 
     private fun apply(token: String, next: (PublicRinging) -> PublicStationState): PublicActionResult {
-        val ringing = state.value?.ringing?.takeIf { it.token == token } ?: return PublicActionResult.STALE
+        val ringing = state.value?.station?.ringing?.takeIf { it.token == token } ?: return PublicActionResult.STALE
         if (result == PublicActionResult.APPLIED || result == PublicActionResult.APPLIED_PARTIAL_DELIVERY) {
-            state.value = next(ringing)
+            state.value = PublicSnapshot(next(ringing), result == PublicActionResult.APPLIED_PARTIAL_DELIVERY)
         }
         return result
     }

@@ -5,7 +5,7 @@ import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.domain.publicapi.PublicMode
 import dev.wakemesh.domain.publicapi.PublicReadiness
-import dev.wakemesh.domain.publicapi.PublicStationState
+import dev.wakemesh.runtime.core.PublicSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -49,8 +49,6 @@ data class PublicStationTimings(
     /** Core accepted the action but still reports the same ring: allow another attempt after this. */
     val settleMs: Long = 3_000,
     val shortNoticeMs: Long = 10_000,
-    /** How long another station may plausibly still ring, in addition to a snooze. */
-    val deliveryRiskMs: Long = 30 * 60_000,
 )
 
 private enum class RequestPhase { SENT, ANSWERED, SETTLED }
@@ -83,16 +81,16 @@ class PublicStationHolder(
     fun snooze(token: String) = send(token, PublicAction.SNOOZE)
 
     private fun send(token: String, action: PublicAction) {
-        val ringing = client.state.value?.ringing ?: return
+        val ringing = client.state.value?.station?.ringing ?: return
         if (ringing.token != token || action !in ringing.allowedActions) return
         val previous = request.value
         if (action in blockedActions(previous, token)) return
         val sent = Request(token, action, RequestPhase.SENT)
         if (!request.compareAndSet(previous, sent)) return
-        scope.launch { run(sent, ringing.snoozeSec) }
+        scope.launch { run(sent) }
     }
 
-    private suspend fun run(sent: Request, snoozeSec: Int) {
+    private suspend fun run(sent: Request) {
         val result = withTimeoutOrNull(timings.requestTimeoutMs) { call(sent) } ?: PublicActionResult.FAILED
         val answered = sent.next(RequestPhase.ANSWERED, result)
         if (!request.compareAndSet(sent, answered)) return
@@ -103,9 +101,7 @@ class PublicStationHolder(
         delay(timings.settleMs)
         val settled = answered.next(RequestPhase.SETTLED, result)
         if (!request.compareAndSet(answered, settled)) return
-        val snoozeMs = if (sent.action == PublicAction.SNOOZE) snoozeSec * 1_000L else 0L
-        val isPartial = result == PublicActionResult.APPLIED_PARTIAL_DELIVERY
-        clearLater(settled, if (isPartial) timings.deliveryRiskMs + snoozeMs else timings.shortNoticeMs)
+        clearLater(settled, timings.shortNoticeMs)
     }
 
     private suspend fun call(sent: Request): PublicActionResult = try {
@@ -135,15 +131,18 @@ private fun blockedActions(request: Request?, token: String): Set<PublicAction> 
     else -> setOf(PublicAction.SNOOZE)
 }
 
-private fun toUi(state: PublicStationState?, request: Request?): PublicStationUi {
-    if (state == null) return PublicStationUi.Disconnected
+private fun toUi(snapshot: PublicSnapshot?, request: Request?): PublicStationUi {
+    if (snapshot == null) return PublicStationUi.Disconnected
+    val state = snapshot.station
+    // Core owns the delivery risk: it outlives this screen and ends with the last confirmation.
+    val notice = PublicNotice.OTHER_STATION_MAY_RING.takeIf { snapshot.otherStationMayRing } ?: noticeAfterRing(request)
     return when (state.mode) {
         PublicMode.AMBIENT -> PublicStationUi.Ambient(
             readiness = state.readiness,
             batteryPercent = state.batteryPercent,
             externalPower = state.externalPower,
             nextAlarmUtcMs = state.nextAlarmUtcMs,
-            notice = noticeAfterRing(request),
+            notice = notice,
         )
 
         PublicMode.RINGING -> {
@@ -162,7 +161,7 @@ private fun toUi(state: PublicStationState?, request: Request?): PublicStationUi
         PublicMode.SNOOZED -> PublicStationUi.Snoozed(
             untilUtcMs = requireNotNull(state.snoozedUntilUtcMs),
             // The new time on the screen already confirms the snooze.
-            notice = noticeAfterRing(request)?.takeIf { it != PublicNotice.STOPPED },
+            notice = notice?.takeIf { it != PublicNotice.STOPPED },
         )
     }
 }
@@ -179,7 +178,8 @@ private fun noticeWhileRinging(request: Request): PublicNotice? = when (request.
 
 private fun noticeAfterRing(request: Request?): PublicNotice? = when (request?.result) {
     PublicActionResult.APPLIED -> PublicNotice.STOPPED.takeIf { request.action == PublicAction.STOP }
-    PublicActionResult.APPLIED_PARTIAL_DELIVERY -> PublicNotice.OTHER_STATION_MAY_RING
     PublicActionResult.STALE -> PublicNotice.ALREADY_ENDED
-    PublicActionResult.AUTH_REQUIRED, PublicActionResult.FAILED, null -> null
+    PublicActionResult.APPLIED_PARTIAL_DELIVERY,
+    PublicActionResult.AUTH_REQUIRED, PublicActionResult.FAILED, null,
+    -> null
 }

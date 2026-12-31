@@ -10,6 +10,9 @@ import dev.wakemesh.protocol.v1.AlarmSpec
 import dev.wakemesh.protocol.v1.AlarmTarget
 import dev.wakemesh.protocol.v1.AlarmUpsert
 import dev.wakemesh.protocol.v1.Envelope
+import dev.wakemesh.protocol.v1.Member
+import dev.wakemesh.protocol.v1.Membership
+import dev.wakemesh.protocol.v1.MembershipDocument
 import dev.wakemesh.protocol.v1.Occurrence
 import dev.wakemesh.protocol.v1.OccurrenceAction
 
@@ -73,6 +76,35 @@ object Scenario {
         .setSpec(spec())
         .addAllOccurrences(horizon.map { (date, days) -> occurrence(date, T0700 + days * DAY_MS) })
         .build()
+
+    /** A repeated plan 42: Skip 43 of the first date was cancelled by 44, the second date is skipped by 45. */
+    fun upsertWithSkips(): AlarmUpsert = upsert().toBuilder().apply {
+        setOccurrences(0, getOccurrences(0).toBuilder().setSkipRevision(44))
+        setOccurrences(1, getOccurrences(1).toBuilder().setSkipped(true).setSkipRevision(45))
+    }.build()
+
+    /** Recognizable bytes, not a real key: the codec checks only the size. */
+    fun key(seed: Int, size: Int): ByteString = ByteString.copyFrom(ByteArray(size) { (seed * 16 + it).toByte() })
+
+    fun member(deviceId: String, role: String, seed: Int, vararg rights: String): Member.Builder = Member.newBuilder()
+        .setDeviceId(deviceId)
+        .setRole(role)
+        .addAllRights(rights.asList())
+        .setTlsKey(key(seed, 91))
+        .setSignKey(key(seed + 1, 91))
+        .setHpkeKey(key(seed + 2, 32))
+
+    fun membershipDocument(epoch: Long = 2): MembershipDocument.Builder = MembershipDocument.newBuilder()
+        .setGroupId(GROUP)
+        .setEpoch(epoch)
+        .setOwnerId(P)
+        .addMembers(member(P, "PHONE", 1))
+        .addMembers(member(B, "BEDROOM", 4, "CONTROL_ACTIVE"))
+        .addMembers(member(O, "OFFICE", 7))
+
+    /** The signature is synthetic: WM/1 carries it, the security layer checks it. */
+    fun membership(document: ByteString = membershipDocument().build().toByteString()): Membership =
+        Membership.newBuilder().setDocument(document).setSignature(key(10, 70)).build()
 
     fun armed(round: Int, triggerUtcMs: Long): AlarmArmed = AlarmArmed.newBuilder()
         .setAlarmId(ALARM)

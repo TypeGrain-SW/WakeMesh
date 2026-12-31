@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Test bench only. DUMP is held by adb shell and the system, not by applications. -->
+        <receiver
+            android:name=".debug.DebugCommandReceiver"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:process=":core">
+            <intent-filter>
+                <action android:name="dev.wakemesh.debug.RING_SOON" />
+                <action android:name="dev.wakemesh.debug.STATE" />
+                <action android:name="dev.wakemesh.debug.SILENT" />
+                <action android:name="dev.wakemesh.debug.AUDIBLE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

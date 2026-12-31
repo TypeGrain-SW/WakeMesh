@@ -11,19 +11,25 @@ import javax.xml.parsers.DocumentBuilderFactory
 class StringResourcesTest {
     private val placeholder = Regex("""%(\d\$)?[ds]""")
 
-    private fun load(folder: String): Map<String, String> {
-        val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/main/res/$folder/strings.xml")).documentElement
-        return (0 until root.childNodes.length).map(root.childNodes::item).filterIsInstance<Element>()
+    private val resources = listOf("src/main/res", "../runtime-android/src/main/res")
+
+    private fun load(folder: String, root: String = resources.first()): Map<String, String> {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("$root/$folder/strings.xml")).documentElement
+        return (0 until document.childNodes.length).map(document.childNodes::item).filterIsInstance<Element>()
             .filter { it.getAttribute("translatable") != "false" }
             .associate { it.getAttribute("name") to it.textContent }
     }
 
     @Test
     fun `every string exists in all languages with the same placeholders`() {
-        val english = load("values")
+        resources.forEach(::checkTranslations)
+    }
+
+    private fun checkTranslations(root: String) {
+        val english = load("values", root)
         listOf("values-ru", "values-iw").forEach { folder ->
-            val translated = load(folder)
+            val translated = load(folder, root)
             assertEquals(english.keys, translated.keys, folder)
             english.forEach { (name, text) ->
                 val expected = placeholder.findAll(text).map { it.value }.toSet()
@@ -34,7 +40,7 @@ class StringResourcesTest {
 
     @Test
     fun `stop and snooze labels differ in every language`() {
-        listOf("values", "values-ru", "values-iw").map(::load).forEach {
+        listOf("values", "values-ru", "values-iw").map { load(it) }.forEach {
             assertTrue(it.getValue("ring_stop") !in it.getValue("ring_snooze_minutes"))
         }
     }

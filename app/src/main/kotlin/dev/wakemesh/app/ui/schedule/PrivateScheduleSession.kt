@@ -1,29 +1,49 @@
 package dev.wakemesh.app.ui.schedule
 
-import kotlinx.coroutines.flow.StateFlow
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ReadinessIssue
+import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.StateFlow
 
 /**
- * TEMPORARY contract of the private client. A07 replaces it with the session issued by Core.
- *
- * An instance exists only while the user is authenticated. Core checks every call again: holding
- * this object is a condition for showing the UI, not a permission.
+ * Private access that Core has granted after a system confirmation. Core checks every call again:
+ * holding this object is a condition for showing the UI, not a permission.
  */
 interface PrivateScheduleSession {
     /** Null until Core has sent the first snapshot. */
     val schedule: StateFlow<ScheduleSnapshot?>
 
-    /** Success means that Core recorded the change, not that stations have armed it. */
-    suspend fun save(draft: AlarmDraft): SaveResult
+    /** SAVED means that Core recorded the change, not that a timer is set: see [StationStatus]. */
+    suspend fun save(draft: AlarmDraft): EditResult
+
+    suspend fun delete(alarmId: String, baseRevision: Long): EditResult
+
+    suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult
+
+    /** The user has just done something here. Without it the session ends after 30 s. */
+    fun touch()
 }
 
-enum class SaveResult { SAVED, REVISION_CONFLICT, SESSION_ENDED, FAILED }
+data class ScheduleSnapshot(
+    val zone: ZoneId,
+    val stations: List<Station>,
+    val alarms: List<AlarmItem>,
+    val issues: Set<ReadinessIssue> = emptySet(),
+)
 
-data class ScheduleSnapshot(val zone: ZoneId, val stations: List<Station>, val alarms: List<AlarmItem>)
+/** [name] is null for this device: the UI names it in its own language. */
+data class Station(val deviceId: String, val name: String?)
 
-data class Station(val deviceId: String, val name: String)
-
-data class AlarmItem(val draft: AlarmDraft, val status: List<StationStatus>)
+data class AlarmItem(
+    val draft: AlarmDraft,
+    val status: List<StationStatus>,
+    /** Next date that will ring. Null when the alarm is off or has no dates left. */
+    val nextDate: LocalDate? = null,
+    val nextUtcMs: Long? = null,
+    /** Future dates that the user has skipped. */
+    val skippedDates: List<LocalDate> = emptyList(),
+)
 
 /** Three separate facts (RFC 14). None of them may be derived from another in the UI. */
 data class StationStatus(

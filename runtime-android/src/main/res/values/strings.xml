@@ -2,4 +2,15 @@
 <resources>
     <string name="runtime_ring_channel">Ringing alarm</string>
     <string name="runtime_ring_title">Alarm</string>
+    <string name="runtime_ring_stop">Stop</string>
+    <plurals name="runtime_ring_snooze">
+        <item quantity="one">Snooze for %d minute</item>
+        <item quantity="other">Snooze for %d minutes</item>
+    </plurals>
+    <string name="runtime_notice_channel">Alarm problems</string>
+    <string name="runtime_notice_missed">An alarm was missed</string>
+    <string name="runtime_notice_timed_out">An alarm rang without an answer</string>
+    <string name="runtime_notice_arm_failed">An alarm could not be set. It may not ring.</string>
+    <string name="runtime_notice_audio_failed">The alarm sound could not be played</string>
+    <string name="runtime_notice_tzdata">The time zone rules have changed. Check the alarm time.</string>
 </resources>

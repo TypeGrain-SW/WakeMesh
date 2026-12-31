@@ -101,6 +101,7 @@ private fun FieldWriter.outbound(message: Outbound) = when (message) {
             date(it.date)
             long(it.baseUtcMs)
             bool(it.skipped)
+            optional(it.skipRevision, ::long)
         }
     }
     is Outbound.Delete -> {
@@ -149,7 +150,7 @@ private fun FieldWriter.outbound(message: Outbound) = when (message) {
 }
 
 private fun FieldReader.outbound(): Outbound = when (text()) {
-    "UPSERT" -> Outbound.Upsert(spec(), list { OccurrenceStamp(date(), long(), bool()) })
+    "UPSERT" -> Outbound.Upsert(spec(), list { OccurrenceStamp(date(), long(), bool(), optional(::long)) })
     "DELETE" -> Outbound.Delete(AlarmId(text()), long())
     "SKIP" -> Outbound.Skip(occurrenceId(), long(), bool())
     "STOP" -> Outbound.Stop(occurrenceId(), long(), int())

@@ -1,0 +1,91 @@
+package dev.wakemesh.runtime.core
+
+import dev.wakemesh.domain.engine.Scheduler
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.domain.publicapi.PublicStationState
+import dev.wakemesh.runtime.audio.AlarmAudio
+import dev.wakemesh.runtime.scheduling.NoticeSink
+import dev.wakemesh.runtime.security.PublicSettings
+import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.Outbox
+import dev.wakemesh.runtime.storage.StateStore
+import java.time.ZoneId
+
+/** Facts of the platform, read again before every publication. */
+data class PlatformFacts(
+    val exactAlarms: Boolean = true,
+    val notifications: Boolean = true,
+    val fullScreen: Boolean = true,
+    val batteryPercent: Int? = null,
+    val externalPower: Boolean? = null,
+)
+
+/** Credential-protected storage; opened only after the first unlock. */
+class MainStorage(val store: StateStore, val outbox: Outbox)
+
+/**
+ * Work on stored messages: retry, deadline and removal. It runs in the serial handler after new
+ * messages and on every periodic reconciliation. A09 replaces [DropUndeliverable] by the transport.
+ */
+fun interface OutboxWorker {
+    suspend fun onWork(outbox: Outbox, state: State, nowUtcMs: Long)
+}
+
+/** Without a transport only messages that nobody can receive any more are removed. */
+object DropUndeliverable : OutboxWorker {
+    override suspend fun onWork(outbox: Outbox, state: State, nowUtcMs: Long) = outbox.entries()
+        .filter { it.recipient !in state.household.members || it.deadlineUtcMs?.let { end -> end <= nowUtcMs } == true }
+        .forEach { outbox.remove(it.messageId, it.recipient) }
+}
+
+/** Everything the core needs from the outside. */
+class CoreParts(
+    val isUnlocked: () -> Boolean,
+    val directBoot: DirectBootStorage,
+    val openMain: () -> MainStorage,
+    val scheduler: Scheduler,
+    val audio: AlarmAudio,
+    val notices: NoticeSink,
+    val now: () -> TimeSample,
+    /** Random UUIDs: device, alarm and message identities. */
+    val newId: () -> String,
+    val zone: () -> ZoneId,
+    val facts: () -> PlatformFacts = { PlatformFacts() },
+    val settings: PublicSettings = PublicSettings(),
+    val outboxWorker: OutboxWorker = DropUndeliverable,
+    /** Technical messages only: no names, tokens or IDs. */
+    val log: (String) -> Unit = {},
+)
+
+/**
+ * What a locked screen may know. [otherStationMayRing] stays true until every node has confirmed the
+ * last Stop or Snooze, or until it can no longer ring; it survives the next ring and a restart of the UI.
+ */
+data class PublicSnapshot(val station: PublicStationState, val otherStationMayRing: Boolean)
+
+/** Input for private views. It never leaves the core process as a whole. */
+internal data class CoreView(val state: State, val facts: PlatformFacts, val storageOk: Boolean)
+
+enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF }
+
+/** Answer to a private command. */
+enum class EditResult {
+    SAVED,
+    SESSION_ENDED,
+
+    /** The alarm has changed since the edited revision. */
+    CONFLICT,
+
+    /** The one-shot has already rung on this date. A later time needs a new alarm. */
+    ALREADY_RANG,
+
+    /** The date and time are over. */
+    IN_PAST,
+    SKIP_LIMIT,
+    INVALID,
+
+    /** Nothing was changed, for example because the storage does not work. */
+    FAILED,
+}
+

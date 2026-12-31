@@ -25,11 +25,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // The Binder clients are tested on the JVM: stubs of Binder must not throw there.
+    testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true
         checkDependencies = true
         // Version freshness depends on the day of the run, so it must not break a reproducible build.
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+    }
+}
+
+androidComponents {
+    // The WM/1 fixtures and schemas come as Java resources of :protocol. They are test data.
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.resources.excludes.addAll("fixtures/**", "**/*.proto")
     }
 }
 
@@ -45,10 +54,13 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
     testRuntimeOnly(libs.junit.launcher)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
+    // Compose brings an older Espresso that fails on Android 16.
+    androidTestImplementation(libs.androidx.test.espresso)
     debugImplementation(libs.compose.ui.test.manifest)
 }

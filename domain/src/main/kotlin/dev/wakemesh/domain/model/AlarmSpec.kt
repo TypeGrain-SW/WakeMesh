@@ -66,6 +66,16 @@ data class AlarmSpec(
 
 /**
  * UTC label of one date, materialized by the author. It wins over local tzdata inside the horizon.
- * [skipped] carries an existing Skip, so that a full UPSERT does not lose it.
+ * [skipped] carries an existing Skip, so that a full UPSERT does not lose it. [skipRevision] is the revision
+ * that set [skipped], also for a cancelled skip. Null: a skip is as old as the plan, no skip says nothing.
  */
-data class OccurrenceStamp(val date: LocalDate, val baseUtcMs: Long, val skipped: Boolean = false)
+data class OccurrenceStamp(
+    val date: LocalDate,
+    val baseUtcMs: Long,
+    val skipped: Boolean = false,
+    val skipRevision: Long? = null,
+) {
+    init {
+        require(skipRevision == null || skipRevision > 0) { "skipRevision must be positive" }
+    }
+}

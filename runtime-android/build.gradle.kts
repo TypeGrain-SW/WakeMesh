@@ -14,6 +14,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildFeatures { aidl = true }
+    // The Binder adapter is tested on the JVM: stubs of Binder must not throw there.
+    testOptions { unitTests.isReturnDefaultValues = true }
     sourceSets {
         // MigrationTestHelper reads the exported schemas from the test assets.
         getByName("androidTest").assets.directories.add("$projectDir/schemas")
