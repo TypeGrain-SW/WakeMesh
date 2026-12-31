@@ -104,6 +104,11 @@ class Device:
         if "sound=SILENT" not in self.state():
             sys.exit("The silent mode is not confirmed")
 
+    def notice(self, is_shown: bool) -> None:
+        """Another notification of the app: Android groups the ring with it and may silence both."""
+        name = "a notice beside the ring" if is_shown else "the notice is removed"
+        self.check(name, self.command("NOTICE" if is_shown else "NOTICE_OFF") == "DONE")
+
     def ring_soon(self, seconds: int) -> None:
         self.check("alarm saved", self.command("RING_SOON", f"--el lead_sec {seconds}") == "SAVED", self.clock())
 
@@ -202,6 +207,7 @@ def ring(device: Device) -> None:
 def lock(device: Device) -> None:
     """T11: the ring screen comes back to the lock screen after Home and Back. Leaves the screen locked."""
     device.prepare()
+    device.notice(True)
     device.ring_soon(15)
     device.key(KEY_HOME)
     device.key(KEY_SLEEP)
@@ -225,6 +231,7 @@ def lock(device: Device) -> None:
     time.sleep(2)
     device.press("Stop", IDLE)
     device.check("still locked", device.is_locked())
+    device.notice(False)
 
 
 def reboot(device: Device) -> None:
@@ -319,6 +326,7 @@ def unlocked(device: Device) -> None:
     device.key(KEY_WAKE)
     device.key(KEY_HOME)
     device.check("the screen is unlocked", not device.is_locked())
+    device.notice(True)
     device.ring_soon(15)
     device.expect_ring("rings")
     other_in_front = not device.is_locked() and PACKAGE not in device.focus()
@@ -338,6 +346,7 @@ def unlocked(device: Device) -> None:
     if not shown:
         device.open_app()
     device.press("Stop", IDLE)
+    device.notice(False)
     device.key(KEY_HOME)
 
 

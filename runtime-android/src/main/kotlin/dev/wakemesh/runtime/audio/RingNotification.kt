@@ -47,11 +47,15 @@ class DefaultRingNotification(
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(screen)
             .setFullScreenIntent(screen, true)
+            // Android 16 at once groups notifications without a group of their own and makes them silent,
+            // and the system does not open the full-screen intent of a silent notification.
+            .setGroup(GROUP)
             .setActions(*actions().toTypedArray())
             .build()
     }
 
     private companion object {
         const val CHANNEL_ID = "ring"
+        const val GROUP = "ring"
     }
 }
