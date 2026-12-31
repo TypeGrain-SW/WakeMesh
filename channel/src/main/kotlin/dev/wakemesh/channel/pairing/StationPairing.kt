@@ -175,7 +175,7 @@ class StationPairing internal constructor(
 
         private fun exchange(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             step { it.confirmHere(fingerprint, nowMs()) }
-            link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
+            accept()
             val composition = verified(answer.get().getOrThrow())
             save(fingerprint) { store(composition) }
             try {
@@ -185,6 +185,15 @@ class StationPairing internal constructor(
             }
             link.closeAfterPeer()
             return composition
+        }
+
+        /** The phone may say no at this very moment. Then the connection is closed already, and its reason counts. */
+        private fun accept() = try {
+            link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
+        } catch (e: PairingException) {
+            // Ends the reading too, so the answer is there soon.
+            link.abort()
+            throw answer.get().exceptionOrNull() ?: e
         }
 
         override fun decline() {

@@ -204,6 +204,25 @@ class PairingExchangeTest {
     }
 
     @Test
+    fun `a no of the phone is heard although the station agrees at that moment`() {
+        var onConfirming = {}
+        val busy = StationPairing(station.identity, "SM-X130", hasCode = false, nowMs = { onConfirming(); clock.get() })
+        val served = serve(busy)
+        val onPhone = begin(code = null).apply { offer(GROUP, DeviceRole.BEDROOM, emptySet()) }
+        val onStation = served.result()
+        // The first look at the clock is after the tap of the owner and before the station answers.
+        onConfirming = {
+            onConfirming = {}
+            // Returns when the station has read it and hung up.
+            onPhone.decline()
+        }
+
+        assertEquals(PairingFailure.DECLINED, failureOf { onStation.confirm(stored::add) })
+        assertEquals(PairingFailure.DECLINED, busy.failure)
+        assertTrue(stored.isEmpty())
+    }
+
+    @Test
     fun `an expired or cancelled invitation is refused`() {
         clock.addAndGet(PairingInvitation.LIFETIME_MS)
         val served = serve()
