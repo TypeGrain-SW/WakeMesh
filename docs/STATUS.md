@@ -44,12 +44,12 @@
 | A00 | — | оркестратор | корень, app (каркас), CI, ADR-001 | PASS | `:domain:test :protocol:test :simulator:test :app:lintDebug :app:assembleDebug`: успешно, 3 теста, 0 замечаний lint. CI на GitHub не запускался |
 | A01 | — | субагент | tools/device-audit, docs/hardware | PASS | self-test 13 OK, серийных номеров в файлах 0. Пробы возможностей из приложения NOT-RUN |
 | A02 | A00 | субагент | protocol | PASS | 6e132c8, `:protocol:test --rerun-tasks`: 158 тестов, 0 ошибок (включая fuzz 500 000 кадров). Схема и валидаторы просмотрены оркестратором. Работа на ART NOT-RUN |
-| A03 | A00 | субагент | domain, кроме publicapi | RUNNING | Типы a16ae6e и reducer a9a8495 опубликованы, ждём тесты и ADR-002 |
+| A03 | A00 | субагент | domain, кроме publicapi | VERIFYING | Независимое ревью: 12 дефектов, три приводили к молчащему будильнику. Исправлены в 3dffbd4 (ветка A03): 97 тестов, 0 ошибок, фаззер ревьюера 8000 последовательностей без нарушений. Повторное ревью идёт, в main ещё не влито |
 | A05 | A00 | субагент | app/src/**/ui, строки ресурсов | VERIFYING | Код принят: `:app:testDebugUnitTest` 37 тестов, lint 0 замечаний, предел Snooze исправлен на 15 мин. T11 (5) и T20 (24) написаны, NOT-RUN: нужен эмулятор или планшет. Редактор не подключён до A07, переводы не вычитаны |
 | A04 | A03 (типы) | субагент | runtime-android: storage, scheduling, audio, receiver | RUNNING | База включает a9a8495 |
-| A06 | A02 | субагент | runtime-android: security, ADR-004 | RUNNING | |
+| A06 | A02 | субагент | runtime-android: security, ADR-004 | VERIFYING | 7d5d10e в ветке A06, код и ADR-004 прочитаны. 68 JVM-тестов по отчёту исполнителя, оркестратор ещё не повторял. Ждёт зависимостей junit и USE_BIOMETRIC из A04. `SystemAuthenticator` на устройстве NOT-RUN |
 | A07 | A03, A04, A06 | — | runtime, AIDL, манифест | PENDING | |
-| A08 | A02, A03 | — | simulator | PENDING | |
+| A08 | A02, A03 | — | simulator | RUNNING | База включает A03 |
 | A09 | A02, A06 | — | transport | PENDING | |
 | A10 | A05, A07–A09 | — | интеграция | PENDING | |
 
@@ -64,3 +64,6 @@ T01–T20: NOT-RUN.
 - Fixtures WM/1 попадают в APK как ресурсы. Исключить из release при интеграции A07.
 - A07: предупреждение о недоставке должно жить в Core (`PublicStationState`), сейчас его держит UI и оно теряется при действии на следующем звонке.
 - Удаления будильника в UI нет, добавить в A07.
+- A07: `Reconcile(PERIODIC)` обязателен, `PeerAck.original` заполнять для DUPLICATE, FAILED повторять с тем же messageId (ADR-002).
+- A07: One-shot, который сегодня уже звонил, нельзя перенести на более позднее время. UI должен предложить новый будильник.
+- До A09 в WM/1 нужен `MEMBERSHIP` с составом группы, подписанным владельцем (ADR-004). Иначе B и O с разными эпохами отклоняют Stop друг друга, пока P выключен.
