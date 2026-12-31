@@ -121,10 +121,21 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             followRing(
                 token = token,
                 hasSound = hasSound,
-                mayVanish = platform::isOtherAppInFront,
-                show = { manager.notify(ringNotification.notificationId, ringNotification.create(context)) },
+                reach = platform::ringReach,
+                show = {
+                    manager.cancel(REOPEN_ID)
+                    manager.notify(ringNotification.notificationId, ringNotification.create(context))
+                },
+                // The system opens the full-screen intent of a new notification only, not of an updated one.
+                reopen = {
+                    manager.cancel(REOPEN_ID)
+                    manager.notify(REOPEN_ID, ringNotification.create(context))
+                },
                 // Does nothing while the service still shows it; the service removes it with itself.
-                hide = { manager.cancel(ringNotification.notificationId) },
+                hide = {
+                    manager.cancel(REOPEN_ID)
+                    manager.cancel(ringNotification.notificationId)
+                },
             )
         }
     }
@@ -152,5 +163,8 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
 
     private companion object {
         const val TAG = "WakeMeshCore"
+
+        /** A second notification of the same ring, only to open its screen again. */
+        const val REOPEN_ID = 1_002
     }
 }

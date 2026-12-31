@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -33,18 +34,25 @@ internal class AndroidPlatform(private val context: Context) {
     private val power = checkNotNull(context.getSystemService(PowerManager::class.java))
     private val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
     private val activities = checkNotNull(context.getSystemService(ActivityManager::class.java))
+    private val sound = checkNotNull(context.getSystemService(AudioManager::class.java))
     val bootId = "boot-${Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)}"
 
     fun now() = TimeSample(System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId)
 
     fun isUnlocked(): Boolean = users.isUserUnlocked
 
-    /** The screen is on and unlocked, and no screen of this application is in front. */
-    fun isOtherAppInFront(): Boolean {
-        if (!power.isInteractive || keyguard.isKeyguardLocked) return false
+    fun ringReach(): RingReach {
+        // The ring screen stays above the lock screen when the user only turns the display off.
+        if (!power.isInteractive || isOwnScreenInFront()) return RingReach.LEAVE
+        if (!keyguard.isKeyguardLocked) return RingReach.OTHER_APP
+        // A call may have its own screen above the lock screen.
+        return if (sound.mode == AudioManager.MODE_NORMAL) RingReach.LOCK_SCREEN else RingReach.LEAVE
+    }
+
+    private fun isOwnScreenInFront(): Boolean {
         // The system lists only the processes of this application here.
         val screens = activities.runningAppProcesses.orEmpty().filter { it.processName == context.packageName }
-        return screens.none { it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND }
+        return screens.any { it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND }
     }
 
     fun facts(): PlatformFacts {

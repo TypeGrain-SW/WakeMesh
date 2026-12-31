@@ -270,19 +270,25 @@ class SoundRecoveryTest {
     @Test
     fun `the ring notification is shown again while another app is in front`() = runTest(UnconfinedTestDispatcher()) {
         val token = MutableStateFlow<String?>("ring")
-        var otherApp = true
+        var reach = RingReach.OTHER_APP
         val shown = mutableListOf<Long>()
-        backgroundScope.launch { followRing(token, MutableStateFlow(true), { otherApp }, { shown += currentTime }, {}) }
+        val reopened = mutableListOf<Long>()
+        backgroundScope.launch {
+            followRing(token, MutableStateFlow(true), { reach }, { shown += currentTime }, { reopened += currentTime }, {})
+        }
         advanceTimeBy(2 * SHOW_AGAIN_MS + 1)
         assertEquals(listOf(0, SHOW_AGAIN_MS, 2 * SHOW_AGAIN_MS), shown)
 
-        otherApp = false
+        reach = RingReach.LEAVE
         advanceTimeBy(5 * SHOW_AGAIN_MS)
-        assertEquals(3, shown.size, "the ring screen or the lock screen has its own buttons")
-        otherApp = true
+        assertEquals(3, shown.size, "the ring screen has its own buttons")
+        assertEquals(0, reopened.size)
+        reach = RingReach.LOCK_SCREEN
+        advanceTimeBy(SHOW_AGAIN_MS)
+        assertEquals(3 to 1, shown.size to reopened.size, "the lock screen has no buttons")
         token.value = null
         advanceTimeBy(5 * SHOW_AGAIN_MS)
-        assertEquals(3, shown.size, "nothing comes back after a Stop")
+        assertEquals(3 to 1, shown.size to reopened.size, "nothing comes back after a Stop")
     }
 
     @Test
@@ -290,7 +296,7 @@ class SoundRecoveryTest {
         val token = MutableStateFlow<String?>(null)
         val sound = MutableStateFlow(false)
         val calls = mutableListOf<String>()
-        backgroundScope.launch { followRing(token, sound, { false }, { calls += "show" }, { calls += "hide" }) }
+        backgroundScope.launch { followRing(token, sound, { RingReach.LEAVE }, { calls += "show" }, {}, { calls += "hide" }) }
         calls.clear()
 
         token.value = "ring"

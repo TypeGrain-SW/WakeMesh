@@ -16,7 +16,7 @@ CORE = PACKAGE + ":core"
 RECEIVER = f"{PACKAGE}/dev.wakemesh.app.debug.DebugCommandReceiver"
 MAIN = f"{PACKAGE}/dev.wakemesh.app.MainActivity"
 PRIVATE = f"{PACKAGE}/dev.wakemesh.app.PrivateActivity"
-KEY_HOME, KEY_SHIFT, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 59, 66, 187, 223, 224
+KEY_HOME, KEY_BACK, KEY_SHIFT, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 4, 59, 66, 187, 223, 224
 PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
 # The debug command rounds the time up to a whole minute.
 ROUNDING_SEC = 60
@@ -195,6 +195,33 @@ def ring(device: Device) -> None:
     device.key(KEY_HOME)
     device.key(KEY_SLEEP)
     snooze_and_stop_on_keyguard(device)
+
+
+def lock(device: Device) -> None:
+    """T11: the ring screen comes back to the lock screen after Home and Back. Leaves the screen locked."""
+    device.prepare()
+    device.ring_soon(15)
+    device.key(KEY_HOME)
+    device.key(KEY_SLEEP)
+    device.expect_ring("rings")
+    for name, key in (("Home", KEY_HOME), ("Back", KEY_BACK)):
+        device.check(f"before {name}: Stop above the keyguard", device.offers("Stop") and device.is_locked(), device.focus())
+        device.key(key)
+        time.sleep(1)
+        left = "RingActivity" not in device.focus()
+        pressed = time.monotonic()
+        while "RingActivity" not in device.focus() and time.monotonic() - pressed < SHOWN_AGAIN_SEC:
+            device.key(KEY_WAKE)
+            time.sleep(0.5)
+        back = left and "RingActivity" in device.focus() and device.is_locked()
+        device.check(f"{name}: the ring screen comes back", back, f"{time.monotonic() - pressed:.1f} s")
+    device.key(KEY_SLEEP)
+    time.sleep(SHOWN_AGAIN_SEC)
+    device.check("a display turned off stays off", "mWakefulness=Awake" not in device.sh("dumpsys power"))
+    device.key(KEY_WAKE)
+    time.sleep(2)
+    device.press("Stop", IDLE)
+    device.check("still locked", device.is_locked())
 
 
 def reboot(device: Device) -> None:
@@ -411,7 +438,7 @@ def state(device: Device) -> None:
 
 
 def main() -> int:
-    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, unlocked, service, moved, private)}
+    checks = {check.__name__: check for check in (state, ring, lock, reboot, permissions, processes, unlocked, service, moved, private)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=checks)
     parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")
