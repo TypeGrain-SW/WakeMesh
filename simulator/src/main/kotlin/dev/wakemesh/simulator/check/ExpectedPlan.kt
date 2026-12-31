@@ -135,6 +135,10 @@ class ExpectedPlan(private val self: DeviceId) {
     /** A Stop also ends a date that is skipped here, so a late cancellation of the skip must not ring. */
     private val stopped = HashSet<OccurrenceId>()
 
+    /** Dates that an edit took out of the plan here, and those that a later edit brought back. */
+    private val removed = HashSet<OccurrenceId>()
+    val plannedAgain = HashSet<OccurrenceId>()
+
     /** Own edits that hit [KnownDefect.EDIT_JUST_BEFORE_START]: this date is now different on every node. */
     val editedJustBeforeStart = HashSet<OccurrenceId>()
     private val presence = HashMap<PresenceSource, PresenceReport>()
@@ -256,10 +260,16 @@ class ExpectedPlan(private val self: DeviceId) {
             // An edit after the start of a date does not cancel it on a node with a slower clock.
             val startedForAuthor = alarm.spec?.enabled == true && date !in alarm.bases &&
                 alarm.skips[date]?.second != true && ring.baseUtcMs <= alarm.authoredUtcMs
-            if (startedForAuthor) ring.defect = KnownDefect.EDIT_AFTER_START else rings -= ring.id
+            if (date !in alarm.bases) removed += ring.id
+            if (startedForAuthor) {
+                ring.defect = KnownDefect.EDIT_AFTER_START
+                continue
+            }
+            rings -= ring.id
         }
         for ((date, base) in wanted) {
             val id = OccurrenceId(alarmId, date)
+            if (id in removed) plannedAgain += id
             if (id in rings || target == null) continue
             rings[id] = ExpectedRing(id, base, target, now).also {
                 it.stopped = id in stopped

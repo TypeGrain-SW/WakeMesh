@@ -33,6 +33,11 @@ class InvariantChecker(private val world: World) : WorldObserver {
     private val userStops = HashSet<OccurrenceId>()
     private val stopMessages = HashSet<MessageId>()
 
+    /** Stops that a node has received and dropped for good as outdated. */
+    private val droppedStops = HashSet<Pair<Station, OccurrenceId>>()
+
+    fun isStop(message: MessageId?) = message in stopMessages
+
     /** Snoozes made with a wrong clock: a snapshot has no send time, so a peer may refuse the end time. */
     val doubtfulSnoozes = HashSet<OccurrenceId>()
 
@@ -54,6 +59,16 @@ class InvariantChecker(private val world: World) : WorldObserver {
     fun failRing(rule: String, node: SimNode, id: OccurrenceId, text: String, holder: SimNode = node) {
         val edited = plans.values.any { id in it.editedJustBeforeStart }
         val defect = if (edited) KnownDefect.EDIT_JUST_BEFORE_START else plan(holder).rings[id]?.defect ?: return fail(rule, node, text)
+        hit(defect, rule, node, text)
+    }
+
+    /** A result that differs between the nodes: explained by [KnownDefect.DATE_PLANNED_AGAIN], or a violation. */
+    fun failOutcome(rule: String, node: SimNode, id: OccurrenceId, text: String, holder: SimNode = node) {
+        if (plans.values.none { id in it.plannedAgain }) return failRing(rule, node, id, text, holder)
+        hit(KnownDefect.DATE_PLANNED_AGAIN, rule, node, text)
+    }
+
+    private fun hit(defect: KnownDefect, rule: String, node: SimNode, text: String) {
         node.trace("KNOWN_DEFECT", rule, "-") { listOf("defect" to defect, "text" to text) }
         knownDefects += defect
     }
@@ -117,6 +132,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 else -> Unit
             }
         }
+        if (input is Input.RemoteStop && transition.reply.code == ResultCode.STALE) droppedStops += node.station to input.occurrenceId
         suppression(node, before, transition.state)
     }
 
@@ -186,6 +202,9 @@ class InvariantChecker(private val world: World) : WorldObserver {
         val ring = plan.rings[id] ?: return failRing("R3", node, id, "${name(id)} rings, but this node has no such plan")
         val utc = node.clock.utcMs
         val resumed = ring.cut
+        if (!resumed && !ring.stopped && node.station to id in droppedStops) {
+            failOutcome("R3", node, id, "${name(id)} rings although its Stop has reached this node")
+        }
         val lag = utc - ring.triggerUtcMs
         when {
             ring.stopped -> failRing("R3", node, id, "${name(id)} rings after its Stop was applied here")

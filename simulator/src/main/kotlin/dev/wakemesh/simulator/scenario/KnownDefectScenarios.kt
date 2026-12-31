@@ -43,5 +43,20 @@ object KnownDefectScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip)
+    private val plannedAgain = Scenario(
+        "defect-date-planned-again", "R3", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at("2026-12-30T22:00:00", SetAlarm(42, "07:00"))
+            at("${TODAY}T06:50:00", Isolate(O, true))
+            // 06:30 has passed, so P and B have no ring today any more. O does not know that and rings.
+            at("${TODAY}T06:55:00", SetAlarm(43, "06:30"))
+            at("${TODAY}T07:05:30", ExpectSound(O, true), Isolate(O, false))
+            at("${TODAY}T07:06:00", Stop(O, TODAY))
+            at("${TODAY}T07:10:00", SetAlarm(44, "07:20"))
+            // ADR-002: an edit after the start of a date does not ring again on this day.
+            at("${TODAY}T07:20:30", ExpectRings(P, TODAY, emptyList()), ExpectRings(B, TODAY, emptyList()))
+        },
+    )
+
+    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain)
 }

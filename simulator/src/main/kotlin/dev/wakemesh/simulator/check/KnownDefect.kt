@@ -17,4 +17,11 @@ enum class KnownDefect {
      * node stays silent although its own ring or the next round is still ahead.
      */
     LATE_UNSKIP,
+
+    /**
+     * One edit takes today's date out of the plan, a later one brings it back. A node that had
+     * removed the date has refused a Stop or Snooze of the earlier ring for good, so the new time
+     * rings there, while other nodes keep the date as finished.
+     */
+    DATE_PLANNED_AGAIN,
 }
