@@ -154,6 +154,43 @@ class SoundRecoveryTest {
     }
 
     @Test
+    fun `two rings at once both come back after the service is lost`() = onDevice {
+        it.save(daily(it, "07:01"))
+        val sound = Sound(this, it)
+        it.audio = sound.controller
+        it.advanceTo("2027-01-04T07:00")
+        sound.controller.onServiceForeground()
+        it.advanceTo("2027-01-04T07:01")
+        advanceTimeBy(1_000)
+        val both = listOf(PlaybackPhase.PLAYING, PlaybackPhase.QUEUED)
+        assertEquals(both, sound.phases)
+        val rings = it.state.occurrences.values.filter { ring -> ring.phase == Phase.RINGING }.map { ring -> ring.id }.toSet()
+        assertEquals(2, rings.size)
+
+        it.clock.advanceTo(at("2027-01-04T07:02"))
+        sound.controller.onServiceDestroyed()
+        advanceTimeBy(1_000)
+        assertTrue(sound.phases.isEmpty())
+        it.advanceTo("2027-01-04T07:02:30")
+        sound.controller.onServiceForeground()
+        advanceTimeBy(1_000)
+
+        assertEquals(both, sound.phases)
+        assertEquals(rings, sound.controller.state.value.phases.keys)
+        assertTrue(rings.all { id -> it.phase(id) == Phase.RINGING })
+        val first = checkNotNull(sound.controller.state.value.current)
+        repeat(2) { _ -> pressStop(it) }
+        advanceTimeBy(1_000)
+        assertTrue(sound.phases.isEmpty(), "$first and the other one are stopped")
+        assertTrue(rings.all { id -> it.phase(id) == Phase.DISMISSED })
+    }
+
+    private suspend fun pressStop(device: CoreDevice) {
+        val token = checkNotNull(device.public.station.ringing).token
+        device.hub.openPublic(OWN_UID) {}.act(OWN_UID, token, PublicAction.STOP)
+    }
+
+    @Test
     fun `a service refused after its start is started again`() = onDevice {
         val sound = Sound(this, it)
         it.audio = sound.controller

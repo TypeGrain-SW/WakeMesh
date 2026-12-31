@@ -276,6 +276,54 @@ def processes(device: Device) -> None:
     device.press("Stop", IDLE)
 
 
+def unlocked(device: Device) -> None:
+    """One touch on the ring notification over the launcher shows Stop and Snooze. The screen must be unlocked."""
+    device.prepare()
+    device.key(KEY_WAKE)
+    device.key(KEY_HOME)
+    device.check("the screen is unlocked", not device.is_locked())
+    device.ring_soon(15)
+    device.expect_ring("rings")
+    if not {"Stop", "Snooze"} <= set(device.texts()):
+        # The notification of One UI is not in the dump of the active window, so the touch goes to its place.
+        bar = re.search(r"StatusBar\}:.*?frame=\[0,0\]\[(\d+),(\d+)\]", device.sh("dumpsys window windows"), re.S)
+        device.check("the status bar is found", bar is not None)
+        if bar:
+            device.sh(f"input tap {int(bar[1]) // 2} {int(bar[2]) * 2}")
+            time.sleep(2)
+    shown = {"Stop", "Snooze"} <= set(device.texts())
+    device.check("Stop and Snooze after one touch", shown, device.focus())
+    if not shown:
+        device.open_app()
+    device.press("Stop", IDLE)
+    device.key(KEY_HOME)
+
+
+def service(device: Device) -> None:
+    """A refused startForeground must not lose the ring: it is repeated until the system allows it."""
+    device.prepare()
+    try:
+        device.sh(f"appops set {PACKAGE} START_FOREGROUND deny")
+        denied = "deny" in device.sh(f"appops get {PACKAGE} START_FOREGROUND")
+        device.check("the foreground service is denied", denied)
+        device.ring_soon(15)
+        # STATE may start a dead core, but here only the refusal is watched, not the wake-up.
+        device.check("the ring goes on without a sound", device.wait_state("mode=RINGING", RING_LIMIT_SEC), device.clock())
+        core = device.pid(CORE)
+        time.sleep(RETURN_LIMIT_SEC)
+        state = device.state()
+        device.check("still ringing after a repetition", "mode=RINGING" in state and "playing=0" in state, state)
+        device.check("the core has not crashed", bool(core) and device.pid(CORE) == core)
+        device.check("no foreground service", not device.ring_service_is_on())
+    finally:
+        device.sh(f"appops set {PACKAGE} START_FOREGROUND default")
+    allowed = time.monotonic()
+    device.check("allowed: the player plays", device.wait_state(PLAYING, RETURN_LIMIT_SEC), f"{time.monotonic() - allowed:.1f} s")
+    device.check("allowed: the service is on", device.ring_service_is_on())
+    device.open_app()
+    device.press("Stop", IDLE)
+
+
 def moved(device: Device) -> None:
     """An alarm that was stopped and then moved to a later time rings again. The screen must be unlocked."""
     device.prepare()
@@ -335,7 +383,7 @@ def state(device: Device) -> None:
 
 
 def main() -> int:
-    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, moved, private)}
+    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, unlocked, service, moved, private)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=checks)
     parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")
