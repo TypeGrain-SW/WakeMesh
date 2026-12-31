@@ -48,15 +48,19 @@ internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
 
 internal fun Reduction.remoteStop(input: Input.RemoteStop): Reply {
     val occurrence = state.occurrences[input.occurrenceId]
-        ?: return unknownOccurrence(input.origin, input.occurrenceId, input.planRevision)
-    refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
+        ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
+    // The date is the same in every revision, so a known sender need not wait for the newer plan.
+    val started = occurrence.baseUtcMs - now.utcMs <= Limits.SKEW_MS
+    val enough = started && mayControl(input.origin.senderId, occurrence)
+    val revision = if (enough) minOf(input.planRevision, occurrence.planRevision) else input.planRevision
+    refuseRemoteAction(input.origin, occurrence, revision)?.let { return it }
     dismiss(occurrence, Dismissal(input.origin.senderId, input.origin.messageId))
     return APPLIED
 }
 
 internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
     val occurrence = state.occurrences[input.occurrenceId]
-        ?: return unknownOccurrence(input.origin, input.occurrenceId, input.planRevision)
+        ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
     refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
     val movedByEdit = input.planRevision < occurrence.planRevision &&
         occurrence.baseUtcMs != occurrence.firstBaseUtcMs
@@ -118,23 +122,20 @@ private fun Reduction.refuseRemoteAction(origin: Origin.Remote, occurrence: Occu
     val early = start - now.utcMs
     return when {
         occurrence.round > 0 || early <= Limits.SKEW_MS -> null
-        early <= Limits.EARLY_RETRY_MS || startedForSender(origin, start) -> failed(Reason.CLOCK_SKEW)
+        early <= Limits.EARLY_RETRY_MS -> failed(Reason.CLOCK_SKEW)
+        // Final even if the sender's clock was past the start: a retried Stop of a false ring would
+        // otherwise be accepted in the morning and silence the real one (R4).
         else -> rejected(Reason.INVALID_STATE)
     }
 }
 
-/** By the sender's clock the signal had started, so ours may be slow and the action must be retried. */
-private fun startedForSender(origin: Origin.Remote, startUtcMs: Long) = origin.sentUtcMs >= startUtcMs - Limits.SKEW_MS
-
 /** An unknown date is never created by an action. FAILED lets the sender retry after the plan arrives. */
-private fun Reduction.unknownOccurrence(origin: Origin.Remote, id: OccurrenceId, planRevision: Long): Reply {
+private fun Reduction.unknownOccurrence(id: OccurrenceId, planRevision: Long): Reply {
     val record = state.alarms[id.alarmId] ?: return failed(Reason.UNKNOWN_PLAN)
     val spec = record.spec ?: return stale(Reason.OUTDATED)
-    val start = AlarmCalendar.baseUtcMs(spec, id.date)
     return when {
         planRevision > record.revision -> failed(Reason.UNKNOWN_PLAN)
-        start > now.utcMs && startedForSender(origin, start) -> failed(Reason.CLOCK_SKEW)
-        start > now.utcMs -> rejected(Reason.INVALID_STATE)
+        AlarmCalendar.baseUtcMs(spec, id.date) > now.utcMs -> rejected(Reason.INVALID_STATE)
         else -> stale(Reason.OUTDATED)
     }
 }

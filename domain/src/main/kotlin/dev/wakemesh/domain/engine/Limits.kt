@@ -6,6 +6,7 @@ object Limits {
 
     /** The same limit as in WM/1. */
     const val MAX_STAMPS = 32
+    const val MAX_FUTURE_SKIPS = 16
     const val MAX_SNOOZE_ROUND = 3
     const val MAX_SNOOZE_MS = 15 * 60_000L
 

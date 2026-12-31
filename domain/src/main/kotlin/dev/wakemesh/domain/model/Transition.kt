@@ -15,6 +15,7 @@ enum class Reason {
     INVALID_PLAN,
     REVISION_CONFLICT,
     SNOOZE_LIMIT,
+    SKIP_LIMIT,
     OUT_OF_WINDOW,
     NOT_DUE,
     OUTDATED,

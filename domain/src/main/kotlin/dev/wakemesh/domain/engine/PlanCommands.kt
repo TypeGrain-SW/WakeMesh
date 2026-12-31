@@ -44,7 +44,7 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
             spec = spec,
             stamps = labels,
             skips = mergedSkips(spec.revision, existing, stamps, local),
-            effectiveFromUtcMs = labels.values.minOrNull() ?: acceptedFrom(input.origin),
+            effectiveFromUtcMs = firstPlanned(stamps, authoredAt(input.origin)) ?: acceptedFrom(input.origin),
             authoredUtcMs = authoredAt(input.origin),
             lastGeneration = existing?.lastGeneration ?: 0,
         )
@@ -101,12 +101,18 @@ internal fun Reduction.skip(input: Input.SkipOccurrence): Reply {
         return if (sentInTime) failed(Reason.CLOCK_SKEW) else rejected(Reason.INVALID_STATE)
     }
 
+    // Every future skip must fit into the next plan next to the dates of the horizon.
+    if (local && input.skip && futureSkips(record, spec) >= Limits.MAX_FUTURE_SKIPS) return rejected(Reason.SKIP_LIMIT)
+
     val updated = record.copy(skips = record.skips + (id.date to SkipMark(input.revision, input.skip)))
     put(updated)
     materialize(updated)
     if (local) publish(input.origin, input.revision, targetsOf(record), Outbound.Skip(id, input.revision, input.skip))
     return APPLIED
 }
+
+private fun Reduction.futureSkips(record: AlarmRecord, spec: AlarmSpec): Int =
+    record.skips.count { (date, mark) -> mark.skipped && AlarmCalendar.baseUtcMs(spec, date) > now.utcMs }
 
 private fun Reduction.refuseRevision(existing: AlarmRecord, input: Input.UpsertAlarm): Reply? {
     val revision = input.spec.revision
@@ -136,7 +142,8 @@ private fun Reduction.conflict(origin: Origin, revision: Long): Reply {
  */
 private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): List<OccurrenceStamp> {
     val skipped = { date: LocalDate -> existing?.isSkipped(date) == true }
-    val started = { date: LocalDate -> state.occurrences[OccurrenceId(spec.alarmId, date)]?.isStarted(now.utcMs) == true }
+    // By time, not by phase: a false ring stopped under a wrong clock must not remove a future date.
+    val started = { date: LocalDate -> state.occurrences[OccurrenceId(spec.alarmId, date)]?.let { it.baseUtcMs <= now.utcMs + Limits.SKEW_MS } == true }
     val planned = if (spec.enabled) {
         val horizon = AlarmCalendar.materialize(spec, now.utcMs + 1, Limits.HORIZON_DAYS)
         val next = AlarmCalendar.next(spec, now.utcMs) { skipped(it) || started(it) }
@@ -147,10 +154,11 @@ private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): Lis
     }
     val labelled = planned.map { it.date }.toSet()
     val otherSkips = existing?.skips.orEmpty().filterValues { it.skipped }.keys.sorted()
-        .filter { it !in labelled && !started(it) && AlarmCalendar.isScheduled(spec, it) }
+        .filter { it !in labelled && AlarmCalendar.isScheduled(spec, it) }
         .map { OccurrenceStamp(it, AlarmCalendar.baseUtcMs(spec, it), skipped = true) }
-        .filter { it.baseUtcMs > now.utcMs }
-    return planned + otherSkips.take(Limits.MAX_STAMPS - planned.size)
+    // Skips that look past are sent too, because this clock may be fast. They only use the free places.
+    val (future, past) = otherSkips.partition { it.baseUtcMs > now.utcMs }
+    return planned + (future + past.reversed()).take(Limits.MAX_STAMPS - planned.size)
 }
 
 private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
@@ -174,6 +182,10 @@ private fun mergedSkips(
     val kept = if (local) known.filterValues { it.skipped } else emptyMap()
     return kept + own + known.filterValues { it.revision > revision }
 }
+
+/** A skip older than the plan itself says nothing about the date from which the plan is in force. */
+private fun firstPlanned(stamps: List<OccurrenceStamp>, authoredUtcMs: Long): Long? =
+    stamps.filter { !it.skipped || it.baseUtcMs > authoredUtcMs }.minOfOrNull { it.baseUtcMs }
 
 /** Without labels a delayed plan still covers the time since it was sent. */
 private fun Reduction.acceptedFrom(origin: Origin): Long =

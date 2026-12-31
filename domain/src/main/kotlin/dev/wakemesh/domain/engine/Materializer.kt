@@ -45,7 +45,8 @@ internal fun Reduction.materialize(stored: AlarmRecord) {
  * author's clock is known to be ahead, the plan covers the time from now on (R1).
  */
 private fun Reduction.withCorrectedStart(record: AlarmRecord): AlarmRecord {
-    if (record.authoredUtcMs <= now.utcMs + Limits.SKEW_MS) return record
+    // A small difference is usual. Reacting to it would ring on a date that the author left out after Stop.
+    if (record.authoredUtcMs <= now.utcMs + Limits.EARLY_RETRY_MS) return record
     return record.copy(effectiveFromUtcMs = minOf(record.effectiveFromUtcMs, now.utcMs), authoredUtcMs = now.utcMs)
 }
 
@@ -86,7 +87,9 @@ private fun Reduction.isClosedTooEarly(occurrence: Occurrence): Boolean {
     val plan = localPlan(occurrence) ?: return false
     val latest = now.utcMs + Limits.SKEW_MS
     return when (occurrence.phase) {
-        Phase.MISSED, Phase.TIMED_OUT, Phase.RINGING -> plan.triggerUtcMs > latest
+        Phase.MISSED, Phase.TIMED_OUT -> plan.triggerUtcMs > latest
+        // After a reboot the clock may have lost the time, so a ring from the previous boot goes on.
+        Phase.RINGING -> occurrence.ringing?.started?.bootId == now.bootId && plan.triggerUtcMs > latest
         // A snooze moves the trigger of a suppressed target too, and it must stay silent then.
         Phase.SUPPRESSED -> occurrence.baseUtcMs > latest
         else -> false
@@ -100,11 +103,6 @@ internal fun Reduction.prune() {
             it.phase == Phase.RINGING || maxOf(it.baseUtcMs, it.closedUtcMs ?: 0) >= oldest
         },
         inbox = state.inbox.filterValues { it.receivedUtcMs >= oldest },
-        alarms = state.alarms.mapValues { (_, record) ->
-            val zone = record.spec?.zoneId ?: return@mapValues record
-            val oldestDate = AlarmCalendar.localDate(oldest, zone)
-            record.copy(skips = record.skips.filterKeys { it >= oldestDate })
-        },
     )
 }
 

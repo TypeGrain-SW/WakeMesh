@@ -1,0 +1,59 @@
+package dev.wakemesh.runtime.storage
+
+import android.content.Context
+import android.util.Log
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+
+/** Every version step needs an entry here and a case in the migration test. */
+object WakeMeshMigrations {
+    val ALL: Array<Migration> = emptyArray()
+}
+
+/** Opens the main database. It never recreates existing data: a failure is reported instead. */
+object DatabaseFactory {
+    fun open(context: Context, name: String = WakeMeshDatabase.FILE_NAME): WakeMeshDatabase =
+        Room.databaseBuilder(context.applicationContext, WakeMeshDatabase::class.java, name)
+            .addMigrations(*WakeMeshMigrations.ALL)
+            // WAL may lose the last commits on power loss, but a Stop or a new plan must survive it (R1).
+            .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+            .openHelperFactory(PreservingOpenHelperFactory())
+            .build()
+}
+
+/** The platform deletes a corrupt database file by default. Here it stays for diagnostics and recovery. */
+private class PreservingOpenHelperFactory : SupportSQLiteOpenHelper.Factory {
+    private val framework = FrameworkSQLiteOpenHelperFactory()
+
+    override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper =
+        framework.create(
+            SupportSQLiteOpenHelper.Configuration.builder(configuration.context)
+                .name(configuration.name)
+                .callback(PreservingCallback(configuration.callback))
+                .build(),
+        )
+}
+
+private class PreservingCallback(
+    private val room: SupportSQLiteOpenHelper.Callback,
+) : SupportSQLiteOpenHelper.Callback(room.version) {
+    override fun onConfigure(db: SupportSQLiteDatabase) = room.onConfigure(db)
+
+    override fun onCreate(db: SupportSQLiteDatabase) = room.onCreate(db)
+
+    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+        room.onUpgrade(db, oldVersion, newVersion)
+
+    override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+        room.onDowngrade(db, oldVersion, newVersion)
+
+    override fun onOpen(db: SupportSQLiteDatabase) = room.onOpen(db)
+
+    override fun onCorruption(db: SupportSQLiteDatabase) {
+        Log.e("WakeMeshStorage", "The database is corrupt; the file is kept")
+    }
+}

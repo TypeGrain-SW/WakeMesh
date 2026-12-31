@@ -1,0 +1,74 @@
+package dev.wakemesh.runtime.audio
+
+import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.EffectId
+import dev.wakemesh.domain.model.EffectVersion
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.runtime.receiver.WakeSource
+
+data class SoundRequest(
+    val occurrenceId: OccurrenceId,
+    val effectId: EffectId,
+    val version: EffectVersion,
+    val soundProfile: String,
+    val maxDurationMs: Long,
+) {
+    companion object {
+        fun of(effect: Effect.StartAudio) =
+            SoundRequest(effect.occurrenceId, effect.id, effect.version, effect.soundProfile, effect.maxDurationMs)
+    }
+}
+
+enum class AudioStart {
+    /** The player already plays for this occurrence. */
+    PLAYING,
+
+    /** Requested only. The result comes through [AudioEvents]. */
+    ACCEPTED,
+
+    /** The service may not start from here; try again from an exact alarm. */
+    NEEDS_EXACT_ALARM,
+    FAILED,
+}
+
+/** Sound of all ringing occurrences. Both calls are idempotent and concern one occurrence. */
+interface AlarmAudio {
+    suspend fun start(request: SoundRequest, source: WakeSource): AudioStart
+
+    suspend fun stop(occurrenceId: OccurrenceId)
+}
+
+/** Late results. Called on the audio thread and must not block. */
+interface AudioEvents {
+    /** The position of the player has moved. This does not prove that anybody can hear it (R5). */
+    fun onPlaying(request: SoundRequest)
+
+    fun onFailed(request: SoundRequest)
+
+    /** The ring limit of the occurrence is over and its sound has been stopped. */
+    fun onTimeout(occurrenceId: OccurrenceId)
+}
+
+enum class PlaybackPhase {
+    /** Requested; nothing is known about the player yet. */
+    REQUESTED,
+
+    /** The player of this occurrence makes progress. */
+    PLAYING,
+
+    /** Waits behind the current occurrence, whose sound is on. */
+    QUEUED,
+
+    /** Neither the local file nor the built-in tone plays. Attempts go on until the ring limit. */
+    FAILED,
+}
+
+/** Facts about the player for the UI and diagnostics. [current] is the occurrence that owns the player. */
+data class PlaybackState(
+    val current: OccurrenceId? = null,
+    val phases: Map<OccurrenceId, PlaybackPhase> = emptyMap(),
+    val usesFallbackTone: Boolean = false,
+)
+
+/** SILENT_TEST sets the gain of our own player to zero. The system volume and DND are never changed. */
+enum class PlaybackOutput(val gain: Float) { AUDIBLE(1f), SILENT_TEST(0f) }
