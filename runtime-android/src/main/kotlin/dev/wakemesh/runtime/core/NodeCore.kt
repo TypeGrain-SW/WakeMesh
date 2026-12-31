@@ -75,6 +75,7 @@ class NodeCore(
     private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val mutablePublic = MutableStateFlow<PublicSnapshot?>(null)
     private val mutableView = MutableStateFlow<CoreView?>(null)
+    private val mutableGroup = MutableStateFlow<NodeGroup?>(null)
 
     /** Opened once: a repeated attempt after a failure must not open a second database. */
     private val main by lazy { parts.openMain() }
@@ -87,6 +88,9 @@ class NodeCore(
     /** Null until the storage has been opened. */
     val publicState: StateFlow<PublicSnapshot?> = mutablePublic.asStateFlow()
     internal val view: StateFlow<CoreView?> = mutableView.asStateFlow()
+
+    /** What the transport has to follow. Null while the main storage is not open: without it no message can be used. */
+    val group: StateFlow<NodeGroup?> = mutableGroup.asStateFlow()
 
     init {
         scope.launch { for (work in queue) work() }
@@ -199,8 +203,10 @@ class NodeCore(
     suspend fun nodeGroup(): NodeGroup = serial {
         val runtime = runtime(WakeSource.SYSTEM)
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
-        runtime.stored.run { NodeGroup(state.self.value, state.household.membershipEpoch, group) }
+        runtime.nodeGroup()
     }
+
+    private fun NodeRuntime.nodeGroup() = stored.run { NodeGroup(state.self.value, state.household.membershipEpoch, group) }
 
     /**
      * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
@@ -448,6 +454,7 @@ class NodeCore(
             },
         )
         mutableView.value = CoreView(state, facts, runtime.storageOk)
+        mutableGroup.value = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
     }
 
     private fun isConfirmedByAll(state: State, input: Input): Boolean {

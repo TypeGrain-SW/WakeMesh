@@ -42,9 +42,7 @@ internal class AndroidPairingHost(
 
     override val model: String get() = Build.MODEL
 
-    override val mayUseNetwork: Boolean
-        get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
-            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+    override val mayUseNetwork: Boolean get() = context.mayUseLocalNetwork
 
     override suspend fun nodeGroup() = readGroup()
 
@@ -101,6 +99,11 @@ internal class AndroidPairingHost(
         }
     }
 }
+
+/** Before Android 17 nobody has to allow it. */
+internal val Context.mayUseLocalNetwork: Boolean
+    get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
 
 /** IPv4 first: the owner may have to type it. Link-local addresses need an interface name and are left out. */
 internal fun localAddressOf(addresses: List<InetAddress>): InetAddress? = addresses
