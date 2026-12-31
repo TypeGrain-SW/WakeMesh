@@ -20,6 +20,8 @@ KEY_HOME, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 66, 187, 223, 224
 PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
 RING_LIMIT_SEC = 130
 FLAG_SECURE = 0x2000
+PLAYING = "playing=1 other=0"
+IDLE = "playing=0 other=0"
 
 
 def find_adb() -> str:
@@ -71,13 +73,16 @@ class Device:
         return self.command("STATE")
 
     def prepare(self) -> None:
-        """Nothing may ring aloud, and no older alarm may be taken for the one of this check."""
+        """Changes nothing on a device that has alarms, then makes sure that nothing can ring aloud."""
+        before = self.state()
+        if "readiness=NOTHING_PLANNED" not in before or IDLE not in before:
+            sys.exit(f"Another alarm is planned or rings, finish it first: {before}")
+        if "sound=SILENT" in before:
+            return
         self.command("SILENT")
         time.sleep(2)
         if "sound=SILENT" not in self.state():
             sys.exit("The silent mode is not confirmed")
-        if "readiness=NOTHING_PLANNED" not in self.state() or "playing=0" not in self.state():
-            sys.exit(f"Another alarm is planned or rings, finish it first: {self.state()}")
 
     def ring_soon(self, seconds: int) -> None:
         self.check("alarm saved", self.command("RING_SOON", f"--el lead_sec {seconds}") == "SAVED", self.clock())
@@ -91,8 +96,12 @@ class Device:
         return False
 
     def expect_ring(self, name: str, limit: float = RING_LIMIT_SEC) -> None:
-        self.check(name, self.wait_state("mode=RINGING", limit), f"device time {self.clock()}")
-        time.sleep(3)
+        """Only watches the system until the ring: a command would start the core and hide a missed wake-up."""
+        end = time.monotonic() + limit
+        while not self.ring_service_is_on() and time.monotonic() < end:
+            time.sleep(1)
+        self.check(name, self.ring_service_is_on(), f"device time {self.clock()}")
+        self.check("the player plays", self.wait_state("mode=RINGING", 5) and self.wait_state(PLAYING, 10), self.state())
 
     def clock(self) -> str:
         return self.sh("date +%T").strip()
@@ -145,10 +154,14 @@ class Device:
 
 def snooze_and_stop_on_keyguard(device: Device) -> None:
     device.expect_ring("rings")
-    device.check("ring screen above the keyguard", "RingActivity" in device.focus() and device.is_locked())
+    asked = time.monotonic()
+    while "RingActivity" not in device.focus() and time.monotonic() - asked < 10:
+        time.sleep(0.3)
+    shown = "RingActivity" in device.focus() and device.is_locked()
+    device.check("ring screen above the keyguard", shown, f"{time.monotonic() - asked:.1f} s after the ring")
     device.press("Snooze", "mode=SNOOZED")
     device.expect_ring("rings again after the snooze", 90)
-    device.press("Stop", "playing=0")
+    device.press("Stop", IDLE)
     device.check("still locked", device.is_locked())
 
 
@@ -176,6 +189,11 @@ def reboot(device: Device) -> None:
         time.sleep(2)
     device.log("boot completed at", device.clock())
     device.check("before the first unlock", "RUNNING_LOCKED" in device.sh("dumpsys user"))
+    # No command to the app until the ring: it must plan the alarm by itself after the boot.
+    end = time.monotonic() + 40
+    while device.timers() == 0 and time.monotonic() < end:
+        time.sleep(1)
+    device.check("the timer is set without the app being asked", device.timers() >= 1, device.clock())
     snooze_and_stop_on_keyguard(device)
     device.log("Now unlock the device, run `state` and restore adb over Wi-Fi if you use it")
 
@@ -201,7 +219,7 @@ def permissions(device: Device) -> None:
     device.open_app()
     device.check("opening the app arms again", device.timers() >= 1 and "readiness=READY" in device.state())
     device.expect_ring("rings after the force stop")
-    device.press("Stop", "playing=0")
+    device.press("Stop", IDLE)
 
 
 def processes(device: Device) -> None:
@@ -219,7 +237,7 @@ def processes(device: Device) -> None:
         while not back and time.monotonic() - killed < 25:
             back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
         device.check(f"core death {attempt}: the ring is back", back, f"{time.monotonic() - killed:.1f} s")
-        time.sleep(2)
+        device.check(f"core death {attempt}: the player plays", device.wait_state(PLAYING, 10))
     core, ui = device.pid(CORE), device.pid(PACKAGE)
     device.key(KEY_HOME)
     for task in set(re.findall(r"\* Task\{\w+ #(\d+)[^\n]*wakemesh", device.sh("dumpsys activity activities"))):
@@ -228,9 +246,9 @@ def processes(device: Device) -> None:
         device.sh(f"run-as {PACKAGE} kill -9 {ui}")
     time.sleep(2)
     state = device.state()
-    device.check("the ring survives the UI", "playing=1" in state and device.pid(CORE) == core, state)
+    device.check("the ring survives the UI", PLAYING in state and device.pid(CORE) == core, state)
     device.open_app()
-    device.press("Stop", "playing=0")
+    device.press("Stop", IDLE)
 
 
 def private(device: Device) -> None:

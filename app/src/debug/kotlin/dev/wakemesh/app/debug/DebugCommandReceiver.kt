@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Process
 import dev.wakemesh.app.DebugPlayback
 import dev.wakemesh.app.WakeMeshApp
+import dev.wakemesh.runtime.audio.PlaybackPhase
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.CoreProcess
 import dev.wakemesh.runtime.core.PrivateEvents
@@ -56,8 +57,9 @@ class DebugCommandReceiver : BroadcastReceiver() {
         process.core.refresh()
         val shown = process.core.publicState.value?.station
         val sound = if (DebugPlayback.isAudible(context)) "AUDIBLE" else "SILENT"
-        return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound " +
-            "playing=${process.audio.state.value.phases.size}"
+        // A requested or failed player is not a sound, so it is counted apart.
+        val (playing, other) = process.audio.state.value.phases.values.partition { it == PlaybackPhase.PLAYING }
+        return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound playing=${playing.size} other=${other.size}"
     }
 
     /** One-shot at the next whole minute that is at least [leadSec] away: `--el lead_sec 240`. */
