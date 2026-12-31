@@ -47,6 +47,7 @@ internal object PrivateViewBuilder {
     private fun issues(view: CoreView): Set<ReadinessIssue> = buildSet {
         if (!view.storageOk) add(ReadinessIssue.STORAGE_FAILED)
         if (!view.facts.exactAlarms) add(ReadinessIssue.EXACT_ALARMS_OFF)
+        if (!view.facts.audible) add(ReadinessIssue.ALARMS_MUTED)
         if (!view.facts.notifications) add(ReadinessIssue.NOTIFICATIONS_OFF)
         if (!view.facts.fullScreen) add(ReadinessIssue.FULL_SCREEN_OFF)
     }
@@ -63,7 +64,7 @@ internal object PrivateViewBuilder {
             armed = armed,
             risk = when {
                 armed == ArmedStatus.UNKNOWN -> AlarmRisk.UNKNOWN
-                armed == ArmedStatus.ARMED && view.storageOk && view.facts.exactAlarms -> AlarmRisk.NONE
+                armed == ArmedStatus.ARMED && view.storageOk && view.facts.exactAlarms && view.facts.audible -> AlarmRisk.NONE
                 else -> AlarmRisk.MAY_NOT_RING
             },
             nextDate = next?.id?.date,

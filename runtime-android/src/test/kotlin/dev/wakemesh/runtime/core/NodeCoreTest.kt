@@ -423,6 +423,19 @@ class NodeCoreTest {
     }
 
     @Test
+    fun `muted alarms are visible and stay armed`() = onDevice {
+        it.save(daily(it))
+        it.facts = PlatformFacts(audible = false)
+        it.core.refresh()
+        assertEquals(PublicReadiness.NOT_READY, it.public.station.readiness)
+        assertEquals(Phase.ARMED, it.phase(it.occurrence("2027-01-04")))
+
+        it.facts = PlatformFacts()
+        it.core.refresh()
+        assertEquals(PublicReadiness.READY, it.public.station.readiness)
+    }
+
+    @Test
     fun `the process reconciles every hour while it lives`() = onDevice {
         it.save(daily(it))
         it.restartProcess()

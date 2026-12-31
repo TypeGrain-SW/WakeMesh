@@ -17,6 +17,7 @@ import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.runtime.R
+import dev.wakemesh.runtime.audio.mutesAlarms
 import dev.wakemesh.runtime.scheduling.NoticeSink
 import java.io.File
 import java.io.IOException
@@ -39,6 +40,7 @@ internal class AndroidPlatform(private val context: Context) {
             exactAlarms = alarms.canScheduleExactAlarms(),
             notifications = notifications.areNotificationsEnabled(),
             fullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || notifications.canUseFullScreenIntent(),
+            audible = !notifications.mutesAlarms(),
             batteryPercent = battery?.let(::percent),
             externalPower = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
         )
@@ -57,8 +59,13 @@ internal class AndroidPlatform(private val context: Context) {
  */
 internal class NoticeNotifier(private val context: Context, private val bootId: String) : NoticeSink, StorageNotice {
     private val shownDamage = File(context.createDeviceProtectedStorageContext().filesDir, "storage-notice")
+    private val audioFailure =
+        ShownNotice(File(context.createDeviceProtectedStorageContext().filesDir, "audio-notice"), bootId)
 
-    override suspend fun post(notice: Effect.Notify) = show(notice.notice.name, textOf(notice.notice))
+    override suspend fun post(notice: Effect.Notify) {
+        val show = { show(notice.notice.name, textOf(notice.notice)) }
+        if (notice.notice == Notice.AUDIO_FAILED) audioFailure.once(ringOf(notice), show) else show()
+    }
 
     /** Once per boot: a process that starts again with the same damage must not return a dismissed notice. */
     override fun onStorage(isDamaged: Boolean) {
@@ -76,8 +83,9 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
         }
     }
 
-    private fun show(tag: String, textId: Int) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    /** Returns false when the user has switched off the notifications or this channel. */
+    private fun show(tag: String, textId: Int): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         val name = context.getString(R.string.runtime_notice_channel)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH))
         val text = context.getString(textId)
@@ -94,6 +102,8 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
             .setAutoCancel(true)
             .build()
         manager.notify(tag, NOTIFICATION_ID, notification)
+        val channel = manager.getNotificationChannel(CHANNEL_ID)
+        return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     private fun textOf(notice: Notice): Int = when (notice) {

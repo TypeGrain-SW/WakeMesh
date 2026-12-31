@@ -56,6 +56,9 @@ class RingQueue(
 
     val isEmpty: Boolean get() = entries.isEmpty()
 
+    /** Time since the queue got its first occurrence. */
+    val ringingForMs: Long get() = monotonicNow() - ringingSinceMs
+
     val state: PlaybackState
         get() = PlaybackState(
             current = entries.keys.firstOrNull(),
@@ -168,7 +171,7 @@ class RingQueue(
         }
     }
 
-    private fun gain(): Float = ramp.gainAt(monotonicNow() - ringingSinceMs) * focusGain * output.gain
+    private fun gain(): Float = ramp.gainAt(ringingForMs) * focusGain * output.gain
 
     private fun endSession() {
         session?.player?.let(::close)

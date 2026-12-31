@@ -17,6 +17,8 @@ data class PlatformFacts(
     val exactAlarms: Boolean = true,
     val notifications: Boolean = true,
     val fullScreen: Boolean = true,
+    /** False while "Do not disturb" mutes alarms too. */
+    val audible: Boolean = true,
     val batteryPercent: Int? = null,
     val externalPower: Boolean? = null,
 )
@@ -73,7 +75,7 @@ data class PublicSnapshot(val station: PublicStationState, val otherStationMayRi
 /** Input for private views. It never leaves the core process as a whole. */
 internal data class CoreView(val state: State, val facts: PlatformFacts, val storageOk: Boolean)
 
-enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF }
+enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, ALARMS_MUTED }
 
 /** Answer to a private command. */
 enum class EditResult {

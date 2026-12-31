@@ -90,6 +90,7 @@
     <string name="save_invalid">שירות השעון המעורר דחה את הערכים. בדקו אותם</string>
     <string name="issue_storage">אי אפשר לשמור או לקרוא את נתוני השעונים המעוררים. שינויים לא יתקבלו, ולאחר הפעלה מחדש ייתכן שלא יהיה צלצול</string>
     <string name="issue_exact_alarms">המערכת לא מאפשרת ל־WakeMesh לכוון שעונים מעוררים מדויקים. עד לאישור לא יהיה צלצול</string>
+    <string name="issue_muted">מצב \"נא לא להפריע\" משתיק כעת שעונים מעוררים. מסך הצלצול יופיע, אבל לא יישמע צליל. יש לאפשר שעונים מעוררים בהגדרות המצב</string>
     <string name="issue_notifications">ההתראות כבויות. השעון המעורר יישמע, אבל ייתכן שכפתורי העצירה והדחייה לא יופיעו</string>
     <string name="issue_full_screen">ייתכן שמסך הצלצול לא ייפתח מעצמו כשהמכשיר נעול</string>
     <string name="issue_open_settings">פתיחת ההגדרות</string>

@@ -52,6 +52,6 @@
 
 ## Не запрашивать
 
-- `ACCESS_NOTIFICATION_POLICY`: глобальный DND не меняем.
+- `ACCESS_NOTIFICATION_POLICY`: с targetSdk 35 приложение [не может ослабить чужой DND](https://developer.android.com/about/versions/15/behavior-changes-15), только добавить своё правило. Состояние режима читается без разрешения.
 - `SYSTEM_ALERT_WINDOW`: для звонка есть full-screen intent.
 - `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`: сначала измерить связь без исключения. Сам сигнал от него не зависит.

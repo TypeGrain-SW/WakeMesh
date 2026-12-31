@@ -13,6 +13,7 @@ import dev.wakemesh.runtime.audio.PlaybackPhase
 import dev.wakemesh.runtime.audio.PlaybackService
 import dev.wakemesh.runtime.audio.PlayerFactory
 import dev.wakemesh.runtime.audio.RingQueue
+import dev.wakemesh.runtime.audio.UntouchedVolume
 import dev.wakemesh.runtime.scheduling.FakeAudio
 import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.security.OWN_UID
@@ -76,6 +77,7 @@ class SoundRecoveryTest {
             queue = RingQueue(players, events) { test.currentTime },
             service = service,
             focus = NoFocus,
+            volume = UntouchedVolume,
             events = events,
             scope = test.backgroundScope,
             thread = UnconfinedTestDispatcher(test.testScheduler),

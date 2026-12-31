@@ -106,6 +106,8 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_USER_UNLOCKED)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_CHANGED)
         }
         context.registerReceiver(SystemWatcher(), filter, Context.RECEIVER_NOT_EXPORTED)
     }
@@ -133,6 +135,9 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> hub.onScreenOff()
                 Intent.ACTION_USER_UNLOCKED -> ReconcileJobService.schedule(context)
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
+                NotificationManager.ACTION_NOTIFICATION_POLICY_CHANGED,
+                -> scope.launch { core.refreshIfOpen() }
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val facts = platform.facts()
                     val next = facts.batteryPercent to facts.externalPower
