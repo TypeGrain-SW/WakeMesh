@@ -257,7 +257,6 @@ class PeerLinks(
             // Not there, or another device.
             null
         } finally {
-            // From now on the link itself is known, or there is none.
             lock.withLock { endpoint.attempt = null }
         }
         if (link == null) socket.closeQuietly() else run(link)
@@ -281,7 +280,12 @@ class PeerLinks(
             link.close()
             throw e
         }
-        if (add(link)) return link
+        val isAdded = lock.withLock {
+            // From now on forget() leaves it alone.
+            endpoint.attempt = null
+            endpoint.isWanted() && add(link)
+        }
+        if (isAdded) return link
         link.close()
         return null
     }

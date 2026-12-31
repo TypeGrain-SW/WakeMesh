@@ -57,10 +57,13 @@ internal class PeerLink(
     }
 
     /** In TLS 1.3 the client learns only by reading whether the other side has accepted it. */
-    fun awaitGreeting() =
+    fun awaitGreeting() {
+        // For a platform where closing the socket does not end the reading at once.
+        connection.socket.soTimeout = timing.greetingMs
         Watchdog.limit(timing.greetingMs.toLong(), connection::abort, { SocketTimeoutException("greeting") }) {
             if (DataInputStream(connection.socket.inputStream).readInt() != 0) throw IOException("no greeting")
         }
+    }
 
     /** Returns only with an exception: the link has ended then. */
     fun read(onFrame: (ByteArray) -> Unit): Nothing {

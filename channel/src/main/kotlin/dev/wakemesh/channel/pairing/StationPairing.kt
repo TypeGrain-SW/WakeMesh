@@ -143,6 +143,8 @@ class StationPairing internal constructor(
                     // Whatever the TLS of the platform throws must not end the process.
                     Result.failure(PairingException(PairingFailure.CONNECTION, e))
                 }
+                // Known before the flag is set: a confirmation at this moment then reports the right reason.
+                if (received.isFailure) answer.complete(received)
                 // After the answer of the owner it is up to confirm() or decline() to end the pairing.
                 val isEarly = isAnswered.compareAndSet(false, true)
                 // A composition before the owner has agreed would hide that the phone leaves afterwards.
@@ -175,7 +177,7 @@ class StationPairing internal constructor(
 
         private fun exchange(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             step { it.confirmHere(fingerprint, nowMs()) }
-            link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
+            accept()
             val composition = verified(answer.get().getOrThrow())
             save(fingerprint) { store(composition) }
             try {
@@ -185,6 +187,17 @@ class StationPairing internal constructor(
             }
             link.closeAfterPeer()
             return composition
+        }
+
+        /** The phone may say no at this very moment. Then the connection is closed already, and its reason counts. */
+        private fun accept() = try {
+            link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
+        } catch (e: PairingException) {
+            // Ends the reading too, so the answer is there soon.
+            link.abort()
+            val reason = answer.get().exceptionOrNull() as? PairingException
+            // CONNECTION may be only our own hanging up.
+            throw reason?.takeIf { it.failure != PairingFailure.CONNECTION } ?: e
         }
 
         override fun decline() {
