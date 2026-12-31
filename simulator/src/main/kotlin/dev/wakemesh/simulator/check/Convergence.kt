@@ -77,15 +77,21 @@ class Convergence(private val world: World, private val checker: InvariantChecke
         }
     }
 
-    /** The author must see the readiness of the nearest signal on every target. */
+    /** The author must see the readiness of the nearest signal on every target. A date that it has stopped gives none. */
     private fun readiness() {
         val author = world.node(Station.P)
         val next = author.state.occurrences.values
-            .filter { it.baseUtcMs > author.clock.utcMs && it.phase != Phase.SKIPPED }
+            .filter { it.baseUtcMs > author.clock.utcMs && it.phase != Phase.SKIPPED && it.phase != Phase.DISMISSED }
             .groupBy { it.id.alarmId }
             .mapNotNull { (_, future) -> future.minByOrNull { it.baseUtcMs } }
         for (occurrence in next) {
-            val missing = occurrence.targets.values.filter { it.armState != ArmState.ARMED }.map { Station.alias(it.deviceId) }
+            // The Stop of a false ring is final only on the author: the stations still wait for that date and announce it.
+            val othersAreEarlier = author.state.occurrences.values.any {
+                it.id.alarmId == occurrence.id.alarmId && it.phase == Phase.DISMISSED &&
+                    it.baseUtcMs > author.clock.utcMs && it.baseUtcMs < occurrence.baseUtcMs
+            }
+            val due = occurrence.targets.values.filter { !othersAreEarlier || it.deviceId == author.station.id }
+            val missing = due.filter { it.armState != ArmState.ARMED }.map { Station.alias(it.deviceId) }
             if (missing.isNotEmpty()) checker.fail("R2", author, "no ARMED receipt for ${world.alias(occurrence.id)} from $missing")
         }
     }
