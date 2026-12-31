@@ -30,8 +30,6 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -53,6 +51,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
     )
     private val platform = AndroidPlatform(context)
     private val actions = RingActions(context)
+    private val notifier = NoticeNotifier(context, platform.bootId)
 
     val audio: AlarmAudioController = AlarmAudioFactory.create(context, scope, output) { core }
 
@@ -75,7 +74,8 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             },
             scheduler = AlarmClockScheduler(SystemAlarmClock(context, screens.home)),
             audio = audio,
-            notices = NoticeNotifier(context),
+            notices = notifier,
+            storageNotice = notifier,
             now = platform::now,
             newId = { UUID.randomUUID().toString() },
             zone = ZoneId::systemDefault,
@@ -115,15 +115,14 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
         val hasSound = audio.state.map { it.phases.isNotEmpty() }
         val token = core.publicState.map { it?.station?.ringing?.token }
         scope.launch(Dispatchers.Main) {
-            combine(hasSound, token) { sounding, current -> current.takeIf { sounding } }.distinctUntilChanged().collect {
-                val manager = context.getSystemService(NotificationManager::class.java) ?: return@collect
-                if (it == null) {
-                    // Does nothing while the service still shows it; removes a leftover of a refused start.
-                    manager.cancel(ringNotification.notificationId)
-                } else {
-                    manager.notify(ringNotification.notificationId, ringNotification.create(context))
-                }
-            }
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return@launch
+            followRing(
+                token = token,
+                hasSound = hasSound,
+                show = { manager.notify(ringNotification.notificationId, ringNotification.create(context)) },
+                // Does nothing while the service still shows it; the service removes it with itself.
+                hide = { manager.cancel(ringNotification.notificationId) },
+            )
         }
     }
 

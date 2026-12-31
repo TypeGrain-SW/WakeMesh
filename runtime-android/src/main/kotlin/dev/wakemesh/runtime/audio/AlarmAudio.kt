@@ -31,11 +31,14 @@ enum class AudioStart {
     FAILED,
 }
 
-/** Sound of all ringing occurrences. Both calls are idempotent and concern one occurrence. */
+/** Sound of all ringing occurrences. Every call is idempotent and concerns one occurrence. */
 interface AlarmAudio {
     suspend fun start(request: SoundRequest, source: WakeSource): AudioStart
 
     suspend fun stop(occurrenceId: OccurrenceId)
+
+    /** True while the player works on this sound, broken attempts included: it then repeats them itself. */
+    suspend fun holds(occurrenceId: OccurrenceId): Boolean
 }
 
 /** Late results. Called on the audio thread and must not block. */
