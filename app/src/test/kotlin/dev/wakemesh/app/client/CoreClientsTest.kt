@@ -4,9 +4,12 @@ import android.os.DeadObjectException
 import dev.wakemesh.app.ui.access.AccessProblem
 import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
+import dev.wakemesh.app.ui.access.PrivateArea
+import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.PairingUi
+import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.ArmedState
-import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.RepeatMode
 import dev.wakemesh.app.ui.schedule.RiskState
 import dev.wakemesh.domain.publicapi.PublicActionResult
@@ -22,8 +25,11 @@ import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.IPublicCallback
 import dev.wakemesh.runtime.core.ipc.IPublicChannel
+import dev.wakemesh.runtime.core.ipc.PairingParcel
+import dev.wakemesh.runtime.core.ipc.PairingStage
 import dev.wakemesh.runtime.core.ipc.PublicStateParcel
 import dev.wakemesh.runtime.core.ipc.ScheduleParcel
+import dev.wakemesh.runtime.pairing.PairingProblem
 import dev.wakemesh.runtime.security.AuthFailure
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.AuthOutcome
@@ -66,6 +72,13 @@ private class FakeCore : ICore.Default(), CoreSource {
     var beforeGrant: () -> Unit = {}
     var saved: AlarmParcel? = null
 
+    var acceptsPairing = true
+
+    private fun pair(call: String): Boolean {
+        calls += call
+        return acceptsPairing
+    }
+
     override fun openPublic(callback: IPublicCallback): IPublicChannel {
         publicCallback = callback
         return object : IPublicChannel.Default() {
@@ -79,7 +92,21 @@ private class FakeCore : ICore.Default(), CoreSource {
     override fun openPrivate(callback: IPrivateCallback): IPrivateChannel {
         privateCallback = callback
         return object : IPrivateChannel.Default() {
-            override fun beginAuth(manages: Boolean) = "request"
+            override fun beginAuth(manages: Boolean): String {
+                calls += "begin:$manages"
+                return "request"
+            }
+
+            override fun pairInvite(sessionId: String, withCode: Boolean) = pair("invite:$sessionId:$withCode")
+
+            override fun pairByAddress(sessionId: String, address: String, port: Int, role: String, rights: Array<String>) =
+                pair("join:$address:$port:$role:${rights.joinToString()}")
+
+            override fun pairConfirm(sessionId: String) = pair("confirm")
+
+            override fun pairDecline(sessionId: String) = pair("decline")
+
+            override fun pairCancel(sessionId: String) = pair("cancel")
 
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
@@ -158,7 +185,7 @@ class CoreClientsTest {
         withTimeout(5_000) { while (!condition()) delay(5) }
     }
 
-    private fun signIn(): PrivateScheduleSession = runBlocking {
+    private fun signIn(): PrivateSession = runBlocking {
         val request = checkNotNull(access.begin())
         assertTrue(access.finish(request, AuthMethod.DEVICE_CREDENTIAL))
         checkNotNull(access.session.value)
@@ -296,6 +323,87 @@ class CoreClientsTest {
             assertEquals(expected, model.ui.value)
         }
         assertNull(access.session.value)
+    }
+
+    @Test
+    fun `the buttons of the pairing reach Core in their order`() {
+        val session = signIn()
+        session.inviteByAddress()
+        session.joinByAddress("192.0.2.1", 4_000, StationRole.OFFICE, canControlRing = true)
+        session.joinByAddress("192.0.2.1", 4_000, StationRole.BEDROOM, canControlRing = false)
+        session.confirm()
+        session.decline()
+        session.cancel()
+        val expected = listOf(
+            "invite:s1:false", "join:192.0.2.1:4000:OFFICE:CONTROL_ACTIVE", "join:192.0.2.1:4000:BEDROOM:",
+            "confirm", "decline", "cancel",
+        )
+        eventually { core.calls.size >= expected.size + 2 }
+        assertEquals(expected, core.calls.takeLast(expected.size))
+        assertEquals(PairingUi.Idle, session.pairing.value)
+    }
+
+    @Test
+    fun `a refused pairing asks for a new confirmation and can always be closed`() {
+        val session = signIn()
+        core.acceptsPairing = false
+        session.inviteByAddress()
+        session.pairing.await { it == PairingUi.Refused }
+        session.cancel()
+        session.pairing.await { it == PairingUi.Idle }
+    }
+
+    @Test
+    fun `only the own session shows a pairing`() {
+        val session = signIn()
+        val parcel = PairingParcel().apply { stage = "DONE" }
+        core.privateCallback.onPairing("old", parcel)
+        assertEquals(PairingUi.Idle, session.pairing.value)
+        core.privateCallback.onPairing("s1", parcel)
+        assertEquals(PairingUi.Done, session.pairing.value)
+        core.privateCallback.onSessionEnded("IDLE")
+        core.privateCallback.onPairing("s1", PairingParcel().apply { stage = "IDLE" })
+        assertNull(access.session.value)
+    }
+
+    @Test
+    fun `the devices need a confirmation of their own`() {
+        val model = AccessViewModel(access)
+        val visible = scope.launch { model.openWhenConfirmed() }
+        model.onOutcome(checkNotNull(model.request.await { it != null }), AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
+        model.ui.await { it == AccessUi.Open }
+        model.openDevices()
+        assertEquals(AccessUi.Confirming, model.ui.value)
+        assertNull(access.session.value)
+        eventually { "begin:true" in core.calls }
+        assertEquals("begin:false", core.calls.first())
+        assertEquals(PrivateArea.DEVICES, model.area.value)
+        visible.cancel()
+    }
+
+    @Test
+    fun `every state of the pairing has a counterpart on the screen`() {
+        fun ui(name: String, change: PairingParcel.() -> Unit = {}) = PairingParcel().apply { stage = name }.apply(change).toUi()
+        val shown = PairingStage.entries.associateWith { ui(it.name) }
+        assertEquals(PairingStage.entries.size, shown.values.map { it::class }.toSet().size)
+        PairingProblem.entries.forEach { problem ->
+            assertEquals(PairingUi.Failed(problem), ui("FAILED") { this.problem = problem.name })
+        }
+        // A defect must not look like a success.
+        assertEquals(PairingUi.Failed(PairingProblem.INCOMPATIBLE), ui("NEWER"))
+        val comparing = ui("COMPARING") {
+            stationKey = arrayOf("a")
+            phoneKey = arrayOf("b")
+            role = "OFFICE"
+            rights = arrayOf("CONTROL_ACTIVE")
+            leavesGroup = true
+        }
+        val keys = Check.Keys(listOf("a"), listOf("b"))
+        assertEquals(
+            PairingUi.Comparing(keys, StationRole.OFFICE, true, null, replacesMember = false, leavesGroup = true, isConfirmed = false),
+            comparing,
+        )
+        assertEquals(Check.Code("01234567"), (ui("COMPARING") { digits = "01234567" } as PairingUi.Comparing).check)
     }
 
     @Test

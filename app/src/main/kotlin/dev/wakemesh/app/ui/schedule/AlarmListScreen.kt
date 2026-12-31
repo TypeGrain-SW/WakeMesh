@@ -43,6 +43,7 @@ class ListActions(
     val onEdit: (alarmId: String) -> Unit,
     val onSkip: (alarmId: String, date: LocalDate, skipped: Boolean) -> Unit,
     val onFix: (ReadinessIssue) -> Unit,
+    val onDevices: () -> Unit,
     val onClose: () -> Unit,
 )
 
@@ -63,6 +64,7 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(actions.onCreate) { Text(stringResource(R.string.schedule_add)) }
+                OutlinedButton(actions.onDevices) { Text(stringResource(R.string.devices_title)) }
                 OutlinedButton(actions.onClose) { Text(stringResource(R.string.schedule_close)) }
             }
         }

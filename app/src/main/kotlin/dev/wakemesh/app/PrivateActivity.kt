@@ -1,6 +1,7 @@
 package dev.wakemesh.app
 
 import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -17,7 +18,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.wakemesh.app.ui.access.AccessScreen
 import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
+import dev.wakemesh.app.ui.access.PrivateArea
 import dev.wakemesh.app.ui.common.WakeMeshTheme
+import dev.wakemesh.app.ui.pairing.PairingActions
+import dev.wakemesh.app.ui.pairing.PairingScreen
+import dev.wakemesh.app.ui.pairing.PairingSession
 import dev.wakemesh.app.ui.publicstation.PublicStationViewModel
 import dev.wakemesh.app.ui.publicstation.RingOrContent
 import dev.wakemesh.app.ui.schedule.AlarmDraft
@@ -46,18 +51,30 @@ class PrivateActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(RequestPermission()) { uiClients.public.recheck() }
     private var hasAskedNotifications = false
 
+    /** Core itself checks the permission, so the pairing goes on after any answer. A rotation drops it. */
+    private var afterNetworkAnswer: () -> Unit = {}
+    private val askNetwork = registerForActivityResult(RequestPermission()) {
+        afterNetworkAnswer()
+        afterNetworkAnswer = {}
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setRecentsScreenshotEnabled(false)
         enableDarkEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val host = ScheduleHost(onFix = { SystemSettings.open(this, it) }, onSaving = ::askForNotifications)
+        val host = ScheduleHost(onFix = { SystemSettings.open(this, it) }, onDevices = model::openDevices, onSaving = ::askForNotifications)
         setContent {
             WakeMeshTheme {
                 val ui by model.ui.collectAsStateWithLifecycle()
                 val session by model.session.collectAsStateWithLifecycle()
                 RingOrContent(publicStation.holder) {
-                    if (ui == AccessUi.Open) {
+                    val area by model.area.collectAsStateWithLifecycle()
+                    val devices = session
+                    if (ui == AccessUi.Open && area == PrivateArea.DEVICES && devices != null) {
+                        val pairing by devices.pairing.collectAsStateWithLifecycle()
+                        PairingScreen(pairing, model.pairingForm, pairingActions(devices))
+                    } else if (ui == AccessUi.Open) {
                         ScheduleRoute(session, model.schedule, host, onClosed = ::closeAndLock)
                     } else {
                         AccessScreen(ui, { SystemSettings.openScreenLock(this) }, model::begin, ::closeAndLock)
@@ -97,6 +114,32 @@ class PrivateActivity : ComponentActivity() {
         val text = AuthPromptText(getString(R.string.auth_title), getString(R.string.auth_subtitle))
         val target = model
         authenticator.authenticate(this, text) { target.onOutcome(requestId, it) }
+    }
+
+    private fun pairingActions(session: PairingSession): PairingActions {
+        val form = model.pairingForm
+        return PairingActions(
+            onInvite = { withNetwork(session::inviteByAddress) },
+            onJoin = {
+                val port = form.portNumber
+                if (port != null) {
+                    withNetwork { session.joinByAddress(form.address.trim(), port, form.role, form.canControlRing) }
+                }
+            },
+            onConfirm = session::confirm,
+            onDecline = session::decline,
+            onCancel = session::cancel,
+            onSettings = { SystemSettings.openApplication(this) },
+            onUnlock = model::openDevices,
+            onClose = model::closeDevices,
+        )
+    }
+
+    /** The system asks only while the permission is missing and the user has not refused it twice. */
+    private fun withNetwork(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return action()
+        afterNetworkAnswer = action
+        askNetwork.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
 
     /** Asked when an alarm is switched on, once per visit; the saving does not wait for the answer. */

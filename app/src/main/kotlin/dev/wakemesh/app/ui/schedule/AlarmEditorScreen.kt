@@ -231,7 +231,7 @@ private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> Al
 }
 
 @Composable
-private fun ToggleRow(text: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+internal fun ToggleRow(text: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onToggle),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

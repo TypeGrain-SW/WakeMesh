@@ -3,6 +3,7 @@ package dev.wakemesh.app.ui.access
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.wakemesh.app.client.PrivateAccess
+import dev.wakemesh.app.ui.pairing.PairingForm
 import dev.wakemesh.app.ui.schedule.ScheduleHolder
 import dev.wakemesh.runtime.security.AuthFailure
 import dev.wakemesh.runtime.security.AuthOutcome
@@ -30,10 +31,17 @@ sealed interface AccessUi {
 
 enum class AccessProblem { LOCKED_OUT, UNAVAILABLE, NO_CORE }
 
+/** What the confirmation opens. */
+enum class PrivateArea { ALARMS, DEVICES }
+
 /** Confirmation for one visit of the private screen. It survives a rotation, but never a process. */
 class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     val session = access.session
     val schedule = ScheduleHolder(access.session, viewModelScope)
+
+    val pairingForm = PairingForm()
+    private val mutableArea = MutableStateFlow(PrivateArea.ALARMS)
+    val area: StateFlow<PrivateArea> = mutableArea.asStateFlow()
 
     private val mutableUi = MutableStateFlow<AccessUi>(AccessUi.Confirming)
     val ui: StateFlow<AccessUi> = mutableUi.asStateFlow()
@@ -54,11 +62,22 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     fun begin() {
         mutableUi.value = AccessUi.Confirming
         viewModelScope.launch {
-            when (val id = access.begin()) {
+            when (val id = access.begin(manages = area.value == PrivateArea.DEVICES)) {
                 null -> mutableUi.value = AccessUi.Refused(AccessProblem.NO_CORE)
                 else -> mutableRequest.value = id
             }
         }
+    }
+
+    /** The group can be changed only after a new confirmation. It ends the current session. */
+    fun openDevices() {
+        mutableArea.value = PrivateArea.DEVICES
+        begin()
+    }
+
+    /** The session of the devices may also see the alarms. */
+    fun closeDevices() {
+        mutableArea.value = PrivateArea.ALARMS
     }
 
     /** @return false when the dialog of this request has already been started. */

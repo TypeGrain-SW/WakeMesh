@@ -25,6 +25,8 @@ import dev.wakemesh.runtime.core.ReadinessIssue
 class ScheduleHost(
     /** Opens the system page that solves the problem. */
     val onFix: (ReadinessIssue) -> Unit = {},
+    /** Devices of the group. */
+    val onDevices: () -> Unit = {},
     /** A save has been requested: the moment to ask for the permissions of an enabled alarm. */
     val onSaving: (AlarmDraft, ScheduleSnapshot) -> Unit = { _, _ -> },
 )
@@ -57,7 +59,7 @@ fun ScheduleRoute(
                     is ScheduleUi.Alarms -> AlarmListScreen(
                         ui = current,
                         tick = rememberClockTick(),
-                        actions = ListActions(holder::create, holder::edit, holder::setSkipped, host.onFix, currentOnClosed),
+                        actions = ListActions(holder::create, holder::edit, holder::setSkipped, host.onFix, host.onDevices, currentOnClosed),
                     )
 
                     is ScheduleUi.Editing ->

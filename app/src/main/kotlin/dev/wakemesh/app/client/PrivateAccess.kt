@@ -1,5 +1,8 @@
 package dev.wakemesh.app.client
 
+import dev.wakemesh.app.ui.pairing.PairingSession
+import dev.wakemesh.app.ui.pairing.PairingUi
+import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
@@ -12,13 +15,19 @@ import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Everything that one confirmation of the person opens. Core checks the rights of each call. */
+interface PrivateSession : PrivateScheduleSession, PairingSession
 
 private const val CONNECT_LIMIT_MS = 5_000L
 private const val TOUCH_INTERVAL_MS = 1_000L
@@ -34,7 +43,7 @@ class PrivateAccess(
     private val mutableSession = MutableStateFlow<CoreSession?>(null)
 
     /** Null as soon as Core ends the session, the private screen is hidden or Core dies. */
-    val session: StateFlow<PrivateScheduleSession?> = mutableSession.asStateFlow()
+    val session: StateFlow<PrivateSession?> = mutableSession.asStateFlow()
 
     init {
         scope.launch {
@@ -45,11 +54,15 @@ class PrivateAccess(
         }
     }
 
-    /** Announces the system dialog to Core. Null when Core is not available. */
-    suspend fun begin(): String? {
+    /**
+     * Announces the system dialog to Core. Null when Core is not available.
+     *
+     * @param manages for a session that may also change the group
+     */
+    suspend fun begin(manages: Boolean = false): String? {
         mutableSession.value = null
         val current = open() ?: return null
-        return scope.ipc(null) { current.channel?.beginAuth(false) }
+        return scope.ipc(null) { current.channel?.beginAuth(manages) }
     }
 
     /** @return false when Core refuses, for example because the request is too old. */
@@ -112,8 +125,12 @@ class PrivateAccess(
             }
         }
 
-        /** No screen of this version starts a pairing. */
-        override fun onPairing(sessionId: String, pairing: PairingParcel) = Unit
+        override fun onPairing(sessionId: String, pairing: PairingParcel) {
+            val state = pairing.toUi()
+            synchronized(lock) {
+                mutableSession.value?.takeIf { it.id == sessionId && it.client === this }?.pairing?.value = state
+            }
+        }
 
         override fun onSessionEnded(reason: String) {
             // This end was caused by the new request itself and may arrive after its success.
@@ -126,8 +143,12 @@ class PrivateAccess(
         }
     }
 
-    private inner class CoreSession(val id: String, val client: Client) : PrivateScheduleSession {
+    private inner class CoreSession(val id: String, val client: Client) : PrivateSession {
         override val schedule = MutableStateFlow<ScheduleSnapshot?>(null)
+        override val pairing = MutableStateFlow<PairingUi>(PairingUi.Idle)
+
+        /** Fair, so the calls reach Core in the order of the buttons. */
+        private val pairingOrder = Mutex()
         private var touchedMs = Long.MIN_VALUE
 
         override suspend fun save(draft: AlarmDraft) = edit { it.save(id, draft.toParcel()) }
@@ -136,6 +157,33 @@ class PrivateAccess(
 
         override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) =
             edit { it.skip(id, alarmId, date.toString(), skipped) }
+
+        override fun inviteByAddress() = pair { it.pairInvite(id, false) }
+
+        override fun joinByAddress(address: String, port: Int, role: StationRole, canControlRing: Boolean) {
+            val rights = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
+            pair { it.pairByAddress(id, address, port, role.name, rights) }
+        }
+
+        override fun confirm() = pair { it.pairConfirm(id) }
+
+        override fun decline() = pair { it.pairDecline(id) }
+
+        /** Nothing to cancel is fine too: the screen has to close either way. */
+        override fun cancel() = pair {
+            val _ = it.pairCancel(id)
+            pairing.value = PairingUi.Idle
+            true
+        }
+
+        private fun pair(call: (IPrivateChannel) -> Boolean) {
+            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                pairingOrder.withLock {
+                    val isAccepted = scope.ipc(false) { client.channel?.let(call) ?: false }
+                    if (!isAccepted) pairing.value = PairingUi.Refused
+                }
+            }
+        }
 
         override fun touch() {
             val now = monotonicMs()
