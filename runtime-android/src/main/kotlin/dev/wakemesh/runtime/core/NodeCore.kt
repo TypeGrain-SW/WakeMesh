@@ -385,6 +385,7 @@ class NodeCore(
         lateinit var runtime: NodeRuntime
         override val state get() = runtime.stored.state
         override val group get() = runtime.stored.group
+        override val isSaved get() = runtime.isSaved
 
         /**
          * A Stop of another device silences this one even when the disk refuses it (R4). But then the other
@@ -401,9 +402,16 @@ class NodeCore(
                 transition.reply
             }
             runtime.commit(next, mustPersist = false)
-            carryOut(runtime, effects, WakeSource.SYSTEM)
+            carryOut(runtime, silenceFirst(effects), WakeSource.SYSTEM)
             if (!runtime.isSaved) throw StorageException("Not saved, so not confirmed")
             return replies
+        }
+
+        /** The timers and messages of other inputs must not delay a Stop. A sound that starts here stops after it. */
+        private fun silenceFirst(effects: List<Effect>): List<Effect> {
+            val started = effects.filterIsInstance<Effect.StartAudio>().map { it.occurrenceId }.toSet()
+            val (silence, others) = effects.partition { it is Effect.StopAudio && it.occurrenceId !in started }
+            return silence + others
         }
 
         override fun later(delayMs: Long, work: suspend () -> Unit) {

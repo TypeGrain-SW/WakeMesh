@@ -17,6 +17,7 @@ import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.EnvelopeHeader
+import dev.wakemesh.protocol.Kind
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.runtime.security.NodeKeys
@@ -84,6 +85,9 @@ internal class WaitingMessages(
 internal interface DeliveryHost {
     val state: State
     val group: GroupRecord?
+
+    /** False while the memory knows more than the disk. */
+    val isSaved: Boolean
 
     /** See [DeliveryNode.apply]. */
     suspend fun apply(inputs: List<Input>): List<Reply>
@@ -180,6 +184,8 @@ internal class NodeDelivery(
     override fun isConnected(peer: DeviceId): Boolean = parts.transport.isConnected(peer)
 
     override fun encode(message: QueuedMessage, epoch: Long): ByteArray? {
+        // The peer would count on something that a restart forgets. A later attempt sends it.
+        if (message.payload.kind in PROMISES && !host.isSaved) return null
         val protection = protection() ?: return null
         val (id, recipient) = message.key
         val header = EnvelopeHeader(
@@ -206,6 +212,9 @@ internal class NodeDelivery(
 
     private companion object {
         const val PAGE_RECORDS = 64
+
+        /** Messages that tell a peer what this node has saved. An action is not one: it must go out in any case. */
+        val PROMISES = setOf(Kind.ALARM_ARMED, Kind.SNAPSHOT)
         val PROBLEMS = setOf("OUTBOX_EXPIRED", "REFUSED", "REJECTED_BY_PEER", "PARTIAL_DELIVERY", "CLOCK_SKEW")
     }
 }

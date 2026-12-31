@@ -76,7 +76,7 @@ class SyncService internal constructor(
         messenger.dropFor(peer, Kind.SNAPSHOT)
         val all = node.state.toSnapshotRecords(node.utcMs)
         shown[peer] = all.outcomes()
-        val chunks = all.pages()
+        val chunks = all.pages(pageRecords)
         val id = node.newId().value
         chunks.forEachIndexed { index, records ->
             val page = Snapshot.newBuilder()
@@ -89,21 +89,6 @@ class SyncService internal constructor(
                 .build()
             messenger.enqueueStatus(peer, Payload.Snapshot(page), corr)
         }
-    }
-
-    /** By number and by size: a page has to fit into one frame. Every record fits by the limits of WM/1. */
-    private fun List<SnapshotRecord>.pages(): List<List<SnapshotRecord>> {
-        val pages = mutableListOf(mutableListOf<SnapshotRecord>())
-        var bytes = 0
-        for (record in this) {
-            if (pages.last().size == pageRecords || (pages.last().isNotEmpty() && bytes + record.serializedSize > PAGE_BYTES)) {
-                pages += mutableListOf<SnapshotRecord>()
-                bytes = 0
-            }
-            pages.last() += record
-            bytes += record.serializedSize
-        }
-        return pages
     }
 
     /** Pages are kept in memory: an unfinished snapshot changes nothing and is requested again. */
@@ -170,8 +155,24 @@ class SyncService internal constructor(
     private companion object {
         const val DEBOUNCE_MS = 30_000L
         const val MAX_UNFINISHED = 3
-
-        /** Leaves room for the envelope and the lengths of the records. */
-        const val PAGE_BYTES = 48 * 1024
     }
+}
+
+/** Leaves room for the envelope and the lengths of the records. */
+private const val PAGE_BYTES = 48 * 1024
+
+/** By number and by size: a page has to fit into one frame. At least one page, also without records. */
+internal fun List<SnapshotRecord>.pages(maxRecords: Int): List<List<SnapshotRecord>> {
+    val pages = mutableListOf(mutableListOf<SnapshotRecord>())
+    var bytes = 0
+    for (record in this) {
+        val isFull = pages.last().size == maxRecords || bytes + record.serializedSize > PAGE_BYTES
+        if (isFull && pages.last().isNotEmpty()) {
+            pages += mutableListOf<SnapshotRecord>()
+            bytes = 0
+        }
+        pages.last() += record
+        bytes += record.serializedSize
+    }
+    return pages
 }
