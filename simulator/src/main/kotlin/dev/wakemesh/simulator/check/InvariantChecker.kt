@@ -65,7 +65,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
             }
             if (ring.cut && !ring.stopped && hadTime) {
                 ring.cut = false
-                if (utc - ring.soundUtcMs < RING_MS - LIMIT_MARGIN_MS && ring.doneRound == ring.round) {
+                if (!isRingOver(ring, utc) && ring.doneRound == ring.round) {
                     fail("R1", node, "${name(ring.id)} was cut by a process loss and did not resume")
                 }
             }
@@ -179,6 +179,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         }
         if (!resumed) {
             ring.soundUtcMs = utc
+            ring.soundSince = world.loop.now
             ringLog += Triple(node.station, id, world.loop.now)
         }
         ring.cut = false
@@ -190,7 +191,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
     override fun soundStopped(node: SimNode, id: OccurrenceId) {
         val ring = plan(node).rings[id] ?: return
         ring.sounding = false
-        val expired = node.clock.utcMs - ring.soundUtcMs >= RING_MS - LIMIT_MARGIN_MS || world.loop.now - node.stableSince < REACTION_MS
+        val expired = isRingOver(ring, node.clock.utcMs) || world.loop.now - node.stableSince < REACTION_MS
         if (!ring.stopped && ring.doneRound == ring.round && !expired) fail("R1", node, "${name(id)} went silent without a reason")
     }
 
@@ -214,6 +215,10 @@ class InvariantChecker(private val world: World) : WorldObserver {
     fun checkQuiet() = world.nodes.values.filter { it.running }.forEach { node ->
         if (node.disk.image.journal.isNotEmpty()) fail("R1", node, "effects are left in the journal: ${node.disk.image.journal.keys}")
     }
+
+    /** The ten minutes of a sound have passed, by true time or by the clock of the node. */
+    private fun isRingOver(ring: ExpectedRing, utcMs: Long) =
+        maxOf(utcMs - ring.soundUtcMs, world.loop.now - ring.soundSince) >= RING_MS - LIMIT_MARGIN_MS
 
     private fun plan(node: SimNode) = plans.getValue(node.station)
 

@@ -37,6 +37,9 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     var cut = false
     var soundUtcMs = 0L
 
+    /** The same moment in true time: the clock of the node may be corrected while it rings. */
+    var soundSince = 0L
+
     val triggerUtcMs: Long get() = (if (round == 0) baseUtcMs else resumeUtcMs) + target.offsetSec * 1000L
 
     val isPending: Boolean get() = !stopped && !suppressed && doneRound < round
@@ -82,6 +85,8 @@ class ExpectedPlan(private val self: DeviceId) {
         val skips: Map<LocalDate, Pair<Long, Boolean>> = emptyMap(),
         /** The author's clock when the plan was sent. */
         val authoredUtcMs: Long = 0,
+        /** Skipped dates of older revisions that had already started: an edit does not bring them back. */
+        val closed: Map<LocalDate, Long> = emptyMap(),
     )
 
     private val alarms = HashMap<AlarmId, Alarm>()
@@ -97,7 +102,8 @@ class ExpectedPlan(private val self: DeviceId) {
         val own = stamps.filter { it.skipped }.associate { it.date to (spec.revision to true) }
         val newer = known?.skips.orEmpty().filterValues { it.first > spec.revision }
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
-        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs)
+        val closed = known?.closed.orEmpty() + known?.bases.orEmpty().filter { (date, base) -> base <= utcMs && known?.skips?.get(date)?.second == true }
+        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs, closed)
         correctAuthorClock(utcMs)
         rebuild(spec.alarmId, utcMs, now)
     }
@@ -150,7 +156,7 @@ class ExpectedPlan(private val self: DeviceId) {
     private fun correctAuthorClock(utcMs: Long): List<AlarmId> {
         val wrong = alarms.filterValues { it.spec?.enabled == true && it.authoredUtcMs > utcMs + TOLERANCE_MS }
         for ((id, alarm) in wrong) {
-            val dates = alarm.spec?.let { calendar(it, utcMs) }.orEmpty()
+            val dates = alarm.spec?.let { calendar(it, utcMs) }.orEmpty().filterKeys { (alarm.closed[it] ?: Long.MAX_VALUE) > utcMs }
             alarms[id] = alarm.copy(bases = dates + alarm.bases, authoredUtcMs = utcMs)
         }
         return wrong.keys.toList()

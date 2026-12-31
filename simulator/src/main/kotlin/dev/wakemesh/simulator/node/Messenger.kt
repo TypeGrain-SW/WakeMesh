@@ -43,8 +43,12 @@ class Messenger(private val node: SimNode) {
     private val loops = HashMap<OutboxKey, Int>()
     private var loopCounter = 0
 
+    /** Peers whose clock is ahead of ours, to report the change and not every message. */
+    private val ahead = HashSet<DeviceId>()
+
     fun reset() {
         loops.clear()
+        ahead.clear()
         sync.reset()
     }
 
@@ -160,14 +164,15 @@ class Messenger(private val node: SimNode) {
         val household = node.state.household
         if (DeviceId(envelope.senderId) !in household.members) return AckReason.FORBIDDEN
         if (envelope.membershipEpoch < household.membershipEpoch) return AckReason.WRONG_EPOCH
-        return when (checkFreshness(envelope, node.clock.utcMs)) {
-            Freshness.FRESH -> null
-            Freshness.EXPIRED -> AckReason.EXPIRED
-            Freshness.CLOCK_SKEW -> {
-                node.trace("CLOCK_SKEW", "sender-ahead", "-") { listOf("from" to Station.alias(DeviceId(envelope.senderId))) }
-                null
-            }
+        val freshness = checkFreshness(envelope, node.clock.utcMs)
+        if (freshness == Freshness.EXPIRED) return AckReason.EXPIRED
+        val sender = DeviceId(envelope.senderId)
+        if (freshness == Freshness.FRESH) {
+            ahead -= sender
+        } else if (ahead.add(sender)) {
+            node.trace("CLOCK_SKEW", "sender-ahead", "-") { listOf("from" to Station.alias(sender)) }
         }
+        return null
     }
 
     private fun handle(origin: Origin.Remote, payload: Payload, corr: String): Reply = when (payload) {
