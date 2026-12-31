@@ -61,7 +61,7 @@ class CoreProcessTest {
 
     /** T06: the death of Core. The timer belongs to the system, the plan to the storage. */
     @Test
-    fun anAlarmSurvivesTheDeathOfCore() = runBlocking {
+    fun anAlarmSurvivesTheDeathOfCore(): Unit = runBlocking {
         val before = with(station) { signIn().add(StationOnDevice.daily()) }
 
         station.silence()
@@ -76,7 +76,7 @@ class CoreProcessTest {
 
     /** T07: whatever the permission is, the screen tells the truth about it. */
     @Test
-    fun armedMeansThatTheSystemAllowsExactAlarms() = runBlocking {
+    fun armedMeansThatTheSystemAllowsExactAlarms(): Unit = runBlocking {
         with(station) {
             val session = signIn()
             val status = session.add(StationOnDevice.daily()).status.single()
@@ -105,7 +105,7 @@ class CoreProcessTest {
 
     /** T09: the zone belongs to the alarm. Both dates are around the DST changes of New York. */
     @Test
-    fun anAlarmKeepsItsOwnZoneAcrossDst() = runBlocking {
+    fun anAlarmKeepsItsOwnZoneAcrossDst(): Unit = runBlocking {
         val zone = ZoneId.of("America/New_York")
         val today = LocalDate.now(zone)
         val change = checkNotNull(zone.rules.nextTransition(ZonedDateTime.now(zone).toInstant()))
@@ -121,7 +121,7 @@ class CoreProcessTest {
 
     /** T10: an old revision changes nothing and a deleted alarm does not come back. */
     @Test
-    fun oldRevisionsAndDeletedAlarmsStayDead() = runBlocking {
+    fun oldRevisionsAndDeletedAlarmsStayDead(): Unit = runBlocking {
         with(station) {
             val session = signIn()
             val first = session.add(StationOnDevice.daily())
@@ -167,7 +167,7 @@ class CoreProcessTest {
 
     /** T11: the window is protected before any content, and leaving it leaves no session. */
     @Test
-    fun thePrivateScreenIsSecureAndClosesItsSession() = runBlocking {
+    fun thePrivateScreenIsSecureAndClosesItsSession(): Unit = runBlocking {
         val declared = activity(PrivateActivity::class.java)
         assertNotEquals(0, declared.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS)
         ActivityScenario.launch(PrivateActivity::class.java).use { scenario ->
@@ -182,7 +182,7 @@ class CoreProcessTest {
 
     /** T18: two alarms at the same minute. Stopping one leaves the other. Silent, takes up to 100 s. */
     @Test
-    fun twoSimultaneousAlarmsAreStoppedOneByOne() = runBlocking {
+    fun twoSimultaneousAlarmsAreStoppedOneByOne(): Unit = runBlocking {
         assumeTrue("Exact alarms are not allowed on this device", canArm)
         with(station) {
             val session = signIn()

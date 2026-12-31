@@ -30,9 +30,8 @@ class DebugCommandReceiver : BroadcastReceiver() {
         val pending = goAsync()
         process.scope.launch {
             var mustRestart = false
-            pending.resultCode = Activity.RESULT_OK
-            pending.resultData = try {
-                when (intent.action) {
+            try {
+                val answer = when (intent.action) {
                     RING_SOON -> withTimeoutOrNull(LIMIT_MS) { ringSoon(process) } ?: "TIMEOUT"
                     STATE -> state(context, process)
                     SILENT, AUDIBLE -> {
@@ -42,6 +41,8 @@ class DebugCommandReceiver : BroadcastReceiver() {
                     }
                     else -> "UNKNOWN_COMMAND"
                 }
+                // The result is sent by finish(), so it must be set before.
+                pending.setResult(Activity.RESULT_OK, answer, null)
             } finally {
                 pending.finish()
             }
