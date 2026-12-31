@@ -267,6 +267,11 @@ class ExpectedPlan(private val self: DeviceId) {
         return next
     }
 
+    private fun isLeftOut(ring: ExpectedRing): Boolean {
+        val alarm = alarms.getValue(ring.id.alarmId)
+        return alarm.spec != null && alarm.spec.target(self) == null && alarm.moved > ring.revision
+    }
+
     private fun isStartedForAuthor(ring: ExpectedRing): Boolean {
         val alarm = alarms.getValue(ring.id.alarmId)
         val date = ring.id.date
@@ -286,6 +291,11 @@ class ExpectedPlan(private val self: DeviceId) {
 
     fun snooze(id: OccurrenceId, revision: Long?, round: Int?, resumeUtcMs: Long, sample: TimeSample, now: Long) {
         val ring = addressed(id, revision, sample.utcMs, now)
+        if (ring != null && revision != null && isLeftOut(ring)) {
+            // Only the old sound is left here, and it ends for good.
+            if (ring.isAudible) ring.stopped = true
+            return
+        }
         if (ring != null) return ring.postpone(round ?: (ring.round + 1), resumeUtcMs, sample, now)
         val known = snoozes[id]
         val newer = known == null || (round ?: 0) > known.round || round == known.round && resumeUtcMs > known.resumeUtcMs

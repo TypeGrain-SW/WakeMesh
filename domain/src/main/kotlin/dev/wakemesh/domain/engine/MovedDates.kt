@@ -72,3 +72,9 @@ private fun Reduction.asMovedRing(old: Occurrence): Occurrence? =
     } else {
         movedRing(old)?.takeIf { it.isWaiting }?.copy(phase = Phase.RINGING, ringing = old.ringing)
     }
+
+/** The author has moved the date to a later time and taken this node out of the targets: only the old ring is left here. */
+internal fun Reduction.isLeftOut(occurrence: Occurrence): Boolean {
+    val spec = state.alarms[occurrence.id.alarmId]?.spec ?: return false
+    return spec.movedRevision > occurrence.planRevision && spec.target(self) == null && localPlan(occurrence) != null
+}

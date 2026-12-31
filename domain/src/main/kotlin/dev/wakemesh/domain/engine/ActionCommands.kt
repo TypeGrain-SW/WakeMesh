@@ -74,6 +74,14 @@ internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
         occurrence.phase == Phase.DISMISSED -> stale(Reason.INVALID_STATE)
         // The snooze refers to a start time that the author has already replaced.
         movedByEdit -> stale(Reason.OUTDATED)
+        isLeftOut(occurrence) ->
+            // The senders no longer count this node, so a Stop of the postponed ring would not come here.
+            if (occurrence.phase == Phase.RINGING) {
+                close(occurrence, Phase.TIMED_OUT, notice = null)
+                APPLIED
+            } else {
+                stale(Reason.OUTDATED)
+            }
         else -> {
             val vector = SnoozeVector(input.round, input.resumeUtcMs, input.origin.senderId, input.origin.messageId)
             if (mergeSnooze(occurrence, vector)) APPLIED else stale(Reason.OUTDATED)

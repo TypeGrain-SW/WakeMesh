@@ -324,6 +324,10 @@ class MovedDateTest {
             mesh.deliver()
             mesh.nodes.values.forEach { assertTrue(it.playing.isEmpty(), "${it.id}") }
             assertTrue(mesh.p.occurrence(today).delivery!!.unconfirmed.isEmpty())
+            // A postponed ring there could not be stopped from the phone any more.
+            mesh.runTo(clock("07:30:00"))
+            assertTrue(mesh.o.playing.isEmpty())
+            assertEquals(listOf(clock("07:00:00")), mesh.o.ringsToday())
         }
     }
 
