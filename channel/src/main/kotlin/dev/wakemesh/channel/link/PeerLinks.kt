@@ -2,7 +2,6 @@ package dev.wakemesh.channel.link
 
 import com.google.protobuf.ByteString
 import dev.wakemesh.channel.PeerTrust
-import dev.wakemesh.channel.PinnedConnection
 import dev.wakemesh.channel.PinnedTls
 import dev.wakemesh.channel.SecureFrame
 import dev.wakemesh.channel.TlsIdentity
@@ -19,12 +18,15 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
-/** Called on one thread, one at a time and in order. Must not throw. A slow answer slows the peers down. */
+/**
+ * Called on one thread, one at a time and in order. Must not throw. A slow answer slows the peers down, and
+ * changes that are over by then are left out.
+ */
 interface PeerLinkEvents {
     /** Also when a new connection replaces the old one. What was sent before may be lost. */
     fun onUp(peer: String)
 
-    /** [frame] came from [peer] itself, but its content is not checked yet. */
+    /** Only between [onUp] and [onDown]. [frame] came from [peer] itself, but its content is not checked yet. */
     fun onFrame(peer: String, frame: ByteArray)
 
     fun onDown(peer: String)
@@ -34,13 +36,14 @@ interface PeerLinkEvents {
  * @property keepAliveMs pause in the traffic after which an empty frame is sent
  * @property silenceMs a peer that sends or takes nothing for so long is gone
  * @property greetingMs limit for the answer to a new connection
- * @property crossingMs two nodes that connect to each other at the same moment are done after this time
+ * @property crossingMs two nodes that connect to each other at the same moment are done after this time. Longer
+ * than the connection, the handshake and the greeting together
  */
 class LinkTiming(
     val keepAliveMs: Int = 15_000,
     val silenceMs: Int = 45_000,
     val greetingMs: Int = 10_000,
-    val crossingMs: Int = 20_000,
+    val crossingMs: Int = 30_000,
 )
 
 /**
@@ -52,6 +55,8 @@ class LinkTiming(
  * @param members current TLS keys by device ID. Asked on many threads and under a lock, so it must be quick and
  * must not call this object. After a change call [onMembersChanged].
  * @param pauseMs before the next attempt to connect, by the number of failures in a row
+ * @param prepare called with every new socket and its target before it connects, for example to choose the network.
+ * It may throw an [IOException]
  */
 class PeerLinks(
     private val identity: TlsIdentity,
@@ -59,20 +64,33 @@ class PeerLinks(
     private val members: () -> Map<String, ByteString>,
     private val events: PeerLinkEvents,
     private val pauseMs: (failures: Int) -> Long,
+    private val prepare: (Socket, InetAddress) -> Unit = { _, _ -> },
     private val timing: LinkTiming = LinkTiming(),
 ) : Closeable {
     /** An address where a peer may be found. */
     private class Endpoint(val peer: String, var address: InetSocketAddress) {
         /** The address is new or has been seen again, so the pause is over. */
         var isFresh = true
+
+        /** The attempt that is running and the key that it expects. Null while there is none. */
+        var attempt: Pair<Socket, ByteString>? = null
     }
 
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val links = HashMap<String, PeerLink>()
+
+    /** Threads that read, also for a link that was replaced and still waits for the events. */
+    private val readers = HashMap<String, Int>()
+
+    /** Peers with a change that [events] will be told about. */
+    private val changedPeers = HashSet<String>()
+
+    /** What [events] know. Only for their thread. */
+    private val told = HashMap<String, PeerLink>()
     private val endpoints = HashMap<String, Endpoint>()
 
-    /** Sockets before the end of the handshake. */
+    /** Accepted sockets before the end of the handshake. */
     private val visitors = HashSet<Socket>()
     private var server: ServerSocket? = null
     private var isClosed = false
@@ -129,7 +147,7 @@ class PeerLinks(
 
     /** No more attempts to connect. A connection that exists stays. */
     fun forget(peer: String) = lock.withLock {
-        endpoints.remove(peer)
+        endpoints.remove(peer)?.attempt?.first?.closeQuietly()
         changed.signalAll()
     }
 
@@ -145,6 +163,7 @@ class PeerLinks(
     fun onMembersChanged() = lock.withLock {
         val now = members()
         links.values.filter { now[it.peer] != it.tlsKey }.forEach(::remove)
+        endpoints.values.filter { it.attempt?.second != now[it.peer] }.forEach { it.attempt?.first?.closeQuietly() }
         endpoints.keys.retainAll(now.keys)
         changed.signalAll()
     }
@@ -154,6 +173,7 @@ class PeerLinks(
         if (isClosed) return
         isClosed = true
         stopListening()
+        endpoints.values.forEach { it.attempt?.first?.closeQuietly() }
         endpoints.clear()
         visitors.forEach { it.closeQuietly() }
         links.values.forEach(PeerLink::abort)
@@ -187,23 +207,21 @@ class PeerLinks(
     }
 
     private fun serve(socket: Socket) {
-        val connection = open(socket) { acceptor.accept(socket) } ?: return
+        val connection = try {
+            socket.tcpNoDelay = true
+            acceptor.accept(socket)
+        } catch (_: IOException) {
+            // A stranger, or the network is gone.
+            socket.closeQuietly()
+            null
+        } finally {
+            lock.withLock { visitors -= socket }
+        } ?: return
         val link = peerOf(connection.tlsKey)?.let { PeerLink(it, connection, isDialed = false, timing) }
         if (link == null) return connection.close()
         // First in the queue, so before any frame.
         link.greet()
-        run(link)
-    }
-
-    private fun open(socket: Socket, handshake: () -> PinnedConnection): PinnedConnection? = try {
-        socket.tcpNoDelay = true
-        handshake()
-    } catch (_: IOException) {
-        // A stranger, or the network is gone.
-        socket.closeQuietly()
-        null
-    } finally {
-        lock.withLock { visitors -= socket }
+        if (add(link)) run(link) else link.close()
     }
 
     private fun keepConnected(endpoint: Endpoint) {
@@ -218,7 +236,7 @@ class PeerLinks(
                 endpoint.isFresh = false
                 endpoint.address
             }
-            if (dial(endpoint.peer, address)) failures = 0
+            if (dial(endpoint, address)) failures = 0
             val isSeenAgain = lock.withLock {
                 var left = TimeUnit.MILLISECONDS.toNanos(pauseMs(failures))
                 while (endpoint.isWanted() && !endpoint.isFresh && left > 0) left = changed.awaitNanos(left)
@@ -231,30 +249,45 @@ class PeerLinks(
     private fun Endpoint.isWanted() = endpoints[peer] === this
 
     /** Returns when the connection has ended. False when there was none. */
-    private fun dial(peer: String, address: InetSocketAddress): Boolean {
-        val key = members()[peer] ?: return false
+    private fun dial(endpoint: Endpoint, address: InetSocketAddress): Boolean {
         val socket = Socket()
-        lock.withLock { visitors += socket }
-        val connection = open(socket) {
-            socket.connect(address, CONNECT_TIMEOUT_MS)
-            PinnedTls(identity, PeerTrust { it == key }).connect(socket)
-        } ?: return false
-        val link = PeerLink(peer, connection, isDialed = true, timing)
-        try {
-            link.awaitGreeting()
+        val link = try {
+            open(endpoint, address, socket)
         } catch (_: IOException) {
-            link.close()
-            return false
+            // Not there, or another device.
+            null
+        } finally {
+            // From now on the link itself is known, or there is none.
+            lock.withLock { endpoint.attempt = null }
         }
-        return run(link)
+        if (link == null) socket.closeQuietly() else run(link)
+        return link != null
     }
 
-    /** Reads until the link ends. False when the link is not needed. */
-    private fun run(link: PeerLink): Boolean {
-        if (!add(link)) {
+    /** Null when the link is not needed any more. */
+    private fun open(endpoint: Endpoint, address: InetSocketAddress, socket: Socket): PeerLink? {
+        val key = lock.withLock {
+            // Closing the socket from now on ends every step below.
+            members()[endpoint.peer]?.takeIf { endpoint.isWanted() }?.also { endpoint.attempt = socket to it }
+        } ?: return null
+        prepare(socket, address.address)
+        socket.tcpNoDelay = true
+        socket.connect(address, CONNECT_TIMEOUT_MS)
+        val connection = PinnedTls(identity, PeerTrust { it == key }).connect(socket)
+        val link = PeerLink(endpoint.peer, connection, isDialed = true, timing)
+        try {
+            link.awaitGreeting()
+        } catch (e: IOException) {
             link.close()
-            return false
+            throw e
         }
+        if (add(link)) return link
+        link.close()
+        return null
+    }
+
+    /** Reads until the link ends. */
+    private fun run(link: PeerLink) {
         start("wakemesh-link-write") {
             try {
                 link.write()
@@ -268,20 +301,26 @@ class PeerLinks(
         } catch (_: IOException) {
             // The peer is gone, breaks the rules, or the link was closed here.
         } finally {
-            lock.withLock { if (links[link.peer] === link) remove(link) }
+            lock.withLock {
+                readers.computeIfPresent(link.peer) { _, count -> (count - 1).takeIf { it > 0 } }
+                if (links[link.peer] === link) remove(link)
+            }
             link.close()
         }
-        return true
     }
 
+    /** Call [run] after true. */
     private fun add(link: PeerLink): Boolean = lock.withLock {
         if (isClosed || members()[link.peer] != link.tlsKey) return false
         val old = links[link.peer]
         if (old != null && !link.replaces(old)) return false
+        // A member that comes again and again must not take a thread each time.
+        if (readers.getOrDefault(link.peer, 0) >= MAX_READERS) return false
+        readers.merge(link.peer, 1, Int::plus)
         links[link.peer] = link
         old?.abort()
         changed.signalAll()
-        tell { events.onUp(link.peer) }
+        tell(link.peer)
         true
     }
 
@@ -299,15 +338,15 @@ class PeerLinks(
         links.remove(link.peer)
         link.abort()
         changed.signalAll()
-        tell { events.onDown(link.peer) }
+        tell(link.peer)
     }
 
     /** Waits, so that a peer cannot fill the memory. */
     private fun deliver(link: PeerLink, frame: ByteArray) {
         val event = try {
             delivery.submit {
-                val isMember = lock.withLock { !isClosed && members()[link.peer] == link.tlsKey }
-                if (isMember) events.onFrame(link.peer, frame)
+                val isCurrent = lock.withLock { links[link.peer] === link && members()[link.peer] == link.tlsKey }
+                if (isCurrent) events.onFrame(link.peer, frame)
             }
         } catch (_: RejectedExecutionException) {
             throw IOException("closed")
@@ -315,9 +354,22 @@ class PeerLinks(
         event.get()
     }
 
-    /** Call it under the lock: the events then have the order of the changes. */
-    private fun tell(event: () -> Unit) {
-        if (!isClosed) delivery.execute { if (!lock.withLock { isClosed }) event() }
+    /** Call it under the lock. However often a peer comes and goes, only one event for it waits. */
+    private fun tell(peer: String) {
+        if (isClosed || !changedPeers.add(peer)) return
+        delivery.execute {
+            val link = lock.withLock {
+                changedPeers -= peer
+                if (isClosed) return@execute
+                links[peer]
+            }
+            val before = if (link == null) told.remove(peer) else told.put(peer, link)
+            when {
+                link === before -> Unit
+                link == null -> events.onDown(peer)
+                else -> events.onUp(peer)
+            }
+        }
     }
 
     private fun start(name: String, block: () -> Unit) {
@@ -335,6 +387,7 @@ class PeerLinks(
     private companion object {
         const val MAX_VISITORS = 8
         const val MAX_VISITORS_PER_ADDRESS = 3
+        const val MAX_READERS = 2
         const val CONNECT_TIMEOUT_MS = 5_000
         const val ACCEPT_PAUSE_MS = 1_000L
     }

@@ -13,6 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -51,7 +52,7 @@ class PeerLinksTest {
         @Volatile
         var members: Map<String, ByteString> = mapOf(PHONE to phoneTls.key, STATION to stationTls.key)
         val seen = LinkedBlockingQueue<String>()
-        val links = PeerLinks(identity, id, { members }, this, pauseMs = { 50 }, timing).also { nodes += this }
+        val links = PeerLinks(identity, id, { members }, this, pauseMs = { 50 }, timing = timing).also { nodes += this }
 
         override fun onUp(peer: String) = seen.put("up")
 
@@ -256,6 +257,40 @@ class PeerLinksTest {
 
         assertEquals("up", station.next())
         repeat(sent) { assertEquals(SecureFrame.MAX_BYTES, station.next()?.length) }
+    }
+
+    @Test
+    fun `a member that comes again and again does not take a thread each time`() {
+        val gate = CountDownLatch(1)
+        val station = station { gate.await() }
+        val address = station.listen()
+        val peers = List(5) {
+            runCatching {
+                raw(phoneTls, address).also { peer ->
+                    peer.socket.inputStream.readFrame()
+                    peer.socket.outputStream.write(framed(byteArrayOf(7)))
+                }
+            }
+        }
+        // The first one waits in the event, the second one behind it.
+        assertEquals(listOf(true, true, false, false, false), peers.map { it.isSuccess })
+        gate.countDown()
+        peers.forEach { it.getOrNull()?.close() }
+        awaitTrue { station.seen.lastOrNull() == "down" }
+    }
+
+    @Test
+    fun `a peer that does not greet does not hold the node`() {
+        val phone = phone()
+        ServerSocket(0, 5, LOOPBACK).use { server ->
+            phone.links.connect(STATION, InetSocketAddress(LOOPBACK, server.localPort))
+            val silent = PinnedTls(stationTls, PeerTrust { true }).accept(server.accept().apply { soTimeout = 5_000 })
+            phone.links.forget(STATION)
+            // Far below the time limit of the greeting.
+            assertTrue(runCatching { silent.socket.inputStream.read() }.getOrDefault(-1) == -1)
+            silent.close()
+        }
+        assertTrue(phone.seen.isEmpty())
     }
 
     @Test
