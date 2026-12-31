@@ -47,6 +47,11 @@ def find_adb() -> str:
     return found
 
 
+def reached(state: str, expected: str) -> bool:
+    """A snoozed alarm is silent too, so silence alone does not prove a Stop."""
+    return expected in state and (expected != IDLE or "mode=AMBIENT" in state)
+
+
 def is_secure(window: str) -> bool:
     flags = re.search(r"\bfl=([0-9a-f]+)", window)
     return bool(flags) and int(flags[1], 16) & FLAG_SECURE != 0
@@ -136,6 +141,13 @@ class Device:
         found = re.search(r"mCurrentFocus=(.*)", self.sh("dumpsys window"))
         return found[1].strip() if found else "?"
 
+    def wait_ring_screen(self) -> None:
+        """The first start after an installation takes several seconds on an emulator."""
+        end = time.monotonic() + SHOWN_AGAIN_SEC
+        while "RingActivity" not in self.focus() and time.monotonic() < end:
+            time.sleep(1)
+        time.sleep(2)
+
     def is_locked(self) -> bool:
         return "isKeyguardShowing=true" in self.sh("dumpsys window")
 
@@ -166,7 +178,7 @@ class Device:
     def press(self, word: str, expected: str) -> None:
         tapped = self.tap(word)
         state = self.state()
-        self.check(f"{word} works", tapped and expected in state, state)
+        self.check(f"{word} works", tapped and reached(state, expected), state)
 
     def open_app(self) -> None:
         self.key(KEY_WAKE)
@@ -317,7 +329,7 @@ def dark(device: Device) -> None:
     lit = "RingActivity" in device.focus() and "mWakefulness=Awake" in device.sh("dumpsys power")
     device.check("the ring screen is above the keyguard", lit and device.is_locked(), device.focus())
     device.press("Stop", IDLE)
-    if IDLE not in device.state():
+    if not reached(device.state(), IDLE):
         device.log("STILL RINGING, silently. Open the app and press Stop")
 
 
@@ -496,6 +508,14 @@ def require_emulator(device: Device) -> None:
         sys.exit("This check changes the settings of the device, so it runs on an emulator only")
 
 
+def restore_settings(device: Device, table: str, before: dict[str, str]) -> None:
+    for name, value in before.items():
+        is_unset = value in ("", "null")
+        restore = f"settings delete {table} {name}" if is_unset else f"settings put {table} {name} {value}"
+        if not device.run("shell", restore, timeout=20)[0]:
+            device.log("NOT RESTORED. Run: adb shell", restore)
+
+
 def talkback(device: Device) -> None:
     """T20: TalkBack names Snooze and Stop and presses them. Emulator with Google services, see README.md."""
     require_emulator(device)
@@ -522,22 +542,25 @@ def talkback(device: Device) -> None:
         device.check(f"one touch does not press {word}", "mode=RINGING" in device.state())
         touch(at, 2)
         time.sleep(2)
-        device.check(f"{word} by a double tap", expected in device.state(), device.state())
+        state = device.state()
+        device.check(f"{word} by a double tap", reached(state, expected), state)
 
     device.prepare()
+    names = ("enabled_accessibility_services", "accessibility_enabled")
+    before = {name: device.sh(f"settings get secure {name}").strip() for name in names}
     device.ring_soon(15)
     device.key(KEY_HOME)
     device.key(KEY_SLEEP)
     try:
         device.sh(f"settings put secure enabled_accessibility_services {service}; settings put secure accessibility_enabled 1")
         device.expect_ring("rings")
-        time.sleep(3)
+        device.wait_ring_screen()
         read_and_press("Snooze", "mode=SNOOZED")
         device.expect_ring("rings again after the snooze", 90)
-        time.sleep(3)
+        device.wait_ring_screen()
         read_and_press("Stop", IDLE)
     finally:
-        device.sh("settings delete secure enabled_accessibility_services; settings put secure accessibility_enabled 0")
+        restore_settings(device, "secure", before)
 
 
 def rotation(device: Device) -> None:
@@ -580,10 +603,7 @@ def rotation(device: Device) -> None:
         in_time = "MainActivity" in device.focus() and waited < LATE_TURN_SEC + IDLE_SEC - 5
         device.check("a turn does not prolong the session", in_time, f"closed {waited:.0f} s after the PIN")
     finally:
-        for name, value in before.items():
-            restore = f"settings delete system {name}" if value == "null" else f"settings put system {name} {value}"
-            if not device.run("shell", restore, timeout=20)[0]:
-                device.log("NOT RESTORED. Run: adb shell", restore)
+        restore_settings(device, "system", before)
         device.key(KEY_HOME)
 
 
