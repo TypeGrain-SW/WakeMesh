@@ -10,6 +10,7 @@
 | Точный сигнал, `setAlarmClock` и звук в фоне | `USE_EXACT_ALARM` | 33 | Автоматически, отозвать нельзя | Ограничено правилами Google Play: приложение-будильник, заявить при публикации |
 | Уведомления | `POST_NOTIFICATIONS` | 33 | [Runtime](https://developer.android.com/develop/ui/views/notifications/notification-permission), изначально выключены | FGS работает и без него, но его уведомления нет в шторке |
 | Экран звонка поверх блокировки | `USE_FULL_SCREEN_INTENT` | 29 | Манифест. С API 34 [Play может отозвать](https://source.android.com/docs/core/permissions/fsi-limits) у приложений без звонков и будильников | Проверять `canUseFullScreenIntent()`, открыть `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT`. При отказе показать заметное уведомление |
+| Экран звонка поверх другого приложения | `SYSTEM_ALERT_WINDOW` | 23 | Манифест и выключатель «Поверх других приложений» | Проверять `Settings.canDrawOverlays()`, открыть `ACTION_MANAGE_OVERLAY_PERMISSION`. При отказе остаётся уведомление с Stop и Snooze |
 | Сервис звонка | `FOREGROUND_SERVICE` и право типа | 28 / 34 | Манифест | Тип выбрать ниже |
 | Восстановление после загрузки | `RECEIVE_BOOT_COMPLETED` | 1 | Манифест | Нужно для `BOOT_COMPLETED` и [`LOCKED_BOOT_COMPLETED`](https://developer.android.com/privacy-and-security/direct-boot) |
 | Вибрация, короткое удержание CPU | `VIBRATE`, `WAKE_LOCK` | 1 | [Манифест](https://developer.android.com/reference/android/Manifest.permission) | Wake lock только с таймаутом |

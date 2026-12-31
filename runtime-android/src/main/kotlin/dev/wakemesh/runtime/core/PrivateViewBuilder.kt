@@ -55,6 +55,7 @@ internal object PrivateViewBuilder {
         if (!view.facts.audible) add(ReadinessIssue.ALARMS_MUTED)
         if (!view.facts.notifications) add(ReadinessIssue.NOTIFICATIONS_OFF)
         if (!view.facts.fullScreen) add(ReadinessIssue.FULL_SCREEN_OFF)
+        if (!view.facts.overApps) add(ReadinessIssue.OVER_APPS_OFF)
     }
 
     private fun alarm(record: AlarmRecord, spec: AlarmSpec, view: CoreView, nowUtcMs: Long): AlarmView {

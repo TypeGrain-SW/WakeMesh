@@ -94,6 +94,7 @@
     <string name="issue_muted">Do Not Disturb is muting alarms now. An alarm will show its screen but will not sound. Allow alarms in the Do Not Disturb settings</string>
     <string name="issue_notifications">Notifications are off. An alarm sounds, but its Stop and Snooze buttons may not appear</string>
     <string name="issue_full_screen">The ring screen may not open by itself on a locked device</string>
+    <string name="issue_over_apps">While another app is open, a ring shows only a small notification. To see the ring screen, choose WakeMesh in the settings list and let it appear on top</string>
     <string name="issue_open_settings">Open settings</string>
     <string name="auth_title">Alarms on this device</string>
     <string name="auth_subtitle">Confirm that it is you</string>

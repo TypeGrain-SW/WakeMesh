@@ -45,10 +45,13 @@ internal class AndroidPlatform(private val context: Context) {
         // The ring screen stays above the lock screen when the user only turns the display off.
         if (!power.isInteractive) return RingReach.LEAVE
         if (isOwnScreenInFront()) return RingReach.OWN_SCREEN
-        if (!keyguard.isKeyguardLocked) return RingReach.OTHER_APP
-        // A call may have its own screen above the lock screen.
-        val mayOpen = sound.mode == AudioManager.MODE_NORMAL && canOpenFullScreen()
-        return if (mayOpen) RingReach.LOCK_SCREEN else RingReach.LEAVE
+        // Never over a call, which has a screen of its own.
+        val isInCall = sound.mode != AudioManager.MODE_NORMAL
+        return when {
+            keyguard.isKeyguardLocked -> if (!isInCall && canOpenFullScreen()) RingReach.LOCK_SCREEN else RingReach.LEAVE
+            !isInCall && Settings.canDrawOverlays(context) -> RingReach.OVER_APP
+            else -> RingReach.OTHER_APP
+        }
     }
 
     private fun canOpenFullScreen(): Boolean =
@@ -67,6 +70,7 @@ internal class AndroidPlatform(private val context: Context) {
             exactAlarms = alarms.canScheduleExactAlarms(),
             notifications = notifications.areNotificationsEnabled(),
             fullScreen = canOpenFullScreen(),
+            overApps = Settings.canDrawOverlays(context),
             audible = !notifications.mutesAlarms(),
             batteryPercent = battery?.let(::percent),
             externalPower = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
