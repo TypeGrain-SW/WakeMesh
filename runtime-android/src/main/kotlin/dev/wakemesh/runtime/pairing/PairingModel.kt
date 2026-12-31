@@ -40,6 +40,8 @@ sealed interface PairingState {
         val model: String?,
         /** Only on the phone: a member with this identity exists and loses its place. The screen must say so. */
         val replacesMember: Boolean,
+        /** Only on the station: it leaves the group of another phone. The screen must say so. */
+        val leavesGroup: Boolean = false,
         /** The owner has agreed here and now has to agree on the other device. */
         val isConfirmed: Boolean = false,
     ) : PairingState
@@ -100,6 +102,9 @@ interface PairingHost {
      * Keys of this node. Blocks.
      *
      * @param mayReplace the node is alone, so lost keys cost nothing. A member never gets new keys silently.
+     * @throws dev.wakemesh.runtime.storage.StorageException
+     * @throws java.security.GeneralSecurityException
+     * @throws java.security.ProviderException
      */
     fun keys(mayReplace: Boolean): NodeKeys
 

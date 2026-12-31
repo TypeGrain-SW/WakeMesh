@@ -85,6 +85,17 @@ class PairingManager(
         attempt?.confirm()
     }
 
+    /** The owner has compared the screens and says no. The other device hears it. */
+    @Synchronized
+    fun decline() {
+        val comparing = mutableState.value as? PairingState.Comparing ?: return
+        val declined = attempt
+        attempt = null
+        mutableState.value = PairingState.Idle
+        // After the confirmation the connection is busy with the exchange, so only hanging up is safe.
+        if (comparing.isConfirmed) declined?.stop() else declined?.decline()
+    }
+
     /** Also closes the result of the last attempt. A composition that is already being saved stays in force. */
     @Synchronized
     fun cancel() {
@@ -115,6 +126,9 @@ class PairingManager(
         protected abstract suspend fun run()
 
         abstract fun confirm()
+
+        /** Tells the other device and stops. Must not block. */
+        abstract fun decline()
 
         /** Must not block: a screen calls it. */
         open fun stop() {
@@ -156,10 +170,20 @@ class PairingManager(
             stop()
         }
 
+        /** The last moment for [cancel]: a composition that nobody waits for must not be saved. */
+        protected fun save(composition: VerifiedMembership) {
+            val isWanted = synchronized(this@PairingManager) { attempt === this }
+            check(isWanted) { "the pairing was cancelled" }
+            runBlocking { host.changeGroup(composition, composition.nextTrust) }
+        }
+
         protected fun NodeKeys.identity(node: NodeGroup) = NodeIdentity(node.deviceId, tlsPublicKey, signKey, hpke.publicKey)
     }
 
     private inner class StationAttempt(private val withCode: Boolean) : Attempt(), PairingListenerEvents {
+        @Volatile
+        private var pairing: StationPairing? = null
+
         @Volatile
         private var listener: PairingListener? = null
 
@@ -173,12 +197,18 @@ class PairingManager(
         @Volatile
         private var isConfirming = false
 
+        /** Owner of the group that this station would leave. */
+        @Volatile
+        private var formerOwner: String? = null
+
         override suspend fun run() {
             val node = host.nodeGroup()
             if (node.group?.trust?.ownerId == node.deviceId) throw Problem(PairingProblem.OWNS_GROUP)
             val address = host.localAddress() ?: throw Problem(PairingProblem.NO_NETWORK)
             val keys = host.keys(mayReplace = node.group == null)
             val pairing = StationPairing(keys.identity(node), host.model, withCode, host::monotonicMs)
+            this.pairing = pairing
+            formerOwner = node.group?.trust?.ownerId
             val deadlineMs = host.monotonicMs() + PairingInvitation.LIFETIME_MS
             val opened = PairingListener(address, keys.tls, pairing, this)
             listener = opened
@@ -196,7 +226,10 @@ class PairingManager(
         override fun onSession(session: StationSession) = synchronized(this@PairingManager) {
             this.session = session
             val offer = session.offer
-            val _ = show(PairingState.Comparing(session.check, offer.role, offer.rights, model = null, replacesMember = false))
+            val leaves = formerOwner != null && formerOwner != offer.ownerId
+            val _ = show(
+                PairingState.Comparing(session.check, offer.role, offer.rights, model = null, replacesMember = false, leavesGroup = leaves),
+            )
         }
 
         override fun onEnd(end: InvitationEnd) {
@@ -208,15 +241,24 @@ class PairingManager(
             val current = checkNotNull(session)
             isConfirming = true
             val _ = work {
-                val _ = current.confirm { runBlocking { host.changeGroup(it, it.nextTrust) } }
+                val _ = current.confirm(::save)
                 finish(PairingState.Done)
+            }
+        }
+
+        override fun decline() {
+            val current = checkNotNull(session)
+            val _ = scope.launch(io) {
+                current.decline()
+                stop()
             }
         }
 
         override fun stop() {
             isStopped = true
             super.stop()
-            // Takes locks of threads that may be busy with the network.
+            // At once, so that nothing is saved after the owner has left. The listener may need a moment to close.
+            pairing?.cancel()
             listener?.let { scope.launch(io) { it.close() } }
         }
     }
@@ -227,6 +269,8 @@ class PairingManager(
         private val rights: Set<MemberRight>,
     ) : Attempt() {
         private val socket = Socket()
+        @Volatile
+        private var pairing: PhonePairing? = null
         private val isAgreed = CompletableDeferred<Unit>()
 
         override suspend fun run() {
@@ -238,6 +282,7 @@ class PairingManager(
             socket.connect(InetSocketAddress(InetAddress.getByName(target.address), target.port), CONNECT_TIMEOUT_MS)
             val connection = PinnedTls(keys.tls, target.ticket?.trust ?: anyPeerWhilePairing).connect(socket)
             PhonePairing.start(connection, self, target.ticket).use { pairing ->
+                this.pairing = pairing
                 val station = pairing.station.asMember(role, rights)
                 val groupId = current?.document?.groupId ?: host.newId()
                 pairing.offer(groupId, role, rights)
@@ -257,7 +302,7 @@ class PairingManager(
                 } else {
                     owner.add(current, station, mayReplace = replaces)
                 }
-                pairing.finish(composition) { runBlocking { host.changeGroup(it, it.nextTrust) } }
+                pairing.finish(composition, ::save)
             }
             finish(PairingState.Done)
         }
@@ -271,6 +316,14 @@ class PairingManager(
 
         override fun confirm() {
             isAgreed.complete(Unit)
+        }
+
+        override fun decline() {
+            val current = checkNotNull(pairing)
+            val _ = scope.launch(io) {
+                current.decline()
+                stop()
+            }
         }
 
         override fun stop() {
