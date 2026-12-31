@@ -11,9 +11,13 @@ import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.Reply
+import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.Transition
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.protocol.MembershipTrust
+import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.receiver.CoreEntryPoint
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.EffectExecutor
@@ -31,12 +35,14 @@ import dev.wakemesh.runtime.security.StationObservations
 import dev.wakemesh.runtime.security.TokenSource
 import dev.wakemesh.runtime.security.toPublicResult
 import dev.wakemesh.runtime.storage.FileContent
+import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.LoadResult
 import dev.wakemesh.runtime.storage.LockedProjection
 import dev.wakemesh.runtime.storage.PlanProjection
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
 import dev.wakemesh.runtime.storage.StoredState
+import dev.wakemesh.runtime.storage.toHousehold
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -173,6 +179,25 @@ class NodeCore(
         }
     }
 
+    /**
+     * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
+     * in one step. The caller has already asked the owner.
+     *
+     * @throws StorageException when nothing was saved
+     * @throws IllegalArgumentException when this node is not a member or the composition is not newer
+     */
+    suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) = serial {
+        val runtime = runtime(WakeSource.SYSTEM)
+        if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
+        val state = runtime.stored.state
+        val household = membership.toHousehold()
+        require(state.self in household.members) { "this node is not a member" }
+        val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
+        require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
+        runtime.commit(transition.state, mustPersist = true, GroupRecord.of(membership, trust))
+        carryOut(runtime, transition, WakeSource.SYSTEM)
+    }
+
     private fun admit(caller: Caller, sessionId: String, command: LocalCommand, state: State): Admission =
         gate.admit(caller, sessionId, command, state, parts.settings.actionPolicy, messageId())
 
@@ -304,13 +329,18 @@ class NodeCore(
     ): Reply {
         val transition = engine.reduce(runtime.stored.state, input, parts.now())
         runtime.commit(transition.state, mustPersist)
+        carryOut(runtime, transition, source)
+        return transition.reply
+    }
+
+    /** What follows a commit. */
+    private suspend fun carryOut(runtime: NodeRuntime, transition: Transition, source: WakeSource) {
         // The ring notification reads the published token, so it must be there before the sound starts.
         publish(runtime)
         watchdog.follow(runtime.stored.state)
         runtime.projectionSaved = runtime.executor.run(transition.effects, source, Host(runtime))
         if (transition.effects.any { it is Effect.Broadcast }) workOutbox(runtime)
         publish(runtime)
-        return transition.reply
     }
 
     private suspend fun workOutbox(runtime: NodeRuntime) {

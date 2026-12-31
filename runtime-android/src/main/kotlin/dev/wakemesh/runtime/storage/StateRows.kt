@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.storage
 
+import com.google.protobuf.ByteString
 import dev.wakemesh.domain.model.AlarmRecord
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
@@ -11,6 +12,7 @@ import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.MembershipTrust
 
 /** Contents of all state tables. */
 data class StateRows(
@@ -19,6 +21,7 @@ data class StateRows(
     val occurrences: List<OccurrenceRow>,
     val inbox: List<InboxRow>,
     val effects: List<EffectRow>,
+    val membership: MembershipRow? = null,
 ) {
     /** @throws CorruptDataException when a row cannot be read; nothing is dropped silently. */
     fun toStored(): StoredState {
@@ -33,7 +36,7 @@ data class StateRows(
             presence = header.presence,
             bootId = header.bootId,
         )
-        return StoredState(state, node.sequence)
+        return StoredState(state, node.sequence, membership?.toRecord())
     }
 }
 
@@ -48,10 +51,16 @@ data class RowChanges(
     val deletedOccurrences: List<String>,
     val deletedInbox: List<InboxKey>,
     val deletedEffects: List<String>,
+    /** Null when it has not changed. */
+    val membership: MembershipRow?,
+    val deletesMembership: Boolean,
 ) {
     companion object {
-        /** Difference between two states; [previous] is null for a new node. */
-        fun between(previous: State?, next: State, sequence: Long): RowChanges {
+        /** Difference between two commits; [before] is null for a new node. */
+        fun between(before: StoredState?, after: StoredState): RowChanges {
+            val previous = before?.state
+            val next = after.state
+            val sequence = after.sequence
             val effects = changed(previous?.pendingEffects, next.pendingEffects)
             return RowChanges(
                 node = NodeRow(
@@ -68,6 +77,8 @@ data class RowChanges(
                 deletedOccurrences = removed(previous?.occurrences, next.occurrences).map { it.toString() },
                 deletedInbox = removed(previous?.inbox, next.inbox).toList(),
                 deletedEffects = removed(previous?.pendingEffects, next.pendingEffects).map { it.value },
+                membership = after.group?.takeIf { it != before?.group }?.toRow(),
+                deletesMembership = after.group == null && before?.group != null,
             )
         }
 
@@ -79,6 +90,18 @@ data class RowChanges(
         private fun <K, V> removed(previous: Map<K, V>?, next: Map<K, V>): Set<K> = previous?.keys.orEmpty() - next.keys
     }
 }
+
+private fun GroupRecord.toRow() = MembershipRow(
+    groupId = trust.groupId,
+    ownerId = trust.ownerId,
+    ownerSignKey = trust.ownerSignKey.toByteArray(),
+    message = message.toByteArray(),
+)
+
+private fun MembershipRow.toRecord() = GroupRecord(
+    MembershipTrust(groupId, ownerId, ByteString.copyFrom(ownerSignKey)),
+    ByteString.copyFrom(message),
+)
 
 private fun AlarmRecord.toRow() = AlarmRow(alarmId.value, writerId.value, revision, StateCodec.encode(this))
 

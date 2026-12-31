@@ -164,6 +164,23 @@ class ActionTest {
     }
 
     @Test
+    fun `every owner counts its own epochs`() {
+        val station = TestNode(B, FakeClock(at("2026-12-30T22:00:00")), HOUSEHOLD.copy(membershipEpoch = 7))
+        station.apply(Input.UpsertAlarm(remote(P, "plan", station.clock.utcMs, 7), workAlarm()))
+        val older = HOUSEHOLD.copy(membershipEpoch = 7, members = setOf(P, B))
+        assertEquals(Reply(ResultCode.STALE, Reason.OUTDATED), station.apply(Input.UpdateHousehold(older)).reply)
+        val newPhone = DeviceId("P2")
+        val paired = Household(newPhone, 2, setOf(newPhone, B))
+        assertEquals(ResultCode.APPLIED, station.apply(Input.UpdateHousehold(paired)).reply.code)
+        assertEquals(paired, station.state.household)
+        // The plan of the lost phone rings until the new owner replaces it.
+        station.runTo(at("2026-12-31T07:05:00"))
+        assertEquals(setOf(today), station.playing)
+        val stranger = Input.RemoteStop(remote(P, "stop", station.clock.utcMs, 7), today, 42, 0)
+        assertEquals(Reply(ResultCode.REJECTED, Reason.FORBIDDEN), station.apply(stranger).reply)
+    }
+
+    @Test
     fun `ring limit is local and a later snooze re-opens the timed out target`() {
         plan()
         node.runTo(at("2026-12-31T07:14:59"))

@@ -129,7 +129,7 @@ class CoreDevice(
                 },
                 notices = { notices += it.notice },
                 now = clock::now,
-                newId = { "id-${++ids}" },
+                newId = { "00000000-0000-4000-8000-%012d".format(++ids) },
                 zone = { ZONE },
                 facts = { facts },
                 storageNotice = { storageNotices += it },

@@ -75,21 +75,21 @@ class MemoryStore : StateStore {
 
     override suspend fun load(): LoadResult = rows?.let { LoadResult.Loaded(it.toStored()) } ?: LoadResult.Empty
 
-    override suspend fun create(state: State) = write(null, state, 1)
+    override suspend fun create(state: State) = write(null, StoredState(state, 1))
 
-    override suspend fun commit(base: StoredState, next: State): StoredState {
+    override suspend fun commit(base: StoredState, next: State, group: GroupRecord?): StoredState {
         val actual = rows?.node?.sequence
         if (actual != base.sequence) throw StaleCommitException(base.sequence, actual)
-        return write(base.state, next, base.sequence + 1)
+        return write(base, StoredState(next, base.sequence + 1, group))
     }
 
     override suspend fun countAttempt(id: dev.wakemesh.domain.model.EffectId) {
         attempts.merge(id.value, 1, Int::plus)
     }
 
-    private fun write(previous: State?, next: State, sequence: Long): StoredState {
+    private fun write(base: StoredState?, next: StoredState): StoredState {
         if (failWrites) throw StorageException("disk is full")
-        val changes = RowChanges.between(previous, next, sequence)
+        val changes = RowChanges.between(base, next)
         val old = rows
         rows = StateRows(
             node = changes.node,
@@ -99,8 +99,9 @@ class MemoryStore : StateStore {
                 it.senderId to it.messageId
             },
             effects = replace(old?.effects, changes.effects, changes.deletedEffects) { it.effectId }.sortedBy { it.position },
+            membership = changes.membership ?: old?.membership.takeUnless { changes.deletesMembership },
         )
-        return StoredState(next, sequence)
+        return next
     }
 
     private fun <T, K> replace(old: List<T>?, put: List<T>, deleted: List<K>, key: (T) -> K): List<T> {

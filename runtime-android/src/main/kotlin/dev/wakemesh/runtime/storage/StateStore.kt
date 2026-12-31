@@ -3,8 +3,8 @@ package dev.wakemesh.runtime.storage
 import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.State
 
-/** State together with the number of the commit that produced it. */
-data class StoredState(val state: State, val sequence: Long)
+/** State together with the number of the commit that produced it. [group] is null while the node is alone. */
+data class StoredState(val state: State, val sequence: Long, val group: GroupRecord? = null)
 
 sealed interface LoadResult {
     /** [damage] is set when a part of the data was lost and an older version is used. */
@@ -28,12 +28,12 @@ interface StateStore {
     suspend fun create(state: State): StoredState
 
     /**
-     * Atomically replaces [base] by [next] together with its Inbox and pending effects.
+     * Atomically replaces [base] by [next] together with its Inbox, pending effects and [group].
      *
      * @throws StaleCommitException when [base] is not the last commit.
      * @throws StorageException when nothing was saved; the effects must not run then.
      */
-    suspend fun commit(base: StoredState, next: State): StoredState
+    suspend fun commit(base: StoredState, next: State, group: GroupRecord? = base.group): StoredState
 
     /** Diagnostic counter of executions of a pending effect. */
     suspend fun countAttempt(id: EffectId)

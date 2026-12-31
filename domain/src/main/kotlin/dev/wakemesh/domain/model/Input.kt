@@ -31,7 +31,10 @@ enum class ReconcileReason(val processLost: Boolean) {
 
 /** Everything that can happen to a node. */
 sealed interface Input {
-    /** Composition already verified by the security layer. Only a greater epoch is applied. */
+    /**
+     * Composition already verified by the security layer. Of the same owner only a greater epoch is applied.
+     * Another owner means that the person at this node has paired it with another phone.
+     */
     data class UpdateHousehold(val household: Household) : Input
 
     /** For a local edit [stamps] are normally empty: the engine materializes them. */

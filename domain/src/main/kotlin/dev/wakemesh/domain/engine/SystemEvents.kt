@@ -90,8 +90,9 @@ internal fun Reduction.reconcile(processLost: Boolean, prunes: Boolean) {
 
 internal fun Reduction.updateHousehold(input: Input.UpdateHousehold): Reply {
     val current = state.household
-    if (input.household.membershipEpoch <= current.membershipEpoch) return stale(Reason.OUTDATED)
     val sameOwner = input.household.ownerId == current.ownerId
+    // Every owner counts its own epochs. The first group of a new phone may be smaller than the last one here.
+    if (sameOwner && input.household.membershipEpoch <= current.membershipEpoch) return stale(Reason.OUTDATED)
     state = state.copy(
         household = input.household,
         presence = if (sameOwner) state.presence else PresenceState(),

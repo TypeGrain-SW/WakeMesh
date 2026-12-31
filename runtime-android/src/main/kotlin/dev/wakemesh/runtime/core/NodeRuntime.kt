@@ -4,6 +4,7 @@ import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TriggerKey
 import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.LockedEvent
 import dev.wakemesh.runtime.storage.LockedJournal
 import dev.wakemesh.runtime.storage.Outbox
@@ -45,7 +46,7 @@ internal class NodeRuntime(
     var mode = mode
         private set
 
-    var stored = StoredState(current, persisted.sequence)
+    var stored = StoredState(current, persisted.sequence, persisted.group)
         private set
 
     /** False when the Direct Boot copy is older than the state. */
@@ -61,16 +62,16 @@ internal class NodeRuntime(
      * alarm must ring and a Stop must silence it even on a full disk (R4). The next successful commit
      * writes everything that is missing, and until then the node reports that it is not ready.
      */
-    suspend fun commit(next: State, mustPersist: Boolean) {
+    suspend fun commit(next: State, mustPersist: Boolean, group: GroupRecord? = persisted.group) {
         try {
-            persisted = store.commit(persisted, next)
+            persisted = store.commit(persisted, next, group)
             stored = persisted
             writeFailed = false
             clearJournal()
         } catch (e: StorageException) {
             writeFailed = true
             if (mustPersist) throw e
-            stored = StoredState(next, persisted.sequence)
+            stored = StoredState(next, persisted.sequence, persisted.group)
         }
     }
 
