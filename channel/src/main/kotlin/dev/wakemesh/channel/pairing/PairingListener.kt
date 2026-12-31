@@ -15,8 +15,12 @@ interface PairingListenerEvents {
     /** At most once: a peer took the invitation and waits for the owner. */
     fun onSession(session: StationSession)
 
-    /** Once and last, after everything is closed. */
-    fun onEnd(end: InvitationEnd)
+    /**
+     * Once and last, after everything is closed.
+     *
+     * @param failure of the peer that took the invitation, when that is what ended it
+     */
+    fun onEnd(end: InvitationEnd, failure: PairingFailure?)
 }
 
 /**
@@ -89,7 +93,7 @@ class PairingListener(
         // While a composition is being saved the pairing has not ended yet.
         while (true) {
             val stage = pairing.stage
-            if (stage is InvitationStage.Closed) return tell(isEnd = true) { events.onEnd(stage.end) }
+            if (stage is InvitationStage.Closed) return tell(isEnd = true) { events.onEnd(stage.end, pairing.failure) }
             Thread.sleep(SAVING_POLL_MS)
         }
     }

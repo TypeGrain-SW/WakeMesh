@@ -46,14 +46,17 @@ class PairingListenerTest {
     private val sessions = LinkedBlockingQueue<StationSession>()
     private val ends = CopyOnWriteArrayList<InvitationEnd>()
     private val ended = CompletableFuture<InvitationEnd>()
+    @Volatile
+    private var reason: PairingFailure? = null
     private val sockets = mutableListOf<Socket>()
     private val events = object : PairingListenerEvents {
         override fun onSession(session: StationSession) {
             sessions += session
         }
 
-        override fun onEnd(end: InvitationEnd) {
+        override fun onEnd(end: InvitationEnd, failure: PairingFailure?) {
             ends += end
+            reason = failure
             ended.complete(end)
         }
     }
@@ -151,6 +154,49 @@ class PairingListenerTest {
         assertEquals(PairingFailure.CONNECTION, assertThrows<PairingException> { onPhone.awaitAccepted() }.failure)
         assertEquals(PairingFailure.CLOSED, assertThrows<PairingException> { onStation.confirm {} }.failure)
         assertEquals(listOf(InvitationEnd.CANCELLED), ends)
+        assertNull(reason, "the owner of the station has done it")
+    }
+
+    /** Before the owner of the station has answered. */
+    @Test
+    fun `a no of the phone ends the invitation at once`() {
+        val onPhone = begin().apply { offer(GROUP, DeviceRole.BEDROOM, emptySet()) }
+        val onStation = session()
+        onPhone.decline()
+        assertEquals(InvitationEnd.CANCELLED, ended.get(3, TimeUnit.SECONDS))
+        assertEquals(PairingFailure.DECLINED, reason)
+        assertEquals(PairingFailure.DECLINED, assertThrows<PairingException> { onStation.confirm {} }.failure)
+        assertPortClosed()
+    }
+
+    @Test
+    fun `a phone that leaves ends the invitation at once`() {
+        val onPhone = begin().apply { offer(GROUP, DeviceRole.BEDROOM, emptySet()) }
+        assertNotNull(session())
+        onPhone.close()
+        assertEquals(InvitationEnd.CANCELLED, ended.get(3, TimeUnit.SECONDS))
+        assertEquals(PairingFailure.CONNECTION, reason)
+    }
+
+    @Test
+    fun `an offer that the station does not understand is named as the reason`() {
+        val onPhone = begin()
+        assertThrows<PairingException> {
+            onPhone.offer(GROUP, DeviceRole.PHONE, emptySet())
+            onPhone.awaitAccepted()
+        }
+        assertEquals(InvitationEnd.CANCELLED, ended.get(5, TimeUnit.SECONDS))
+        assertEquals(PairingFailure.INVALID, reason)
+        assertNull(sessions.poll())
+    }
+
+    @Test
+    fun `a session that expires is not a failure of the phone`() {
+        begin().apply { offer(GROUP, DeviceRole.BEDROOM, emptySet()) }
+        assertNotNull(session())
+        clock.addAndGet(PairingInvitation.LIFETIME_MS)
+        assertEquals(InvitationEnd.EXPIRED, ended.get(10, TimeUnit.SECONDS))
+        assertNull(reason)
     }
 
     @Test

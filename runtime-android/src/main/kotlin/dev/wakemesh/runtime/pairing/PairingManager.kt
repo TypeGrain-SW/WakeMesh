@@ -7,6 +7,7 @@ import dev.wakemesh.channel.pairing.InvitationEnd
 import dev.wakemesh.channel.pairing.KeyFingerprint
 import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.channel.pairing.PairingException
+import dev.wakemesh.channel.pairing.PairingFailure
 import dev.wakemesh.channel.pairing.PairingInvitation
 import dev.wakemesh.channel.pairing.PairingListener
 import dev.wakemesh.channel.pairing.PairingListenerEvents
@@ -85,10 +86,7 @@ class PairingManager(
         attempt?.confirm()
     }
 
-    /**
-     * The owner has compared the screens and says no. The phone hears it at once. A station notices it only when
-     * its owner answers, and may then see a lost connection.
-     */
+    /** The owner has compared the screens and says no. The other device hears it at once. */
     @Synchronized
     fun decline() {
         val comparing = mutableState.value as? PairingState.Comparing ?: return
@@ -236,9 +234,11 @@ class PairingManager(
             )
         }
 
-        override fun onEnd(end: InvitationEnd) {
+        override fun onEnd(end: InvitationEnd, failure: PairingFailure?) {
             if (isConfirming) return
-            finish(PairingState.Failed(if (end == InvitationEnd.EXPIRED) PairingProblem.EXPIRED else PairingProblem.CONNECTION))
+            val problem = failure?.toProblem()
+                ?: if (end == InvitationEnd.EXPIRED) PairingProblem.EXPIRED else PairingProblem.CONNECTION
+            finish(PairingState.Failed(problem))
         }
 
         override fun confirm() {
