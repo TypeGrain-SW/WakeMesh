@@ -192,7 +192,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         }
     }
 
-    /** R6: only valid data about the owner's exit may silence a target. */
+    /** R6: only the presence rule of the target and what is known about the owner may silence it. */
     private fun suppression(node: SimNode, before: State, after: State) {
         if (before.occurrences === after.occurrences) return
         plan(node).openMoved(node.clock.utcMs, world.loop.now)
@@ -201,9 +201,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
             if (occurrence.phase != Phase.SUPPRESSED || was?.phase == Phase.SUPPRESSED && was.generation == occurrence.generation) continue
             val plan = plan(node)
             val ring = plan.nextRing(id, node.clock.utcMs, world.loop.now) ?: continue
-            if (!ExpectedPlan.mustBeSilent(ring.target, plan.isAway(node.clock.utcMs))) {
-                fail("R6", node, "${name(id)} was silenced without a confirmed Away")
-            }
+            val status = plan.status(node.clock.utcMs)
+            if (ring.mustRing(status)) fail("R6", node, "${name(id)} was silenced, but must ring by ${ring.target.presence} at $status")
             // The old sound ends in this very step, and the new time is silent at once.
             if (ring !== plan.rings[id] || ring.isAudible) suppressedNext += node.station to id else ring.suppressed = true
         }
@@ -240,7 +239,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
             ring.isFromEarlierBoot(node.clock.bootId, utc) -> Unit
             lag < -ExpectedPlan.TOLERANCE_MS -> fail("R3", node, "${name(id)} rings ${-lag} ms before its time")
             ring.isTooLate(node.clock.sample()) && !ring.wasReachedInTime(world.loop.now) -> fail("R3", node, "${name(id)} rings $lag ms late")
-            ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> fail("R6", node, "${name(id)} rings at home although the owner is away")
+            !ring.mustRing(plan.status(utc)) ->
+                fail("R6", node, "${name(id)} rings, but must be silent by ${ring.target.presence} at ${plan.status(utc)}")
         }
         if (!resumed) {
             ring.soundUtcMs = utc

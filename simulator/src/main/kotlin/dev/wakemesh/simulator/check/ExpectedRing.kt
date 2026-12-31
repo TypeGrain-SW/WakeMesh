@@ -2,7 +2,9 @@ package dev.wakemesh.simulator.check
 
 import dev.wakemesh.domain.model.AlarmTarget
 import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.PresenceStatus
 import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.domain.model.UnknownPolicy
 
 /**
  * When one node must ring for one occurrence, as follows from the messages it has accepted.
@@ -17,6 +19,7 @@ class ExpectedRing(
     var since: Long,
     var revision: Long,
     var moved: Long,
+    var unknownPolicy: UnknownPolicy,
 ) {
     /** When the current snooze was accepted, by the clocks of the node. */
     private var snoozedAt: TimeSample? = null
@@ -64,6 +67,8 @@ class ExpectedRing(
 
     /** Also between a process loss and the return of the sound. */
     val isAudible: Boolean get() = sounding || cut && !stopped
+
+    fun mustRing(status: PresenceStatus): Boolean = ExpectedPlan.mustRing(target.presence, unknownPolicy, status)
 
     /** The node has stored the decision to ring. A resumed sound is not a new one. */
     fun reach(bootId: String, utcMs: Long, now: Long) {

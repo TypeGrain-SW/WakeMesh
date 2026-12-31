@@ -1,0 +1,60 @@
+package dev.wakemesh.simulator.check
+
+import dev.wakemesh.domain.engine.Engine
+import dev.wakemesh.domain.engine.WakeEngine
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.PresenceRule
+import dev.wakemesh.domain.model.PresenceRule.ALWAYS
+import dev.wakemesh.domain.model.PresenceRule.AWAY_ONLY
+import dev.wakemesh.domain.model.PresenceRule.HOME_ONLY
+import dev.wakemesh.domain.model.PresenceStatus
+import dev.wakemesh.domain.model.PresenceStatus.AWAY_CONFIRMED
+import dev.wakemesh.domain.model.PresenceStatus.HOME_CONFIRMED
+import dev.wakemesh.domain.model.PresenceStatus.HOME_PROBABLE
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.domain.model.Transition
+import dev.wakemesh.domain.model.UnknownPolicy
+import dev.wakemesh.simulator.net.Station
+import dev.wakemesh.simulator.scenario.AcceptanceScenarios
+import dev.wakemesh.simulator.scenario.ScenarioRunner
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** The checker must notice engines that are wrong on purpose. */
+class InvariantCheckerTest {
+    private val engine = WakeEngine()
+
+    private fun brokenEngine(step: (State, Input, TimeSample) -> Transition) = object : Engine {
+        override fun reduce(state: State, input: Input, now: TimeSample): Transition = step(state, input, now)
+    }
+
+    private fun violations(scenario: String, broken: Engine): List<Violation> =
+        ScenarioRunner(AcceptanceScenarios.all.first { it.name == scenario }, seed = 42, broken).run().violations
+
+    @Test
+    fun `the presence table is the one of the RFC`() {
+        val decided = mapOf(
+            (HOME_ONLY to HOME_CONFIRMED) to true, (HOME_ONLY to HOME_PROBABLE) to true, (HOME_ONLY to AWAY_CONFIRMED) to false,
+            (AWAY_ONLY to AWAY_CONFIRMED) to true, (AWAY_ONLY to HOME_CONFIRMED) to false,
+        )
+        for (rule in PresenceRule.entries) for (status in PresenceStatus.entries) for (policy in UnknownPolicy.entries) {
+            val expected = rule == ALWAYS || decided[rule to status] ?: (policy == UnknownPolicy.RING)
+            assertEquals(expected, ExpectedPlan.mustRing(rule, policy, status), "$rule $status $policy")
+        }
+    }
+
+    @Test
+    fun `a ring instead of the required silence is noticed`() {
+        val deafToPresence = brokenEngine { state, input, now ->
+            val targets = (input as? Input.UpsertAlarm)?.spec?.targets?.map { it.copy(presence = ALWAYS) }
+            val changed = if (targets != null && state.self == Station.B.id) input.copy(spec = input.spec.copy(targets = targets)) else input
+            engine.reduce(state, changed, now)
+        }
+        for (scenario in listOf("away-only-at-home", "silent-when-unknown", "t12-confirmed-exit")) {
+            val found = violations(scenario, deafToPresence)
+            assertTrue(found.any { it.rule == "R6" && it.node == "B" && "must be silent" in it.text }, "$scenario: $found")
+        }
+    }
+}

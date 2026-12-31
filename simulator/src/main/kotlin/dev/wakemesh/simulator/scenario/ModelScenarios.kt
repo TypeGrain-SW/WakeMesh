@@ -1,7 +1,12 @@
 package dev.wakemesh.simulator.scenario
 
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.PresenceRule
+import dev.wakemesh.domain.model.PresenceSource
+import dev.wakemesh.domain.model.PresenceStatus
+import dev.wakemesh.domain.model.UnknownPolicy
 import dev.wakemesh.simulator.net.Station.B
+import dev.wakemesh.simulator.net.Station.O
 import dev.wakemesh.simulator.net.Station.P
 import dev.wakemesh.simulator.scenario.Step.*
 
@@ -21,5 +26,27 @@ object ModelScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(falseRingStopped)
+    private val awayOnly = Scenario(
+        "away-only-at-home", "R6", evening(), "${NEXT}T09:00:00",
+        steps = steps {
+            at(PLAN, SetAlarm(42, "07:00", homePresence = PresenceRule.AWAY_ONLY))
+            at("${TODAY}T06:00:00", Presence(PresenceStatus.HOME_CONFIRMED, PresenceSource.MANUAL, seq = 1, hours = 3))
+            at("${TODAY}T07:06:00", ExpectRings(P, TODAY, listOf("${TODAY}T07:00:00")), ExpectPhase(B, TODAY, Phase.SUPPRESSED), ExpectPhase(O, TODAY, Phase.SUPPRESSED))
+            // The manual mode is over: nothing is known, so the targets ring.
+            at("${NEXT}T07:05:10", ExpectRings(B, NEXT, listOf("${NEXT}T07:00:00")), ExpectRings(O, NEXT, listOf("${NEXT}T07:05:00")))
+        },
+    )
+
+    private val silentWhenUnknown = Scenario(
+        "silent-when-unknown", "R6", evening(), "${NEXT}T09:00:00",
+        steps = steps {
+            at(PLAN, SetAlarm(42, "07:00", homePresence = PresenceRule.HOME_ONLY, unknownPolicy = UnknownPolicy.SILENT))
+            at("${TODAY}T07:06:00", ExpectPhase(B, TODAY, Phase.SUPPRESSED), ExpectPhase(O, TODAY, Phase.SUPPRESSED))
+            // A lost phone was last seen at home, which is enough to ring.
+            at("${NEXT}T05:00:00", Presence(PresenceStatus.HOME_CONFIRMED, PresenceSource.AUTOMATIC, seq = 1, hours = 1))
+            at("${NEXT}T07:05:10", ExpectRings(B, NEXT, listOf("${NEXT}T07:00:00")), ExpectRings(O, NEXT, listOf("${NEXT}T07:05:00")))
+        },
+    )
+
+    val all: List<Scenario> = listOf(falseRingStopped, awayOnly, silentWhenUnknown)
 }

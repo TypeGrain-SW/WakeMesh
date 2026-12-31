@@ -10,6 +10,7 @@ import dev.wakemesh.domain.model.PresenceReport
 import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.PresenceSource
 import dev.wakemesh.domain.model.PresenceStatus
+import dev.wakemesh.domain.model.UnknownPolicy
 import dev.wakemesh.protocol.Kind
 import dev.wakemesh.simulator.ClockError
 import dev.wakemesh.simulator.World
@@ -32,6 +33,9 @@ import java.util.Locale
  */
 class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced: Boolean = false) {
     private val random = SimRandom(seed).fork("plan")
+
+    /** Rarer presence rules, apart from the other choices of the night. */
+    private val rules = SimRandom(seed).fork("rules")
     private val trace = Trace(traced)
     private val world = World(settings(), seed, trace, engine)
     private val checker = InvariantChecker(world)
@@ -131,8 +135,10 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
     }
 
     private fun edit(alarm: Int, time: String) = asOwner { origin ->
-        val presence = if (random.chance(50)) PresenceRule.HOME_ONLY else PresenceRule.ALWAYS
-        Input.UpsertAlarm(origin, alarmSpec(Step.SetAlarm(nextRevision(alarm), time, homePresence = presence, alarm = alarm)))
+        val usual = if (random.chance(50)) PresenceRule.HOME_ONLY else PresenceRule.ALWAYS
+        val presence = if (rules.chance(20)) PresenceRule.AWAY_ONLY else usual
+        val unknown = if (rules.chance(20)) UnknownPolicy.SILENT else UnknownPolicy.RING
+        Input.UpsertAlarm(origin, alarmSpec(Step.SetAlarm(nextRevision(alarm), time, homePresence = presence, unknownPolicy = unknown, alarm = alarm)))
     }
 
     private fun delete(alarm: Int) = asOwner { Input.DeleteAlarm(it, World.alarmId(alarm), nextRevision(alarm)) }

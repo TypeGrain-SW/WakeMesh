@@ -13,6 +13,7 @@ import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.PresenceSource
 import dev.wakemesh.domain.model.PresenceStatus
 import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.domain.model.UnknownPolicy
 import java.time.Instant
 import java.time.LocalDate
 
@@ -38,6 +39,8 @@ class ExpectedPlan(private val self: DeviceId) {
          */
         val late: Map<LocalDate, Long> = emptyMap(),
     ) {
+        val policy: UnknownPolicy get() = spec?.unknownPolicy ?: UnknownPolicy.RING
+
         fun base(date: LocalDate): Long? = bases[date] ?: late[date]
     }
 
@@ -129,11 +132,16 @@ class ExpectedPlan(private val self: DeviceId) {
         presence[source] = report.copy(observedUtcMs = observed, validUntilUtcMs = until)
     }
 
-    /** True only when valid data say that the owner has left. */
-    fun isAway(utcMs: Long): Boolean {
-        val valid = { source: PresenceSource -> presence[source]?.takeIf { utcMs < it.validUntilUtcMs } }
-        val automatic = valid(PresenceSource.AUTOMATIC)?.takeIf { it.observedUtcMs <= utcMs + TOLERANCE_MS }
-        return (valid(PresenceSource.MANUAL) ?: automatic)?.status == PresenceStatus.AWAY_CONFIRMED
+    /** RFC section 11: a valid manual mode wins, an outdated contact at home still makes home probable. */
+    fun status(utcMs: Long): PresenceStatus {
+        presence[PresenceSource.MANUAL]?.takeIf { utcMs < it.validUntilUtcMs }?.let { return it.status }
+        val last = presence[PresenceSource.AUTOMATIC] ?: return PresenceStatus.UNKNOWN
+        val isFresh = utcMs < last.validUntilUtcMs && last.observedUtcMs <= utcMs + TOLERANCE_MS
+        return when {
+            isFresh -> last.status
+            last.status == PresenceStatus.HOME_CONFIRMED || last.status == PresenceStatus.HOME_PROBABLE -> PresenceStatus.HOME_PROBABLE
+            else -> PresenceStatus.UNKNOWN
+        }
     }
 
     /**
@@ -190,6 +198,7 @@ class ExpectedPlan(private val self: DeviceId) {
             if (wanted[date] == ring.baseUtcMs && ring.target == target) {
                 ring.revision = alarm.revision
                 ring.moved = alarm.moved
+                ring.unknownPolicy = alarm.policy
                 continue
             }
             // A change after the start of a date does not cancel it on a node with a slower clock.
@@ -203,7 +212,7 @@ class ExpectedPlan(private val self: DeviceId) {
     }
 
     private fun newRing(alarm: Alarm, id: OccurrenceId, base: Long, target: AlarmTarget, now: Long): ExpectedRing {
-        val ring = ExpectedRing(id, base, target, now, alarm.revision, alarm.moved)
+        val ring = ExpectedRing(id, base, target, now, alarm.revision, alarm.moved, alarm.policy)
         ring.stopped = stops[id]?.let { it.revision >= alarm.moved || base <= it.baseUtcMs } == true
         snoozes[id]?.takeIf { it.revision >= alarm.moved }?.let { ring.postpone(it.round, it.resumeUtcMs, it.sample, now) }
         return ring
@@ -306,6 +315,17 @@ class ExpectedPlan(private val self: DeviceId) {
         private const val WINDOW_MS = 2 * 60 * 60_000L
         private const val AUTO_PRESENCE_MS = 12 * 60 * 60_000L
 
-        fun mustBeSilent(target: AlarmTarget, away: Boolean) = target.presence == PresenceRule.HOME_ONLY && away
+        /** The whole table of RFC section 11. Only a confirmed status decides against the rule of the target. */
+        fun mustRing(rule: PresenceRule, unknownPolicy: UnknownPolicy, status: PresenceStatus): Boolean {
+            val opposite = if (rule == PresenceRule.HOME_ONLY) PresenceStatus.AWAY_CONFIRMED else PresenceStatus.HOME_CONFIRMED
+            val fitting = if (rule == PresenceRule.HOME_ONLY) HOME else setOf(PresenceStatus.AWAY_CONFIRMED)
+            return when {
+                rule == PresenceRule.ALWAYS || status in fitting -> true
+                status == opposite -> false
+                else -> unknownPolicy == UnknownPolicy.RING
+            }
+        }
+
+        private val HOME = setOf(PresenceStatus.HOME_CONFIRMED, PresenceStatus.HOME_PROBABLE)
     }
 }
