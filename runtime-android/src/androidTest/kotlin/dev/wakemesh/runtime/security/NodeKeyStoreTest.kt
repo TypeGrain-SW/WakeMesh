@@ -92,7 +92,7 @@ class NodeKeyStoreTest {
         val header = EnvelopeHeader(GROUP, PHONE, STATION, "40000000-0000-4000-8000-000000000001", 1, NOW, NOW + 60_000)
         val sealed = FrameSealer(PHONE, phone.signer, WireCodec()).seal(header, payload, members) as SealResult.Sealed
         val opened = FrameOpener(STATION, station.hpke, WireCodec()).open(sealed.frame, members, NOW)
-        assertEquals(payload, (opened as OpenResult.Opened).message.payload)
+        assertEquals(payload, (opened as OpenResult.Accepted).message.payload)
     }
 
     @Test

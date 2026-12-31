@@ -38,7 +38,7 @@ class WrappedKeysTest {
         val restored = HpkeKeys.unwrap(stored, wrapper, binding)
         assertEquals(office.hpke.publicKey, restored.publicKey)
         val opened = FrameOpener(office.id, restored, WireCodec()).open(seal().frame(), composition(), NOW)
-        assertInstanceOf(OpenResult.Opened::class.java, opened)
+        assertInstanceOf(OpenResult.Accepted::class.java, opened)
     }
 
     @Test
