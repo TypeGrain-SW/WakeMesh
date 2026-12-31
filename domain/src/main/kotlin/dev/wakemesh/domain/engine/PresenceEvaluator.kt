@@ -10,11 +10,11 @@ import dev.wakemesh.domain.model.UnknownPolicy
 object PresenceEvaluator {
     fun evaluate(presence: PresenceState, nowUtcMs: Long): PresenceStatus {
         presence.manual?.takeIf { it.isValid(nowUtcMs) }?.let { return it.status }
-        val contact = presence.localContact?.takeIf { it.isValid(nowUtcMs) }
+        val contact = presence.localContact?.takeIf { it.isFresh(nowUtcMs) }
         val last = presence.automatic
         return when {
             last == null -> if (contact != null) PresenceStatus.HOME_CONFIRMED else PresenceStatus.UNKNOWN
-            last.isValid(nowUtcMs) -> resolveFresh(last, contact)
+            last.isFresh(nowUtcMs) -> resolveFresh(last, contact)
             contact != null -> PresenceStatus.HOME_CONFIRMED
             last.status in HOME -> PresenceStatus.HOME_PROBABLE
             else -> PresenceStatus.UNKNOWN
@@ -46,6 +46,10 @@ object PresenceEvaluator {
     }
 
     private fun PresenceReport.isValid(nowUtcMs: Long) = nowUtcMs < validUntilUtcMs
+
+    /** An automatic report from the future was made under a wrong clock and would live too long. */
+    private fun PresenceReport.isFresh(nowUtcMs: Long) =
+        isValid(nowUtcMs) && observedUtcMs <= nowUtcMs + Limits.SKEW_MS
 
     private val HOME = setOf(PresenceStatus.HOME_CONFIRMED, PresenceStatus.HOME_PROBABLE)
 }

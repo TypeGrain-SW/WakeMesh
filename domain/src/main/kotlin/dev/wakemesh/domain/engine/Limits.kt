@@ -3,6 +3,9 @@ package dev.wakemesh.domain.engine
 /** Initial project parameters of the RFC. They are to be measured, not proven values. */
 object Limits {
     const val HORIZON_DAYS = 14
+
+    /** The same limit as in WM/1. */
+    const val MAX_STAMPS = 32
     const val MAX_SNOOZE_ROUND = 3
     const val MAX_SNOOZE_MS = 15 * 60_000L
 

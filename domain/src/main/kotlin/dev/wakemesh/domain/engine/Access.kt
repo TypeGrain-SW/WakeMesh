@@ -67,4 +67,5 @@ internal fun Reduction.mayReplace(origin: Origin, record: AlarmRecord?): Boolean
 
 /** Stop and Snooze are allowed to stored targets, controllers and the owner. */
 internal fun Reduction.mayControl(sender: DeviceId, occurrence: Occurrence): Boolean =
-    sender in occurrence.targets || sender in state.household.controllers || sender == state.household.ownerId
+    // A target added by an edit rings on the same date while older occurrences keep their first targets.
+    sender in occurrence.targets || state.alarms[occurrence.id.alarmId]?.spec?.target(sender) != null || sender in state.household.controllers || sender == state.household.ownerId

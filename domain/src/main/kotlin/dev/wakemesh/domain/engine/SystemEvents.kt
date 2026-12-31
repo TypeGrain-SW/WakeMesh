@@ -72,10 +72,10 @@ internal fun Reduction.effectCompleted(input: Input.EffectCompleted): Reply {
 }
 
 /** Rebuilds everything that a reboot, a process loss or a clock change may have broken. */
-internal fun Reduction.reconcile(processLost: Boolean) {
+internal fun Reduction.reconcile(processLost: Boolean, prunes: Boolean) {
     replayPending()
-    state.alarms.values.toList().forEach(::materialize)
-    for (occurrence in state.occurrences.values.toList()) {
+    orderedAlarms().forEach(::materialize)
+    for (occurrence in orderedOccurrences()) {
         val ringing = occurrence.ringing
         when {
             ringing != null && ringElapsedMs(ringing.started) >= Limits.RING_MS ->
@@ -84,7 +84,8 @@ internal fun Reduction.reconcile(processLost: Boolean) {
             occurrence.isWaiting && localPlan(occurrence)?.armState != ArmState.IDLE -> settle(release(occurrence))
         }
     }
-    prune()
+    // After a clock change the time may be wrong, and forgotten outcomes would ring again.
+    if (prunes) prune()
 }
 
 internal fun Reduction.updateHousehold(input: Input.UpdateHousehold): Reply {

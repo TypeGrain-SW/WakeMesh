@@ -8,6 +8,7 @@ import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
@@ -32,7 +33,9 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
     val labels = stamps.associate { it.date to it.baseUtcMs }
     val record = if (existing != null && existing.revision == spec.revision) {
         if (labels.any { (date, utc) -> (existing.stamps[date] ?: utc) != utc }) return conflict(input.origin, spec.revision)
-        existing.copy(stamps = existing.stamps + labels)
+        // A repeated plan may carry a skip whose own message was lost. A known newer mark wins.
+        val repeated = stamps.filter { it.skipped }.associate { it.date to SkipMark(spec.revision, true) }
+        existing.copy(stamps = existing.stamps + labels, skips = repeated + existing.skips)
     } else {
         AlarmRecord(
             alarmId = spec.alarmId,
@@ -40,8 +43,10 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
             revision = spec.revision,
             spec = spec,
             stamps = labels,
-            skips = mergedSkips(spec.revision, existing, stamps),
+            skips = mergedSkips(spec.revision, existing, stamps, local),
             effectiveFromUtcMs = labels.values.minOrNull() ?: acceptedFrom(input.origin),
+            authoredUtcMs = authoredAt(input.origin),
+            lastGeneration = existing?.lastGeneration ?: 0,
         )
     }
     put(record)
@@ -84,10 +89,17 @@ internal fun Reduction.skip(input: Input.SkipOccurrence): Reply {
     if (mark != null && input.revision == mark.revision) {
         return if (mark.skipped == input.skip) APPLIED else conflict(input.origin, input.revision)
     }
-    if (!AlarmCalendar.isScheduled(spec, id.date)) return rejected(Reason.INVALID_PLAN)
+    if (!AlarmCalendar.isScheduled(spec, id.date)) {
+        // The skip may have overtaken the plan that adds this date.
+        return if (local) rejected(Reason.INVALID_PLAN) else failed(Reason.UNKNOWN_PLAN)
+    }
     val base = record.stamps[id.date] ?: AlarmCalendar.baseUtcMs(spec, id.date)
     // Only a future date may be skipped: a late Skip never silences a started occurrence.
-    if (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true) return rejected(Reason.INVALID_STATE)
+    if (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true) {
+        // Sent in time by the author's clock: either ours is fast or the message is late. Not a final answer.
+        val sentInTime = input.origin is Origin.Remote && input.origin.sentUtcMs < base
+        return if (sentInTime) failed(Reason.CLOCK_SKEW) else rejected(Reason.INVALID_STATE)
+    }
 
     val updated = record.copy(skips = record.skips + (id.date to SkipMark(input.revision, input.skip)))
     put(updated)
@@ -118,12 +130,27 @@ private fun Reduction.conflict(origin: Origin, revision: Long): Reply {
     return rejected(Reason.REVISION_CONFLICT)
 }
 
+/**
+ * Labels of the author. A date that has already started keeps its outcome and gets no label, so other
+ * nodes do not ring again today. Every future skip is repeated: only an explicit command cancels it.
+ */
 private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): List<OccurrenceStamp> {
-    if (!spec.enabled) return emptyList()
     val skipped = { date: LocalDate -> existing?.isSkipped(date) == true }
-    val horizon = AlarmCalendar.materialize(spec, now.utcMs + 1, Limits.HORIZON_DAYS)
-    val next = AlarmCalendar.next(spec, now.utcMs, skipped)
-    return (horizon + listOfNotNull(next)).distinct().map { OccurrenceStamp(it.date, it.baseUtcMs, skipped(it.date)) }
+    val started = { date: LocalDate -> state.occurrences[OccurrenceId(spec.alarmId, date)]?.isStarted(now.utcMs) == true }
+    val planned = if (spec.enabled) {
+        val horizon = AlarmCalendar.materialize(spec, now.utcMs + 1, Limits.HORIZON_DAYS)
+        val next = AlarmCalendar.next(spec, now.utcMs) { skipped(it) || started(it) }
+        (horizon + listOfNotNull(next)).distinct().filterNot { started(it.date) }
+            .map { OccurrenceStamp(it.date, it.baseUtcMs, skipped(it.date)) }
+    } else {
+        emptyList()
+    }
+    val labelled = planned.map { it.date }.toSet()
+    val otherSkips = existing?.skips.orEmpty().filterValues { it.skipped }.keys.sorted()
+        .filter { it !in labelled && !started(it) && AlarmCalendar.isScheduled(spec, it) }
+        .map { OccurrenceStamp(it, AlarmCalendar.baseUtcMs(spec, it), skipped = true) }
+        .filter { it.baseUtcMs > now.utcMs }
+    return planned + otherSkips.take(Limits.MAX_STAMPS - planned.size)
 }
 
 private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
@@ -132,19 +159,27 @@ private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
             abs(it.baseUtcMs - AlarmCalendar.baseUtcMs(spec, it.date)) <= Limits.MAX_STAMP_SHIFT_MS
     }
 
-/** A full plan replaces older skips with its own; newer Skip messages survive. */
+/**
+ * A full plan replaces older skips with its own; newer Skip messages survive. The author also keeps
+ * skips that the plan cannot carry now, for example on a weekday that was switched off.
+ */
 private fun mergedSkips(
     revision: Long,
     existing: AlarmRecord?,
     stamps: List<OccurrenceStamp>,
+    local: Boolean,
 ): Map<LocalDate, SkipMark> {
     val own = stamps.filter { it.skipped }.associate { it.date to SkipMark(revision, true) }
-    return own + existing?.skips.orEmpty().filterValues { it.revision > revision }
+    val known = existing?.skips.orEmpty()
+    val kept = if (local) known.filterValues { it.skipped } else emptyMap()
+    return kept + own + known.filterValues { it.revision > revision }
 }
 
 /** Without labels a delayed plan still covers the time since it was sent. */
 private fun Reduction.acceptedFrom(origin: Origin): Long =
     if (origin is Origin.Remote) minOf(origin.sentUtcMs, now.utcMs) else now.utcMs
+
+private fun Reduction.authoredAt(origin: Origin): Long = if (origin is Origin.Remote) origin.sentUtcMs else now.utcMs
 
 private fun targetsOf(record: AlarmRecord?): Set<DeviceId> =
     record?.spec?.targets?.map { it.deviceId }?.toSet().orEmpty()
