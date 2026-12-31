@@ -14,6 +14,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildFeatures { aidl = true }
     sourceSets {
         // MigrationTestHelper reads the exported schemas from the test assets.
         getByName("androidTest").assets.directories.add("$projectDir/schemas")

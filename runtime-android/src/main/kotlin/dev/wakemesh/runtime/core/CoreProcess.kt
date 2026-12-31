@@ -1,0 +1,151 @@
+package dev.wakemesh.runtime.core
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.runtime.audio.AlarmAudioController
+import dev.wakemesh.runtime.audio.AlarmAudioFactory
+import dev.wakemesh.runtime.audio.DefaultRingNotification
+import dev.wakemesh.runtime.audio.PlaybackOutput
+import dev.wakemesh.runtime.audio.RingNotificationFactory
+import dev.wakemesh.runtime.core.ipc.CoreBinder
+import dev.wakemesh.runtime.receiver.UserUnlockedReceiver
+import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
+import dev.wakemesh.runtime.scheduling.SystemAlarmClock
+import dev.wakemesh.runtime.security.SecureTokenSource
+import dev.wakemesh.runtime.storage.DatabaseFactory
+import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.RoomOutbox
+import dev.wakemesh.runtime.storage.RoomStateStore
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** Screens of the application, given by it because this module has no UI. */
+class CoreScreens(
+    /** Public ring screen above the keyguard. */
+    val ring: () -> PendingIntent?,
+    /** Opened from the system view of the next alarm. */
+    val home: () -> PendingIntent?,
+)
+
+/** Object graph of the `:core` process. Create it once, only there. */
+class CoreProcess(private val context: Context, screens: CoreScreens, output: PlaybackOutput) {
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            // Messages may contain private values, so only the type is logged.
+            Log.e(TAG, "Core work failed: ${error.javaClass.name}")
+        },
+    )
+    private val platform = AndroidPlatform(context)
+    private val actions = RingActions(context)
+
+    val audio: AlarmAudioController = AlarmAudioFactory.create(context, scope, output) { core }
+
+    val ringNotification: RingNotificationFactory = DefaultRingNotification(
+        fullScreen = screens.ring,
+        actions = { hub.core.publicState.value?.station?.ringing?.let(actions::of).orEmpty() },
+    )
+
+    val hub: ClientHub = ClientHub(
+        ownUid = Process.myUid(),
+        clock = SystemClock::elapsedRealtime,
+        tokens = SecureTokenSource(),
+        scope = scope,
+        parts = CoreParts(
+            isUnlocked = platform::isUnlocked,
+            directBoot = DirectBootStorage.open(context),
+            openMain = {
+                val database = DatabaseFactory.open(context)
+                MainStorage(RoomStateStore(database), RoomOutbox(database))
+            },
+            scheduler = AlarmClockScheduler(SystemAlarmClock(context, screens.home)),
+            audio = audio,
+            notices = NoticeNotifier(context),
+            now = platform::now,
+            newId = { UUID.randomUUID().toString() },
+            zone = ZoneId::systemDefault,
+            facts = platform::facts,
+            log = { Log.w(TAG, it) },
+        ),
+    )
+    val core: NodeCore get() = hub.core
+    val binder: CoreBinder = CoreBinder(hub)
+
+    /** Buttons of the notification act as one more public client of this process. */
+    private val notificationClient = hub.openPublic(Process.myUid()) {}
+
+    fun start() {
+        watchSystem()
+        if (platform.isUnlocked()) ReconcileJobService.schedule(context)
+        keepRingNotificationCurrent()
+        core.start()
+    }
+
+    internal suspend fun onNotificationAction(token: String, action: PublicAction) {
+        notificationClient.act(Process.myUid(), token, action)
+    }
+
+    private fun watchSystem() {
+        if (!platform.isUnlocked()) UserUnlockedReceiver.register(context)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_USER_UNLOCKED)
+        }
+        context.registerReceiver(SystemWatcher(), filter, Context.RECEIVER_NOT_EXPORTED)
+    }
+
+    /** The first of two rings may be stopped: the buttons must then carry the token of the second one. */
+    private fun keepRingNotificationCurrent() {
+        val hasSound = audio.state.map { it.phases.isNotEmpty() }
+        val token = core.publicState.map { it?.station?.ringing?.token }
+        scope.launch(Dispatchers.Main) {
+            combine(hasSound, token) { sounding, current -> current.takeIf { sounding } }.distinctUntilChanged().collect {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return@collect
+                if (it == null) {
+                    // Does nothing while the service still shows it; removes a leftover of a refused start.
+                    manager.cancel(ringNotification.notificationId)
+                } else {
+                    manager.notify(ringNotification.notificationId, ringNotification.create(context))
+                }
+            }
+        }
+    }
+
+    private inner class SystemWatcher : BroadcastReceiver() {
+        private var power: Pair<Int?, Boolean?>? = null
+
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> hub.onScreenOff()
+                Intent.ACTION_USER_UNLOCKED -> ReconcileJobService.schedule(context)
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val facts = platform.facts()
+                    val next = facts.batteryPercent to facts.externalPower
+                    if (next == power) return
+                    power = next
+                    scope.launch { core.refresh() }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "WakeMeshCore"
+    }
+}

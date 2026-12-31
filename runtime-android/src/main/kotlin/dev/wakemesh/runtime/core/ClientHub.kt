@@ -1,0 +1,168 @@
+package dev.wakemesh.runtime.core
+
+import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.runtime.security.AuthFinish
+import dev.wakemesh.runtime.security.AuthMethod
+import dev.wakemesh.runtime.security.AuthStart
+import dev.wakemesh.runtime.security.Caller
+import dev.wakemesh.runtime.security.EndReason
+import dev.wakemesh.runtime.security.MonotonicClock
+import dev.wakemesh.runtime.security.Role
+import dev.wakemesh.runtime.security.SessionEnded
+import dev.wakemesh.runtime.security.SessionManager
+import dev.wakemesh.runtime.security.TokenSource
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+
+/** Receives private data. Both calls must not block. */
+interface PrivateEvents {
+    fun onSchedule(sessionId: String, view: PrivateView)
+
+    fun onSessionEnded(reason: EndReason)
+}
+
+/** A foreign UID, or a UID that differs from the one that opened the channel. */
+class ForeignCallerException : SecurityException("The caller does not belong to this application")
+
+/**
+ * Local clients of the core without Binder types. [uid] arguments must come from
+ * `Binder.getCallingUid()` of the same call.
+ */
+class ClientHub(
+    ownUid: Int,
+    private val clock: MonotonicClock,
+    tokens: TokenSource,
+    private val scope: CoroutineScope,
+    private val parts: CoreParts,
+) {
+    private val privateClients = ConcurrentHashMap<Caller, PrivateClient>()
+    private val sessions = SessionManager(ownUid, clock, tokens, ::onEnded)
+    private val idleTimer = AtomicReference<Job?>(null)
+
+    /** Every way into the engine for local commands starts from a client of this hub. */
+    val core = NodeCore(parts, scope, sessions, tokens)
+
+    fun openPublic(uid: Int, onState: (PublicSnapshot) -> Unit): PublicClient {
+        val caller = sessions.connect(uid) ?: throw ForeignCallerException()
+        scope.launch { core.refresh() }
+        return PublicClient(caller, scope.launch { core.publicState.filterNotNull().collect { onState(it) } })
+    }
+
+    fun openPrivate(uid: Int, events: PrivateEvents): PrivateClient {
+        val caller = sessions.connect(uid) ?: throw ForeignCallerException()
+        return PrivateClient(caller, events).also { privateClients[caller] = it }
+    }
+
+    fun onScreenOff() = sessions.onScreenOff()
+
+    private fun onEnded(ended: SessionEnded) {
+        privateClients[ended.caller]?.onEnded(ended.reason)
+    }
+
+    /** One timer for all clients: it ends idle sessions even when nobody calls the core. */
+    private fun restartIdleTimer() {
+        val next = scope.launch {
+            while (true) {
+                val deadline = sessions.expireIdle() ?: break
+                delay((deadline - clock.nowMs()).coerceAtLeast(1))
+            }
+        }
+        idleTimer.getAndSet(next)?.cancel()
+    }
+
+    inner class PublicClient internal constructor(private val caller: Caller, private val updates: Job) {
+        suspend fun act(uid: Int, token: String, action: PublicAction): PublicActionResult {
+            verify(caller, uid)
+            return core.act(caller, token, action)
+        }
+
+        fun recheck(uid: Int) {
+            verify(caller, uid)
+            scope.launch { core.refresh() }
+        }
+
+        fun close() {
+            updates.cancel()
+            sessions.disconnect(caller)
+        }
+    }
+
+    inner class PrivateClient internal constructor(private val caller: Caller, private val events: PrivateEvents) {
+        private val subscription = AtomicReference<Job?>(null)
+
+        fun beginAuth(uid: Int): String? {
+            verify(caller, uid)
+            val started = sessions.beginAuth(caller, Role.USER) as? AuthStart.Started
+            restartIdleTimer()
+            return started?.requestId
+        }
+
+        /** Returns the ID of the new session. */
+        fun finishAuth(uid: Int, requestId: String, method: AuthMethod): String? {
+            verify(caller, uid)
+            val granted = sessions.finishAuth(caller, requestId, method) as? AuthFinish.Granted ?: return null
+            restartIdleTimer()
+            subscribe(granted.session.id)
+            return granted.session.id
+        }
+
+        fun cancelAuth(uid: Int, requestId: String) {
+            verify(caller, uid)
+            sessions.cancelAuth(caller, requestId)
+        }
+
+        fun touch(uid: Int, sessionId: String) {
+            verify(caller, uid)
+            if (sessions.touch(caller, sessionId)) restartIdleTimer()
+        }
+
+        fun lock(uid: Int) {
+            verify(caller, uid)
+            sessions.lock(caller)
+        }
+
+        fun hidden(uid: Int) {
+            verify(caller, uid)
+            sessions.onPrivateUiHidden(caller)
+        }
+
+        suspend fun edit(uid: Int, sessionId: String, edit: AlarmEdit): EditResult {
+            verify(caller, uid)
+            return core.edit(caller, sessionId, edit)
+        }
+
+        fun close() {
+            sessions.disconnect(caller)
+            subscription.getAndSet(null)?.cancel()
+            privateClients.remove(caller)
+        }
+
+        internal fun onEnded(reason: EndReason) {
+            subscription.getAndSet(null)?.cancel()
+            events.onSessionEnded(reason)
+        }
+
+        private fun subscribe(sessionId: String) {
+            val updates = scope.launch {
+                core.view.filterNotNull().collect {
+                    val view = PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs)
+                    // The session may have ended while this job was waiting for a thread.
+                    if (sessions.session(caller, sessionId) != null) events.onSchedule(sessionId, view)
+                }
+            }
+            subscription.getAndSet(updates)?.cancel()
+            // The end may have come between the grant and this subscription.
+            if (sessions.session(caller, sessionId) == null) updates.cancel()
+        }
+    }
+
+    private fun verify(caller: Caller, uid: Int) {
+        if (caller.uid != uid) throw ForeignCallerException()
+    }
+}

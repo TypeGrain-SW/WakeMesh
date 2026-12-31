@@ -1,0 +1,138 @@
+package dev.wakemesh.runtime.core.ipc
+
+import android.os.Binder
+import android.os.IBinder
+import android.os.RemoteException
+import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.runtime.core.AlarmEdit
+import dev.wakemesh.runtime.core.ClientHub
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ForeignCallerException
+import dev.wakemesh.runtime.core.PrivateEvents
+import dev.wakemesh.runtime.core.PrivateView
+import dev.wakemesh.runtime.security.AuthMethod
+import dev.wakemesh.runtime.security.EndReason
+import dev.wakemesh.runtime.storage.StorageException
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Limits a binder thread. The step itself is not cancelled: the queue finishes what it has started. */
+private const val CALL_LIMIT_MS = 10_000L
+
+/** Thin Binder shell of [ClientHub]. The UID is read from Binder on every call, never from an argument. */
+class CoreBinder(private val hub: ClientHub) : ICore.Stub() {
+    override fun openPublic(callback: IPublicCallback): IPublicChannel {
+        val closer = Closer()
+        val client = hub.openPublic(getCallingUid()) { state ->
+            closer.closeOnFailure { callback.onState(state.toParcel()) }
+        }
+        closer.watch(callback.asBinder(), client::close)
+        return PublicChannel(client)
+    }
+
+    override fun openPrivate(callback: IPrivateCallback): IPrivateChannel {
+        val closer = Closer()
+        val events = object : PrivateEvents {
+            override fun onSchedule(sessionId: String, view: PrivateView) =
+                closer.closeOnFailure { callback.onSchedule(sessionId, view.toParcel()) }
+
+            override fun onSessionEnded(reason: EndReason) = closer.closeOnFailure { callback.onSessionEnded(reason.name) }
+        }
+        val client = hub.openPrivate(getCallingUid(), events)
+        closer.watch(callback.asBinder(), client::close)
+        return PrivateChannel(client)
+    }
+}
+
+/** Ends a client once its process is gone: by the death notice or by the first failed callback. */
+private class Closer {
+    private val close = AtomicReference<(() -> Unit)?>(null)
+
+    fun watch(binder: IBinder, onClose: () -> Unit) {
+        close.set(onClose)
+        try {
+            binder.linkToDeath({ run() }, 0)
+        } catch (_: RemoteException) {
+            run()
+        }
+    }
+
+    fun closeOnFailure(call: () -> Unit) = try {
+        call()
+    } catch (_: RemoteException) {
+        run()
+    }
+
+    private fun run() {
+        close.getAndSet(null)?.invoke()
+    }
+}
+
+private class PublicChannel(private val client: ClientHub.PublicClient) : IPublicChannel.Stub() {
+    override fun act(token: String?, action: String?): String {
+        val uid = Binder.getCallingUid()
+        val known = PublicAction.entries.find { it.name == action }
+        if (token == null || known == null) return PublicActionResult.FAILED.name
+        return blocking(PublicActionResult.FAILED) { client.act(uid, token, known) }.name
+    }
+
+    override fun recheck() = ignoringForeign { client.recheck(Binder.getCallingUid()) }
+}
+
+private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPrivateChannel.Stub() {
+    override fun beginAuth(): String? = client.beginAuth(Binder.getCallingUid())
+
+    override fun finishAuth(requestId: String?, method: String?): String? {
+        val known = AuthMethod.entries.find { it.name == method }
+        if (requestId == null || known == null) return null
+        return client.finishAuth(Binder.getCallingUid(), requestId, known)
+    }
+
+    override fun cancelAuth(requestId: String?) =
+        ignoringForeign { if (requestId != null) client.cancelAuth(Binder.getCallingUid(), requestId) }
+
+    override fun touch(sessionId: String?) =
+        ignoringForeign { if (sessionId != null) client.touch(Binder.getCallingUid(), sessionId) }
+
+    override fun lock() = ignoringForeign { client.lock(Binder.getCallingUid()) }
+
+    override fun hidden() = ignoringForeign { client.hidden(Binder.getCallingUid()) }
+
+    override fun save(sessionId: String?, alarm: AlarmParcel?): String = edit(sessionId, alarm?.toEdit())
+
+    override fun remove(sessionId: String?, alarmId: String?, baseRevision: Long): String =
+        edit(sessionId, alarmId?.let { AlarmEdit.Remove(it, baseRevision) })
+
+    override fun skip(sessionId: String?, alarmId: String?, date: String?, skip: Boolean): String {
+        val day = try {
+            date?.let(LocalDate::parse)
+        } catch (_: DateTimeParseException) {
+            null
+        }
+        return edit(sessionId, if (alarmId == null || day == null) null else AlarmEdit.Skip(alarmId, day, skip))
+    }
+
+    private fun edit(sessionId: String?, edit: AlarmEdit?): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return EditResult.SESSION_ENDED.name
+        if (edit == null) return EditResult.INVALID.name
+        return blocking(EditResult.FAILED) { client.edit(uid, sessionId, edit) }.name
+    }
+}
+
+private fun <T : Any> blocking(failure: T, call: suspend () -> T): T = try {
+    runBlocking { withTimeoutOrNull(CALL_LIMIT_MS) { call() } } ?: failure
+} catch (_: StorageException) {
+    failure
+}
+
+/** An exception of a one-way call has no receiver; the call is simply not executed. */
+private inline fun ignoringForeign(call: () -> Unit) = try {
+    call()
+} catch (_: ForeignCallerException) {
+    Unit
+}
