@@ -40,6 +40,7 @@ internal fun Reduction.materialize(record: AlarmRecord) {
 
 /** Extends horizons on a new local day and makes sure that the nearest signal of every alarm is armed. */
 internal fun Reduction.ensureArmed() {
+    reopenClosedTooEarly()
     for (record in state.alarms.values.toList()) {
         val spec = record.spec
         if (spec != null && record.materializedOn != AlarmCalendar.localDate(now.utcMs, spec.zoneId)) {
@@ -53,6 +54,32 @@ internal fun Reduction.ensureArmed() {
         .mapNotNull { (_, future) -> future.minByOrNull { it.baseUtcMs } }
         .filter(::isIdle)
         .forEach(::arm)
+}
+
+/**
+ * A wrong clock may have closed an occurrence before its real time. Once the clock is corrected and
+ * the time is ahead again, the occurrence is planned anew (R1). A Stop is never reopened.
+ */
+private fun Reduction.reopenClosedTooEarly() {
+    val premature = state.occurrences.values.filter(::isClosedTooEarly)
+    for (occurrence in premature) {
+        val phase = if (occurrence.round > 0) Phase.SNOOZED else Phase.PENDING_ARM
+        val reopened = withArmState(occurrence, ArmState.IDLE)
+        put(reopened.copy(phase = phase, generation = occurrence.generation + 1, closedUtcMs = null))
+    }
+    // The plan may have changed while the occurrence looked finished.
+    premature.map { it.id.alarmId }.distinct().mapNotNull { state.alarms[it] }.forEach(::materialize)
+}
+
+private fun Reduction.isClosedTooEarly(occurrence: Occurrence): Boolean {
+    val plan = localPlan(occurrence) ?: return false
+    val latest = now.utcMs + Limits.SKEW_MS
+    return when (occurrence.phase) {
+        Phase.MISSED, Phase.TIMED_OUT -> plan.triggerUtcMs > latest
+        // A snooze moves the trigger of a suppressed target too, and it must stay silent then.
+        Phase.SUPPRESSED -> occurrence.baseUtcMs > latest
+        else -> false
+    }
 }
 
 internal fun Reduction.prune() {
