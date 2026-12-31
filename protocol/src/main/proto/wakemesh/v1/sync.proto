@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+import "wakemesh/v1/alarm.proto";
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+message AlarmRevision {
+  string alarm_id = 1;
+  // Last applied revision, including tombstones.
+  uint64 revision = 2;
+}
+
+// Payload of SYNC_REQUEST.
+message SyncRequest {
+  repeated AlarmRevision revision_vector = 1;
+  // Occurrences that are active on the requester.
+  repeated string active_ids = 2;
+  // Opaque, empty for a sync from the start.
+  string cursor = 3;
+}
+
+// Outcome of an occurrence on the snapshot writer. It is merged and never removed by absence.
+message OccurrenceOutcome {
+  string occurrence_id = 1;
+  uint64 plan_revision = 2;
+  uint32 round = 3;
+  // SNOOZED, DISMISSED, SKIPPED, MISSED, TIMED_OUT, SUPPRESSED.
+  string state = 4;
+  // Required for SNOOZED, forbidden otherwise.
+  optional int64 resume_utc_ms = 5;
+}
+
+message SnapshotRecord {
+  oneof record {
+    AlarmUpsert alarm = 1;
+    AlarmDelete deletion = 2;
+    OccurrenceOutcome outcome = 3;
+  }
+}
+
+// Payload of SNAPSHOT: one page of the full state of a writer.
+message Snapshot {
+  string snapshot_id = 1;
+  string writer_id = 2;
+  // Grows with every change of the writer state.
+  uint64 watermark = 3;
+  // 1..total.
+  uint32 page = 4;
+  uint32 total = 5;
+  repeated SnapshotRecord records = 6;
+}
