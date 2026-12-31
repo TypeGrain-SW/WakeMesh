@@ -62,8 +62,7 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
 
     override suspend fun post(notice: Effect.Notify) {
         val show = { show(notice.notice.name, textOf(notice.notice)) }
-        // The id of the effect is the same for every failed attempt of one ring.
-        if (notice.notice == Notice.AUDIO_FAILED) audioFailure.once(notice.id.value, show) else show()
+        if (notice.notice == Notice.AUDIO_FAILED) audioFailure.once(ringOf(notice), show) else show()
     }
 
     /** Once per boot: a process that starts again with the same damage must not return a dismissed notice. */
@@ -82,7 +81,7 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
         }
     }
 
-    /** Returns false when the user has switched the notifications off. */
+    /** Returns false when the user has switched off the notifications or this channel. */
     private fun show(tag: String, textId: Int): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         val name = context.getString(R.string.runtime_notice_channel)
@@ -101,7 +100,8 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
             .setAutoCancel(true)
             .build()
         manager.notify(tag, NOTIFICATION_ID, notification)
-        return manager.areNotificationsEnabled()
+        val channel = manager.getNotificationChannel(CHANNEL_ID)
+        return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     private fun textOf(notice: Notice): Int = when (notice) {

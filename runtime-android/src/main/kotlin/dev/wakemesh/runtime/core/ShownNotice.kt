@@ -1,7 +1,11 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.domain.model.Effect
 import java.io.File
 import java.io.IOException
+
+/** One ring. The id of the effect does not fit: it changes when a new process starts the sound again. */
+internal fun ringOf(notice: Effect.Notify): String = "${notice.occurrenceId ?: notice.alarmId}/${notice.version.round}"
 
 /**
  * The last shown event of one kind. The player repeats a failed start every few seconds, also in a new
