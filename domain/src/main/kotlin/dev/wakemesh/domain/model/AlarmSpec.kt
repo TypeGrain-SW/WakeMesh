@@ -32,7 +32,7 @@ data class AlarmTarget(
  * Schedule written by a single author. Exactly one of [weekdays] and [oneShotDate] is used.
  * [privateLabel] is private content: it must not reach public DTOs or device-protected storage.
  *
- * @property movedRevision last revision that moved the alarm to a later time, 0 when there was none. It opens a date
+ * @property movedRevision last revision that moved any date to a later time, 0 when there was none. It opens a date
  * that has already rung, and a Stop or Snooze of an older revision does not touch the new ring. The engine of the
  * author fills it in; the value of a local edit is ignored.
  */
@@ -74,14 +74,17 @@ data class AlarmSpec(
  * UTC label of one date, materialized by the author. It wins over local tzdata inside the horizon.
  * [skipped] carries an existing Skip, so that a full UPSERT does not lose it. [skipRevision] is the revision
  * that set [skipped], also for a cancelled skip. Null: a skip is as old as the plan, no skip says nothing.
+ * [movedRevision] is the last revision that moved this date to a later time. Null: the same as [AlarmSpec.movedRevision].
  */
 data class OccurrenceStamp(
     val date: LocalDate,
     val baseUtcMs: Long,
     val skipped: Boolean = false,
     val skipRevision: Long? = null,
+    val movedRevision: Long? = null,
 ) {
     init {
         require(skipRevision == null || skipRevision > 0) { "skipRevision must be positive" }
+        require(movedRevision == null || movedRevision >= 0) { "movedRevision is negative" }
     }
 }

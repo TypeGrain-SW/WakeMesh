@@ -2,6 +2,7 @@ package dev.wakemesh.runtime.storage
 
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmRecord
+import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.ArmFailure
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.Delivery
@@ -34,6 +35,8 @@ import java.time.LocalDate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class CodecTest {
     private val day = LocalDate.parse("2027-01-04")
@@ -49,7 +52,7 @@ class CodecTest {
     private val record = AlarmRecord(
         AlarmId("work"), P, 42, alarm(presence = PresenceRule.HOME_ONLY).copy(unknownPolicy = UnknownPolicy.SILENT, movedRevision = 41),
         stamps = mapOf(day to 1L), skips = mapOf(day to SkipMark(43, true)), effectiveFromUtcMs = 5, materializedOn = day,
-        authoredUtcMs = 6, lastGeneration = 8,
+        authoredUtcMs = 6, lastGeneration = 8, moves = mapOf(day to 0L, day.plusDays(1) to 40L),
     )
     private val oneShot = alarm().copy(weekdays = emptySet(), oneShotDate = day, privateLabel = null, enabled = false)
     private val occurrence = Occurrence(
@@ -64,7 +67,7 @@ class CodecTest {
         phase = Phase.DISMISSED, ringing = null, dismissal = Dismissal(O, MessageId("m2"), 43),
     )
     private val messages = listOf(
-        Outbound.Upsert(alarm().copy(movedRevision = 39), listOf(OccurrenceStamp(day, 7, true, 43), OccurrenceStamp(day.plusDays(1), 8))),
+        Outbound.Upsert(alarm().copy(movedRevision = 39), listOf(OccurrenceStamp(day, 7, true, 43), OccurrenceStamp(day.plusDays(1), 8, movedRevision = 38))),
         Outbound.Delete(AlarmId("work"), 44),
         Outbound.Skip(id, 45, true),
         Outbound.Stop(id, 42, 1),
@@ -117,18 +120,23 @@ class CodecTest {
         assertEquals(events, LockedJournal.decode(LockedJournal.encode(events)))
     }
 
-    /** The same values as they were known to version 1. */
-    private val firstVersion: Map<String, Any> = buildMap {
-        val old = record.copy(spec = record.spec?.copy(movedRevision = 0))
-        put("alarm", old)
-        put("alarm-one-shot", record.copy(spec = oneShot))
-        put("alarm-deleted", record.copy(spec = null))
-        val ringing = occurrence.copy(movedRevision = 0)
+    /** The same values as they were known to [version] 1 or 2. */
+    private fun known(version: Int): Map<String, Any> = buildMap {
+        val isFirst = version == 1
+        fun AlarmSpec.old() = if (isFirst) copy(movedRevision = 0) else this
+        val old = record.copy(moves = emptyMap())
+        put("alarm", old.copy(spec = old.spec?.old()))
+        put("alarm-one-shot", old.copy(spec = oneShot))
+        put("alarm-deleted", old.copy(spec = null))
+        val ringing = if (isFirst) occurrence.copy(movedRevision = 0) else occurrence
         put("occurrence", ringing)
         // The Stop belonged to the plan that the occurrence had.
-        put("occurrence-dismissed", dismissed.copy(movedRevision = 0, dismissal = Dismissal(O, MessageId("m2"), 42)))
+        put("occurrence-dismissed", if (isFirst) dismissed.copy(movedRevision = 0, dismissal = Dismissal(O, MessageId("m2"), 42)) else dismissed)
         put("node", header)
-        val oldMessages = messages.map { if (it is Outbound.Upsert) it.copy(spec = it.spec.copy(movedRevision = 0)) else it }
+        val oldMessages = messages.map { message ->
+            if (message !is Outbound.Upsert) return@map message
+            Outbound.Upsert(message.spec.old(), message.stamps.map { it.copy(movedRevision = null) })
+        }
         oldMessages.forEachIndexed { i, message -> put("outbox-$i", message) }
         effects.forEachIndexed { i, effect ->
             put("effect-$i", if (effect is Effect.Broadcast) effect.copy(message = oldMessages[messages.indexOf(effect.message)]) else effect)
@@ -139,13 +147,15 @@ class CodecTest {
 
     private fun golden(version: Int) = File("src/test/resources/dev/wakemesh/runtime/storage/payloads-v$version.txt")
 
-    @Test
-    fun `payloads of version 1 are still readable`() {
-        val stored = golden(1).readLines().filter { it.isNotBlank() }.associate { line ->
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `payloads of older versions are still readable`(version: Int) {
+        val expected = known(version)
+        val stored = golden(version).readLines().filter { it.isNotBlank() }.associate { line ->
             line.substringBefore(' ') to line.substringAfter(' ').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         }
-        assertEquals(firstVersion.keys, stored.keys)
-        stored.forEach { (name, bytes) -> assertEquals(firstVersion[name], payloads.getValue(name).second(bytes), name) }
+        assertEquals(expected.keys, stored.keys)
+        stored.forEach { (name, bytes) -> assertEquals(expected[name], payloads.getValue(name).second(bytes), name) }
     }
 
     /** Set WM_UPDATE_GOLDEN=1 only together with a new payload version. */

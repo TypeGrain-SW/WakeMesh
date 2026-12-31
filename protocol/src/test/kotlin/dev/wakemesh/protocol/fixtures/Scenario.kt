@@ -89,6 +89,11 @@ object Scenario {
         .addAllOccurrences(horizon.map { (date, days) -> occurrence(date, T0700 + 2 * 3_600_000L + days * DAY_MS) })
         .build()
 
+    /** The same plan 44, but the move of revision 43 did not change the first date: a Stop of revision 42 ends its ring. */
+    fun movedByDateUpsert(firstMoved: Long = 0): AlarmUpsert = movedUpsert().toBuilder().apply {
+        setOccurrences(0, getOccurrences(0).toBuilder().setMovedRevision(firstMoved))
+    }.build()
+
     /** Recognizable bytes, not a real key: the codec checks only the size. */
     fun key(seed: Int, size: Int): ByteString = ByteString.copyFrom(ByteArray(size) { (seed * 16 + it).toByte() })
 

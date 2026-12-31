@@ -150,6 +150,11 @@ class ValidatorTest {
         accepts("this revision", spec { setMovedRevision(Scenario.REVISION) }),
         accepts("an earlier revision", Payload.AlarmUpsert(Scenario.movedUpsert())),
         accepts("no move", Payload.AlarmUpsert(Scenario.upsert())),
+        refuses("date over 2^63", "occurrences[0].moved_revision", Payload.AlarmUpsert(Scenario.movedByDateUpsert(-1))),
+        refuses("date newer than the last move", "occurrences[0].moved_revision", Payload.AlarmUpsert(Scenario.movedByDateUpsert(44))),
+        accepts("date moved by the last move", Payload.AlarmUpsert(Scenario.movedByDateUpsert(43))),
+        accepts("date moved earlier", Payload.AlarmUpsert(Scenario.movedByDateUpsert(1))),
+        accepts("date never moved", Payload.AlarmUpsert(Scenario.movedByDateUpsert())),
     )
 
     @Test
