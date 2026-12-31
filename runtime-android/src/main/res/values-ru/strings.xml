@@ -17,6 +17,6 @@
     <string name="runtime_notice_storage">Не удалось прочитать данные будильников. Уже поставленные должны прозвонить, но изменить их нельзя. Откройте приложение, чтобы повторить попытку.</string>
     <string name="runtime_notice_tzdata">Правила часового пояса изменились. Проверьте время будильника.</string>
     <string name="runtime_link_channel">Связь между устройствами</string>
-    <string name="runtime_link_title">Связь с вашими устройствами</string>
-    <string name="runtime_link_text">Stop и изменения будильников приходят сразу</string>
+    <string name="runtime_link_title">Работа с вашими устройствами</string>
+    <string name="runtime_link_text">Остановка и изменения будильников передаются, пока устройства в одной сети</string>
 </resources>

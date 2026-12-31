@@ -32,7 +32,10 @@ class LinkService : Service() {
     /** Also with a null intent, when the system starts it again. The core stops it when there are no peers any more. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Every start asks for it again.
-        if (enterForeground()) return START_STICKY
+        isRunning = enterForeground()
+        if (isRunning) return START_STICKY
+        // After a sticky restart this is all. After a start by the keeper the system ends the process all the same,
+        // so the keeper starts the service only with the permissions that its type needs.
         stopSelf()
         return START_NOT_STICKY
     }
@@ -84,15 +87,29 @@ class LinkService : Service() {
     }
 }
 
+internal enum class LinkStep { START, STOP, NOTHING }
+
+/** Without the permission there is no connection to keep. */
+internal fun linkStep(hasPeers: Boolean, mayUseNetwork: Boolean, isRunning: Boolean): LinkStep {
+    val isNeeded = hasPeers && mayUseNetwork
+    return when {
+        isNeeded == isRunning -> LinkStep.NOTHING
+        isNeeded -> LinkStep.START
+        else -> LinkStep.STOP
+    }
+}
+
 /** Starts [LinkService] when the system allows it: from a screen, after a boot or an update, at an exact alarm. */
 internal class SystemLinkKeeper(private val context: Context) : LinkKeeper {
     private val intent get() = Intent(context, LinkService::class.java)
     private var wasRefused = false
 
     override fun keep(hasPeers: Boolean) {
-        val isNeeded = hasPeers && context.mayUseLocalNetwork
-        if (isNeeded == LinkService.isRunning) return
-        if (isNeeded) start() else context.stopService(intent)
+        when (linkStep(hasPeers, context.mayUseLocalNetwork, LinkService.isRunning)) {
+            LinkStep.START -> start()
+            LinkStep.STOP -> context.stopService(intent)
+            LinkStep.NOTHING -> Unit
+        }
     }
 
     private fun start() {

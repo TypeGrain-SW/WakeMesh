@@ -16,6 +16,6 @@
     <string name="runtime_notice_storage">לא ניתן לקרוא את נתוני השעון המעורר. שעונים שכבר כוונו אמורים לצלצל, אך אי אפשר לשנות אותם. יש לפתוח את היישום כדי לנסות שוב.</string>
     <string name="runtime_notice_tzdata">כללי אזור הזמן השתנו. יש לבדוק את שעת השעון המעורר.</string>
     <string name="runtime_link_channel">חיבור בין המכשירים</string>
-    <string name="runtime_link_title">חיבור למכשירים שלך</string>
-    <string name="runtime_link_text">עצירה ושינויים בשעונים המעוררים מגיעים מיד</string>
+    <string name="runtime_link_title">עבודה משותפת עם המכשירים שלך</string>
+    <string name="runtime_link_text">עצירה ושינויים בשעונים המעוררים מועברים כל עוד המכשירים באותה רשת</string>
 </resources>

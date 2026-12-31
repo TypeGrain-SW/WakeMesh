@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 
 /**
  * The system accepts the type of the service with the permissions of the manifest. The service runs in its own
- * process, so only its notification is visible here.
+ * process, so only its notification is visible here. LinkStepTest covers when it starts and stops.
  */
 @RunWith(AndroidJUnit4::class)
 class LinkServiceTest {
@@ -48,10 +48,11 @@ class LinkServiceTest {
     @Test
     fun theServiceRunsInTheForegroundWhileThereArePeers() {
         keeper.keep(false)
+        Thread.sleep(2_000)
         assertFalse(isShown())
         keeper.keep(true)
         assertTrue(await(::isShown))
-        // A second start changes nothing.
+        // This process does not see that the service runs, so this is a second start. It changes nothing.
         keeper.keep(true)
         Thread.sleep(500)
         assertTrue(isShown())
