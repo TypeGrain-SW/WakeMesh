@@ -1,0 +1,37 @@
+# Испытания на устройстве
+
+Сценарии T06, T07, T08 и T11 для debug-сборки. Нужны Python 3.9+, `adb` и английский язык на устройстве. Сигнал всегда беззвучный: без подтверждённого режима `SILENT` скрипт останавливается.
+
+Запускайте только на явно выбранном тестовом устройстве. Каждая проверка, кроме `state` и `private`, добавляет будильник и требует, чтобы других впереди не было. При погашенном экране Wi-Fi может отключиться, поэтому `ring` надёжнее запускать по USB.
+
+```bash
+./gradlew :app:assembleDebug
+adb -s "$SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$SERIAL" shell appops set dev.wakemesh.app.debug SCHEDULE_EXACT_ALARM allow
+adb -s "$SERIAL" shell pm grant dev.wakemesh.app.debug android.permission.POST_NOTIFICATIONS
+
+python tools/device-tests/device_tests.py processes -s "$SERIAL"
+```
+
+| Проверка | Сценарий | Экран до запуска | После |
+|---|---|---|---|
+| `processes` | T06 | разблокирован | разблокирован |
+| `permissions` | T07 | разблокирован | разблокирован |
+| `private` | T11, PIN в переменной `WM_PIN` | разблокирован | разблокирован |
+| `ring` | T11, Stop и Snooze на блокировке | любой | заблокирован |
+| `reboot` | T08, нужен USB | любой | до первой разблокировки |
+| `state` | состояние Core | любой | без изменений |
+
+После `reboot` разблокируйте устройство и вызовите `state`: `playing=0 other=0` означает, что звонок не повторился.
+
+PIN, серийные номера и адреса в репозиторий не записывать.
+
+Инструментальные тесты на выбранном устройстве:
+
+```bash
+./gradlew :app:assembleDebugAndroidTest :runtime-android:assembleDebugAndroidTest
+adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$SERIAL" install -r runtime-android/build/outputs/apk/androidTest/debug/runtime-android-debug-androidTest.apk
+adb -s "$SERIAL" shell am instrument -w dev.wakemesh.runtime.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$SERIAL" shell am instrument -w dev.wakemesh.app.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
