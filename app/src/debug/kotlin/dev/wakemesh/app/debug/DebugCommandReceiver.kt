@@ -1,6 +1,9 @@
 package dev.wakemesh.app.debug
 
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -43,6 +46,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
                         withTimeoutOrNull(LIMIT_MS) { edit(process, prepare) } ?: "TIMEOUT"
                     }
                     STATE -> state(context, process)
+                    NOTICE, NOTICE_OFF -> notice(context, intent.action == NOTICE)
                     SILENT, AUDIBLE -> {
                         DebugPlayback.setAudible(context, intent.action == AUDIBLE)
                         mustRestart = true
@@ -58,6 +62,19 @@ class DebugCommandReceiver : BroadcastReceiver() {
             // The player is created with the process. The system timers stay.
             if (mustRestart) Process.killProcess(Process.myPid())
         }
+    }
+
+    /** One more notification of the application beside the ring, as important as a real notice. */
+    private fun notice(context: Context, isShown: Boolean): String {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return "NO_MANAGER"
+        if (isShown) {
+            manager.createNotificationChannel(NotificationChannel(NOTICE_CHANNEL, "Debug", NotificationManager.IMPORTANCE_HIGH))
+            val notice = Notification.Builder(context, NOTICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Debug")
+            manager.notify(NOTICE, 1, notice.build())
+        } else {
+            manager.cancel(NOTICE, 1)
+        }
+        return "DONE"
     }
 
     /** Public facts only, so the answer may appear in a report. */
@@ -133,6 +150,9 @@ class DebugCommandReceiver : BroadcastReceiver() {
         const val RING_SOON = "$PREFIX.RING_SOON"
         const val MOVE_LAST = "$PREFIX.MOVE_LAST"
         const val STATE = "$PREFIX.STATE"
+        const val NOTICE = "$PREFIX.NOTICE"
+        const val NOTICE_OFF = "$PREFIX.NOTICE_OFF"
+        const val NOTICE_CHANNEL = "debug"
         const val SILENT = "$PREFIX.SILENT"
         const val AUDIBLE = "$PREFIX.AUDIBLE"
         const val LIMIT_MS = 8_000L

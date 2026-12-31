@@ -11,6 +11,8 @@
             android:process=":core">
             <intent-filter>
                 <action android:name="dev.wakemesh.debug.RING_SOON" />
+                <action android:name="dev.wakemesh.debug.NOTICE" />
+                <action android:name="dev.wakemesh.debug.NOTICE_OFF" />
                 <action android:name="dev.wakemesh.debug.STATE" />
                 <action android:name="dev.wakemesh.debug.SILENT" />
                 <action android:name="dev.wakemesh.debug.AUDIBLE" />
