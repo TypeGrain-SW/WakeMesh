@@ -247,7 +247,22 @@ class AlarmAudioControllerTest {
         }
     }
 
+    private class FakeVolume : RingVolume {
+        val calls = mutableListOf<String>()
+
+        override fun onRinging(elapsedMs: Long) {
+            if (calls.lastOrNull() != "ringing") calls += "ringing"
+        }
+
+        override fun onSilence() {
+            calls += "silence"
+        }
+
+        override fun recover() = Unit
+    }
+
     private val service = FakeService()
+    private val volume = FakeVolume()
     private val focus = FakeFocus()
     private val log = Log()
     private lateinit var players: FakePlayers
@@ -261,7 +276,7 @@ class AlarmAudioControllerTest {
         players = FakePlayers { currentTime }
         val thread = StandardTestDispatcher(testScheduler)
         val scope: CoroutineScope = backgroundScope
-        return AlarmAudioController(RingQueue(players, log) { currentTime }, service, focus, log, scope, thread)
+        return AlarmAudioController(RingQueue(players, log) { currentTime }, service, focus, volume, log, scope, thread)
     }
 
     @Test
@@ -281,6 +296,7 @@ class AlarmAudioControllerTest {
         assertEquals(1, service.stops)
         assertTrue(players.live.isEmpty())
         assertFalse(focus.held)
+        assertEquals(listOf("ringing", "silence"), volume.calls)
         assertEquals(PlaybackState(), audio.state.value)
         assertEquals(listOf("a"), log.playing)
     }
@@ -296,6 +312,7 @@ class AlarmAudioControllerTest {
         assertEquals(AudioStart.ACCEPTED, audio.start(request(second), WakeSource.BOOT))
         audio.stop(first)
         assertEquals(0, service.stops)
+        assertEquals(listOf("ringing"), volume.calls)
         advanceTimeBy(1_000)
         assertEquals(second, audio.state.value.current)
     }

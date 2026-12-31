@@ -73,5 +73,5 @@ data class PlaybackState(
     val usesFallbackTone: Boolean = false,
 )
 
-/** SILENT_TEST sets the gain of our own player to zero. The system volume and DND are never changed. */
+/** SILENT_TEST sets the gain of our own player to zero and leaves the volume of the device alone. */
 enum class PlaybackOutput(val gain: Float) { AUDIBLE(1f), SILENT_TEST(0f) }

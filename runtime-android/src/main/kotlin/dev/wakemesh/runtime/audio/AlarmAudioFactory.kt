@@ -36,10 +36,16 @@ object AlarmAudioFactory {
         core: () -> CoreEntryPoint,
     ): AlarmAudioController {
         val events = CoreAudioEvents(scope, core)
+        val device = SystemAlarmVolume(context)
+        val raised = RaisedVolume(device, VolumeFile(context))
+        // Also in a silent build: the ring that has left the volume raised may have been an audible one.
+        raised.recover()
+        device.onMaybeVisible(raised::recover)
         return AlarmAudioController(
             queue = RingQueue(AndroidPlayerFactory(context), events, output, monotonicNow = SystemClock::elapsedRealtime),
             service = SystemPlaybackService(context),
             focus = if (output == PlaybackOutput.AUDIBLE) SystemAlarmFocus(context) else NoFocus,
+            volume = if (output == PlaybackOutput.AUDIBLE) raised else UntouchedVolume,
             events = events,
             scope = scope,
             thread = Dispatchers.Main.immediate,
