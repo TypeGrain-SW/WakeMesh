@@ -12,7 +12,7 @@ import android.os.Build
 import android.os.SystemClock
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
-import dev.wakemesh.runtime.core.NodeCore
+import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.NodeKeysState
@@ -29,9 +29,15 @@ import java.util.concurrent.TimeoutException
 /** Known networks are reported at once, so this is only for a slow system. */
 private const val NETWORK_WAIT_MS = 2_000L
 
-internal class AndroidPairingHost(private val context: Context, private val core: NodeCore) : PairingHost {
+/** @param openKeys called at the first use, because the key store is slow and may be locked before */
+internal class AndroidPairingHost(
+    private val context: Context,
+    private val readGroup: suspend () -> NodeGroup,
+    private val writeGroup: suspend (VerifiedMembership, MembershipTrust) -> Unit,
+    openKeys: () -> NodeKeyStore = { NodeKeyStore(context) },
+) : PairingHost {
     private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
-    private val store by lazy { NodeKeyStore(context) }
+    private val store by lazy(openKeys)
 
     override val model: String get() = Build.MODEL
 
@@ -39,10 +45,10 @@ internal class AndroidPairingHost(private val context: Context, private val core
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
             context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
 
-    override suspend fun nodeGroup() = core.nodeGroup()
+    override suspend fun nodeGroup() = readGroup()
 
     override suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) =
-        core.changeGroup(membership, trust)
+        writeGroup(membership, trust)
 
     override fun keys(mayReplace: Boolean): NodeKeys {
         val state = store.load()

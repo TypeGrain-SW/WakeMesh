@@ -6,6 +6,7 @@ import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
+import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.ScheduleParcel
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
@@ -110,6 +111,9 @@ class PrivateAccess(
                 mutableSession.value?.takeIf { it.id == sessionId && it.client === this }?.schedule?.value = snapshot
             }
         }
+
+        /** No screen of this version starts a pairing. */
+        override fun onPairing(sessionId: String, pairing: PairingParcel) = Unit
 
         override fun onSessionEnded(reason: String) {
             // This end was caused by the new request itself and may arrive after its success.

@@ -30,6 +30,7 @@ internal fun PairingState.toParcel(): PairingParcel = PairingParcel().also {
             it.rights = rights.map(MemberRight::name).sorted().toTypedArray()
             it.model = model
             it.replacesMember = replacesMember
+            it.leavesGroup = leavesGroup
             it.isConfirmed = isConfirmed
             when (val shown = check) {
                 is PairingCheck.ShortCode -> it.digits = shown.digits

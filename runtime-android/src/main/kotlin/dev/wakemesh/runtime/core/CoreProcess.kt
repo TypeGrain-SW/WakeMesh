@@ -84,7 +84,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             facts = platform::facts,
             log = { Log.w(TAG, it) },
         ),
-        createPairing = { PairingManager(AndroidPairingHost(context, it), scope) },
+        createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup), scope) },
     )
     val core: NodeCore get() = hub.core
     val binder: CoreBinder = CoreBinder(hub)

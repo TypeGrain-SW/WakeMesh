@@ -14,9 +14,13 @@ import dev.wakemesh.runtime.storage.StorageException
 import java.net.InetAddress
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -24,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -41,8 +46,8 @@ class PairingManagerTest {
     private val clock = AtomicLong(1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private inner class Node(tls: TlsIdentity) : PairingHost {
-        private val keys = testKeys(tls)
+    private inner class Node(tls: TlsIdentity, io: CoroutineDispatcher = Dispatchers.IO) : PairingHost {
+        private val keys = testKeys(tls) { beforeSigning() }
         override val model = "SM-X130"
         @Volatile
         var node = NodeGroup(UUID.randomUUID().toString(), 1, null)
@@ -52,7 +57,9 @@ class PairingManagerTest {
         var isDiskFull = false
         @Volatile
         var address: InetAddress? = InetAddress.getLoopbackAddress()
-        val manager = PairingManager(this, scope)
+        @Volatile
+        var beforeSigning: () -> Unit = {}
+        val manager = PairingManager(this, scope, io)
         val group get() = node.group?.verified()?.document
 
         override suspend fun nodeGroup() = node
@@ -169,6 +176,71 @@ class PairingManagerTest {
     }
 
     @Test
+    fun `nothing is saved on the phone after its owner has left`() = runBlocking {
+        phone.beforeSigning = { phone.manager.cancel() }
+        compare()
+        station.manager.confirm()
+        phone.manager.confirm()
+        assertEquals(PairingProblem.CONNECTION, station.problem())
+        assertEquals(PairingState.Idle, phone.manager.state.value)
+        assertNull(phone.group)
+        assertNull(station.group)
+    }
+
+    @Test
+    fun `nothing is saved on the station after its owner has left`() = runBlocking {
+        // No work that is started from now on runs, so leaving has to work without it.
+        val io = HoldingDispatcher()
+        val slow = Node(otherTls, io)
+        compare(slow)
+        slow.manager.confirm()
+        assertTrue(slow.await<PairingState.Comparing>().isConfirmed)
+        io.isHolding = true
+        slow.manager.cancel()
+        phone.manager.confirm()
+        assertEquals(PairingProblem.CONNECTION, phone.problem())
+        assertNull(slow.group)
+        io.release()
+    }
+
+    @Test
+    fun `the other device hears a no`() = runBlocking {
+        compare()
+        station.manager.decline()
+        assertEquals(PairingProblem.DECLINED, phone.problem())
+        assertEquals(PairingState.Idle, station.manager.state.value)
+        compare()
+        station.manager.confirm()
+        phone.manager.decline()
+        assertEquals(PairingProblem.DECLINED, station.problem())
+        assertEquals(PairingState.Idle, phone.manager.state.value)
+        assertNull(phone.group)
+        assertNull(station.group)
+    }
+
+    @Test
+    fun `a station says that it leaves the group of another phone`() = runBlocking {
+        pair()
+        compare()
+        assertFalse(station.await<PairingState.Comparing>().leavesGroup)
+        val other = Node(otherTls)
+        other.manager.join(station.code(), DeviceRole.OFFICE, emptySet())
+        assertTrue(station.await<PairingState.Comparing>().leavesGroup)
+        other.manager.cancel()
+    }
+
+    @Test
+    fun `a new attempt ends the running one`() = runBlocking {
+        compare()
+        val code = station.code()
+        assertEquals(PairingProblem.CONNECTION, phone.problem())
+        phone.manager.join(code, DeviceRole.BEDROOM, emptySet())
+        phone.await<PairingState.Comparing>()
+        station.await<PairingState.Comparing>()
+        Unit
+    }
+
+    @Test
     fun `an unused invitation expires`() = runBlocking {
         station.code()
         clock.addAndGet(PairingInvitation.LIFETIME_MS)
@@ -203,7 +275,7 @@ class PairingManagerTest {
     }
 
     @Test
-    fun `what cannot work is said before anything is sent`() = runBlocking {
+    fun `what cannot work is said`() = runBlocking {
         phone.manager.join("https://example.org", DeviceRole.BEDROOM, emptySet())
         assertEquals(PairingProblem.BAD_CODE, phone.problem())
         phone.manager.join("example.org", 80, DeviceRole.BEDROOM, emptySet())
@@ -231,5 +303,22 @@ class PairingManagerTest {
     fun `the state does not reveal the code`() = runBlocking {
         val code = station.code()
         assertTrue(code !in station.manager.state.value.toString())
+    }
+}
+
+/** Runs everything on [Dispatchers.IO] until it holds. */
+private class HoldingDispatcher : CoroutineDispatcher() {
+    private val held = CopyOnWriteArrayList<Pair<CoroutineContext, Runnable>>()
+
+    @Volatile
+    var isHolding = false
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (isHolding) held += context to block else Dispatchers.IO.dispatch(context, block)
+    }
+
+    fun release() {
+        isHolding = false
+        held.forEach { (context, block) -> Dispatchers.IO.dispatch(context, block) }
     }
 }

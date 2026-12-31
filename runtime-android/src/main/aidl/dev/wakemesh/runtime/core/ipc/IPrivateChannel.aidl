@@ -24,5 +24,7 @@ interface IPrivateChannel {
     boolean pairByCode(String sessionId, String code, String role, in String[] rights);
     boolean pairByAddress(String sessionId, String address, int port, String role, in String[] rights);
     boolean pairConfirm(String sessionId);
+    /** Says no after the comparison. */
+    boolean pairDecline(String sessionId);
     boolean pairCancel(String sessionId);
 }

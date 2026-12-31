@@ -29,6 +29,9 @@ sealed interface PairingCommand {
 
     data object Confirm : PairingCommand
 
+    /** Says no after the comparison. */
+    data object Decline : PairingCommand
+
     data object Cancel : PairingCommand
 }
 
@@ -59,10 +62,9 @@ internal class PairingAccess(
             // If it ends after this line, onEnded waits for the lock and cancels what is started here.
             if (sessions.session(caller, sessionId) == null) return false
             when (command) {
-                PairingCommand.Confirm, PairingCommand.Cancel -> {
-                    if (holder?.sessionId != sessionId) return false
-                    if (command == PairingCommand.Confirm) manager.confirm() else manager.cancel()
-                }
+                PairingCommand.Confirm -> if (isOwn(sessionId)) manager.confirm() else return false
+                PairingCommand.Decline -> if (isOwn(sessionId)) manager.decline() else return false
+                PairingCommand.Cancel -> if (isOwn(sessionId)) manager.cancel() else return false
                 is PairingCommand.Invite -> start(caller, sessionId, onState) { manager.invite(command.withCode) }
                 is PairingCommand.JoinByCode ->
                     start(caller, sessionId, onState) { manager.join(command.code, command.role, command.rights) }
@@ -73,6 +75,8 @@ internal class PairingAccess(
         }
         return true
     }
+
+    private fun isOwn(sessionId: String) = holder?.sessionId == sessionId
 
     @Synchronized
     fun onEnded(caller: Caller) {

@@ -153,6 +153,8 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
 
     override fun pairConfirm(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Confirm)
 
+    override fun pairDecline(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Decline)
+
     override fun pairCancel(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Cancel)
 
     private fun pair(sessionId: String?, command: PairingCommand): Boolean {

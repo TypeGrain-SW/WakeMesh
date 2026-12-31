@@ -19,6 +19,7 @@ parcelable PairingParcel {
     String[] rights = {};
     @nullable String model;
     boolean replacesMember;
+    boolean leavesGroup;
     boolean isConfirmed;
     /** Name of PairingProblem. */
     @nullable String problem;

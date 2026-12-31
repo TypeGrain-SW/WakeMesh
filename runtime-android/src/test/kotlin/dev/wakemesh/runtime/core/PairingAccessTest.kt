@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import com.google.protobuf.ByteString
 import dev.wakemesh.channel.pairing.KeyFingerprint
 import dev.wakemesh.channel.pairing.PairingCheck
 import dev.wakemesh.protocol.DeviceRole
@@ -13,8 +14,8 @@ import dev.wakemesh.runtime.pairing.localAddressOf
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.security.SessionManager
-import com.google.protobuf.ByteString
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -49,7 +50,7 @@ class PairingAccessTest {
         repeat(100) {
             try {
                 Socket().use { it.connect(InetSocketAddress(invitation.host, invitation.port), 200) }
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 return false
             }
             Thread.sleep(20)
@@ -141,13 +142,13 @@ class PairingAccessTest {
         assertArrayEquals(station.groups.toTypedArray(), inviting.stationKey)
 
         val comparing = PairingState.Comparing(
-            PairingCheck.Fingerprints(station, phone), DeviceRole.OFFICE, setOf(MemberRight.CONTROL_ACTIVE), "Tab", replacesMember = true,
+            PairingCheck.Fingerprints(station, phone), DeviceRole.OFFICE, setOf(MemberRight.CONTROL_ACTIVE), "Tab", replacesMember = true, leavesGroup = true,
         )
         val long = comparing.toParcel()
         assertArrayEquals(phone.groups.toTypedArray(), long.phoneKey)
         assertArrayEquals(station.groups.toTypedArray(), long.stationKey)
         assertArrayEquals(arrayOf("CONTROL_ACTIVE"), long.rights)
-        assertEquals(listOf("COMPARING", null, "OFFICE", "Tab", true, false), long.run { listOf(stage, digits, role, model, replacesMember, isConfirmed) })
+        assertEquals(listOf("COMPARING", null, "OFFICE", "Tab", true, true, false), long.run { listOf(stage, digits, role, model, replacesMember, leavesGroup, isConfirmed) })
         val short = comparing.copy(check = PairingCheck.ShortCode("01234567"), isConfirmed = true).toParcel()
         assertEquals(listOf("01234567", true, 0), listOf(short.digits, short.isConfirmed, short.phoneKey.size))
 

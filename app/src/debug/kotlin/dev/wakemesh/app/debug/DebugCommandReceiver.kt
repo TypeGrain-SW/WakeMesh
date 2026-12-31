@@ -17,6 +17,7 @@ import dev.wakemesh.runtime.core.CoreProcess
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.PrivateEvents
 import dev.wakemesh.runtime.core.PrivateView
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.Instant
@@ -101,6 +102,8 @@ class DebugCommandReceiver : BroadcastReceiver() {
                 override fun onSchedule(sessionId: String, view: PrivateView) {
                     views.value = view
                 }
+
+                override fun onPairing(sessionId: String, state: PairingState) = Unit
 
                 override fun onSessionEnded(reason: EndReason) = Unit
             },

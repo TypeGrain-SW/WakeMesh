@@ -16,12 +16,13 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 
-fun testKeys(tls: TlsIdentity): NodeKeys {
+fun testKeys(tls: TlsIdentity, beforeSigning: () -> Unit = {}): NodeKeys {
     val sign = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     return NodeKeys(
         tls = tls,
         signKey = ByteString.copyFrom(sign.public.encoded),
         signer = { message ->
+            beforeSigning()
             Signature.getInstance("SHA256withECDSA").run {
                 initSign(sign.private)
                 update(message)
