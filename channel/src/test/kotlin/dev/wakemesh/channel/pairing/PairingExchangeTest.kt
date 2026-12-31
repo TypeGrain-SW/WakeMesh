@@ -15,10 +15,13 @@ import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.v1.PairingClaim
 import dev.wakemesh.protocol.v1.PairingMessage
 import dev.wakemesh.protocol.v1.PairingOffer
+import dev.wakemesh.protocol.v1.PairingRefused
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -94,6 +97,26 @@ class PairingExchangeTest {
 
     private fun member(device: Device, role: DeviceRole = DeviceRole.BEDROOM, rights: Set<MemberRight> = emptySet()) =
         device.identity.asMember(role, rights)
+
+    /** Reads the next message of the station like a peer that does not use our code. */
+    private fun PinnedConnection.next(): PairingMessage {
+        val input = DataInputStream(socket.inputStream)
+        return PairingMessage.parseFrom(ByteArray(input.readInt()).also(input::readFully))
+    }
+
+    /** Hangs up after the refusal, like a real phone, and returns the reason. */
+    private fun PinnedConnection.refusal(): String {
+        while (true) {
+            val message = next()
+            if (message.bodyCase == PairingMessage.BodyCase.REFUSED) return message.refused.reason.also { close() }
+        }
+    }
+
+    /** The station waits for the peer to hang up: a connection closed too early loses the last message. */
+    private fun PinnedConnection.assertStillOpen() {
+        socket.soTimeout = 300
+        assertThrows<SocketTimeoutException> { socket.inputStream.read() }
+    }
 
     /** Both devices have shown the check. */
     private fun shown(rights: Set<MemberRight> = emptySet()): Pair<PhonePairing, StationSession> {
@@ -226,9 +249,9 @@ class PairingExchangeTest {
             )
             val confirmed = served.result().confirmLater()
             send(PairingMessage.newBuilder().setMembership(composition.message))
+            assertEquals(PairingFailure.INVALID.name, connection.refusal(), name)
             assertEquals(PairingFailure.INVALID, failureOf { confirmed.result() }, name)
             assertTrue(stored.isEmpty(), name)
-            connection.socket.close()
         }
     }
 
@@ -249,14 +272,15 @@ class PairingExchangeTest {
             val invitation = StationPairing(station.identity, "", hasCode = true, clock::get)
             val nonce = invitation.ticket("127.0.0.1", 1, 5).nonce
             val served = serve(invitation)
-            connect().socket.use { socket ->
-                val output = DataOutputStream(socket.outputStream)
+            connect().use { connection ->
+                val output = DataOutputStream(connection.socket.outputStream)
                 val claim = PairingClaim.newBuilder().setVersion(1).setNonce(nonce)
                 for (message in listOf(PairingMessage.newBuilder().setClaim(claim), PairingMessage.newBuilder().setOffer(offer))) {
                     val bytes = message.build().toByteArray()
                     output.writeInt(bytes.size)
                     output.write(bytes)
                 }
+                assertEquals(PairingFailure.INVALID.name, connection.refusal())
                 assertEquals(PairingFailure.INVALID, failureOf { served.result() })
             }
         }
@@ -274,8 +298,9 @@ class PairingExchangeTest {
         )
         for ((bytes, failure) in messages) {
             val served = serve()
-            connect(thief).socket.use {
-                it.outputStream.write(bytes)
+            connect(thief).use {
+                it.socket.outputStream.write(bytes)
+                assertEquals(failure.name, it.refusal())
                 assertEquals(failure, failureOf { served.result() })
             }
         }
@@ -283,6 +308,62 @@ class PairingExchangeTest {
         connect(thief).socket.close()
         assertEquals(PairingFailure.CONNECTION, failureOf { served.result() })
         assertEquals(InvitationStage.Open, pairing.stage)
+    }
+
+    @Test
+    fun `the station does not hang up before the phone has read the result`() {
+        val served = serve()
+        connect().use { connection ->
+            val output = DataOutputStream(connection.socket.outputStream)
+            fun send(message: PairingMessage.Builder) = message.build().toByteArray().let {
+                output.writeInt(it.size)
+                output.write(it)
+            }
+            send(PairingMessage.newBuilder().setClaim(PairingClaim.newBuilder().setVersion(1).setNonce(ticket.nonce)))
+            send(
+                PairingMessage.newBuilder().setOffer(
+                    PairingOffer.newBuilder().setGroupId(GROUP).setOwnerId(phone.identity.deviceId)
+                        .setSignKey(phone.identity.signKey).setRole("BEDROOM"),
+                ),
+            )
+            val confirmed = served.result().confirmLater()
+            send(PairingMessage.newBuilder().setMembership(owner.found(GROUP, 2, member(station)).message))
+            val answers = List(3) { connection.next().bodyCase }
+            assertEquals(PairingMessage.BodyCase.DONE, answers.last())
+            connection.assertStillOpen()
+            // A silent phone does not hold the station for long.
+            confirmed.get(5, TimeUnit.SECONDS)
+        }
+        assertEquals(1, stored.size)
+    }
+
+    @Test
+    fun `the station does not hang up before the peer has read the refusal`() {
+        val served = serve()
+        connect(thief).use {
+            it.socket.outputStream.write(byteArrayOf(0, 0, 0, 0))
+            assertEquals(PairingFailure.INVALID.name, it.next().refused.reason)
+            it.assertStillOpen()
+            assertEquals(PairingFailure.INVALID, failureOf { served.result() })
+        }
+    }
+
+    /** Otherwise both sides would wait for each other. */
+    @Test
+    fun `whoever hears a refusal hangs up at once`() {
+        val served = serve()
+        connect(thief).use {
+            val refusal = PairingMessage.newBuilder().setRefused(PairingRefused.newBuilder().setReason("DECLINED")).build().toByteArray()
+            DataOutputStream(it.socket.outputStream).run {
+                writeInt(refusal.size)
+                write(refusal)
+            }
+            assertEquals(PairingFailure.DECLINED, failureOf { served.result() })
+            it.socket.soTimeout = 500
+            // The end of the stream or a reset connection, but no silence and no second refusal.
+            val read = runCatching { it.socket.inputStream.read() }
+            assertTrue(read.getOrDefault(-1) == -1 && read.exceptionOrNull() !is SocketTimeoutException, "$read")
+        }
     }
 
     @Test

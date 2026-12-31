@@ -50,7 +50,10 @@ internal fun storing(store: () -> Unit) = try {
 }
 
 /** Messages of a pairing over one connection. Blocking, not thread-safe except for [close] and [abort]. */
-internal class PairingLink(private val connection: PinnedConnection) : Closeable {
+internal class PairingLink(
+    private val connection: PinnedConnection,
+    private val hangUpTimeoutMs: Long = HANG_UP_TIMEOUT_MS,
+) : Closeable {
     val peerKey get() = connection.tlsKey
     private val input = connection.socket.inputStream
     private val output = DataOutputStream(connection.socket.outputStream)
@@ -78,7 +81,11 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
         } catch (e: InvalidProtocolBufferException) {
             throw PairingException(PairingFailure.INVALID, e)
         }
-        if (message.bodyCase == PairingMessage.BodyCase.REFUSED) throw PairingException(message.refused.failure())
+        if (message.bodyCase == PairingMessage.BodyCase.REFUSED) {
+            // The peer waits for it, see closeAfterPeer.
+            close()
+            throw PairingException(message.refused.failure())
+        }
         if (message.bodyCase != expected) throw PairingException(PairingFailure.INVALID)
         return message
     }
@@ -98,14 +105,35 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
         return bytes
     }
 
+    /**
+     * For the side that has sent the last message. Closing at once can destroy a message that the peer has not
+     * read yet, so the peer hangs up first. Whatever it still sends is ignored, and a silent peer gets only
+     * [hangUpTimeoutMs].
+     */
+    fun closeAfterPeer() {
+        try {
+            connected(hangUpTimeoutMs) {
+                connection.socket.soTimeout = hangUpTimeoutMs.toInt()
+                val ignored = ByteArray(1024)
+                while (input.read(ignored) >= 0) {
+                    // Until the peer hangs up.
+                }
+            }
+        } catch (_: PairingException) {
+            // Lost or too slow. There is nothing more to say.
+        }
+        close()
+    }
+
     /** Tells the peer why and hangs up. The connection may be gone already. */
     fun refuse(failure: PairingFailure) {
         try {
             send(PairingMessage.newBuilder().setRefused(PairingRefused.newBuilder().setReason(failure.name)).build())
         } catch (_: PairingException) {
             // The peer sees the closed connection instead.
+            return close()
         }
-        close()
+        closeAfterPeer()
     }
 
     override fun close() = connection.close()
@@ -124,11 +152,13 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
         throw PairingException(PairingFailure.CONNECTION, e)
     }
 
-    private companion object {
+    companion object {
+        const val HANG_UP_TIMEOUT_MS = 2_000L
+
         /** The largest message carries a composition: 48 KiB with a signature of 4 KiB. */
-        const val MAX_MESSAGE_BYTES = 56 * 1024
-        const val SEND_TIMEOUT_MS = 10_000L
-        const val GRACE_MS = 500L
-        const val MAX_WAIT_MS = PairingInvitation.LIFETIME_MS
+        private const val MAX_MESSAGE_BYTES = 56 * 1024
+        private const val SEND_TIMEOUT_MS = 10_000L
+        private const val GRACE_MS = 500L
+        private const val MAX_WAIT_MS = PairingInvitation.LIFETIME_MS
     }
 }
