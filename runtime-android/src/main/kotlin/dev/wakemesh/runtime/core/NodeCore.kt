@@ -157,9 +157,10 @@ class NodeCore(
         }
     }
 
-    /** The locked and the damaged storage know nothing about the peers, so they change nothing. */
+    /** The locked storage knows nothing about the peers, so it changes nothing. A damaged one cannot use a connection. */
     private fun keepLink(runtime: NodeRuntime) {
-        if (runtime.mode == StorageMode.FULL) parts.linkKeeper.keep(runtime.stored.state.household.members.size > 1)
+        if (runtime.mode == StorageMode.LOCKED) return
+        parts.linkKeeper.keep(runtime.mode == StorageMode.FULL && runtime.stored.state.household.members.size > 1)
     }
 
     /** The transport has a new connection to [peer]. What was sent before may be lost. */

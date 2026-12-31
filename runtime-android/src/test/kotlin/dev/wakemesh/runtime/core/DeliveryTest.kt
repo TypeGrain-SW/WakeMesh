@@ -321,6 +321,19 @@ class DeliveryTest {
     }
 
     @Test
+    fun `the locked storage leaves the process as it is, a damaged one lets it go`() = onPair {
+        it.start()
+        it.phone.kept.clear()
+        it.phone.boot()
+        it.phone.core.refresh()
+        assertTrue(it.phone.kept.isEmpty())
+
+        it.phone.store.unreadable = true
+        it.phone.boot(isUnlocked = true)
+        assertEquals(setOf(false), it.phone.kept.map { (hasPeers, _) -> hasPeers }.toSet())
+    }
+
+    @Test
     fun `an unreadable queue does not cost the alarm`() = onPair {
         it.start()
         it.saveForBoth()
