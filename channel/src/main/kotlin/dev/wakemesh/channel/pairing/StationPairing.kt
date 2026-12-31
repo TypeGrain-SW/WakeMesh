@@ -96,7 +96,7 @@ class StationPairing internal constructor(
      */
     fun serve(connection: PinnedConnection): StationSession {
         require(self.tlsKey == connection.localKey) { "the connection belongs to another identity" }
-        val link = PairingLink(connection)
+        val link = PairingLink(connection, minOf(stepTimeoutMs, PairingLink.HANG_UP_TIMEOUT_MS))
         val fingerprint = KeyFingerprint.of(link.peerKey).hex
         refusing(link) {
             val claim = link.receive(BodyCase.CLAIM, stepTimeoutMs).claim
@@ -136,7 +136,7 @@ class StationPairing internal constructor(
             } catch (_: PairingException) {
                 // The station is a member now. The phone learns it from the first HELLO.
             }
-            link.close()
+            link.closeAfterPeer()
             return composition
         }
 
