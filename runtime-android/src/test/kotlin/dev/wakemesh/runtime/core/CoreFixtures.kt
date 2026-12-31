@@ -55,7 +55,12 @@ class DyingAudio : AlarmAudio {
 
 /** One device: files, timers and the clock survive a process; [hub] is the process. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class CoreDevice(private val test: TestScope, directory: File, start: String = "2027-01-04T06:00") {
+class CoreDevice(
+    private val test: TestScope,
+    directory: File,
+    start: String = "2027-01-04T06:00",
+    private val ownUid: Int = OWN_UID,
+) {
     val clock = FakeClock(at(start))
     val memory = MemoryStore()
     var store = BreakableStore(memory)
@@ -64,6 +69,7 @@ class CoreDevice(private val test: TestScope, directory: File, start: String = "
     var audio: AlarmAudio = FakeAudio()
     val outbox = FakeOutbox()
     val notices = mutableListOf<Notice>()
+    val soundSources = mutableListOf<WakeSource>()
     var facts = PlatformFacts()
     var unlocked = true
     var mainOpened = 0
@@ -86,7 +92,7 @@ class CoreDevice(private val test: TestScope, directory: File, start: String = "
         val background = test.backgroundScope.coroutineContext
         process = CoroutineScope(background + Job(background.job) + UnconfinedTestDispatcher(test.testScheduler))
         hub = ClientHub(
-            ownUid = OWN_UID,
+            ownUid = ownUid,
             clock = { test.testScheduler.currentTime },
             tokens = SequentialTokens(),
             scope = process,
@@ -99,7 +105,10 @@ class CoreDevice(private val test: TestScope, directory: File, start: String = "
                 },
                 scheduler = AlarmClockScheduler(alarms),
                 audio = object : AlarmAudio {
-                    override suspend fun start(request: SoundRequest, source: WakeSource) = audio.start(request, source)
+                    override suspend fun start(request: SoundRequest, source: WakeSource): AudioStart {
+                        soundSources += source
+                        return audio.start(request, source)
+                    }
 
                     override suspend fun stop(occurrenceId: OccurrenceId) = audio.stop(occurrenceId)
                 },

@@ -48,9 +48,9 @@ class ClientHub(
     /** Every way into the engine for local commands starts from a client of this hub. */
     val core = NodeCore(parts, scope, sessions, tokens)
 
+    /** It only listens: [PublicClient.recheck] is what opens the node for a screen. */
     fun openPublic(uid: Int, onState: (PublicSnapshot) -> Unit): PublicClient {
         val caller = sessions.connect(uid) ?: throw ForeignCallerException()
-        scope.launch { core.refresh() }
         return PublicClient(caller, scope.launch { core.publicState.filterNotNull().collect { onState(it) } })
     }
 

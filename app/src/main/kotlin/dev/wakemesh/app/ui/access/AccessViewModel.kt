@@ -47,12 +47,7 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     private var shown: String? = null
 
     init {
-        viewModelScope.launch {
-            var wasOpen = false
-            session.collect {
-                if (it != null) wasOpen = true else if (wasOpen) mutableUi.value = AccessUi.Closed
-            }
-        }
+        viewModelScope.launch { session.collect { if (it == null) close() } }
         begin()
     }
 
@@ -91,13 +86,26 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
         confirmed.value = null
         val isOpen = access.finish(requestId, outcome.method)
         mutableUi.value = if (isOpen) AccessUi.Open else AccessUi.Refused(AccessProblem.UNAVAILABLE)
+        // The session may have ended before the line above.
+        if (session.value == null) close()
     }
 
     fun touch() = session.value?.touch() ?: Unit
 
-    fun hidden() = access.hidden()
+    fun hidden() {
+        access.hidden()
+        close()
+    }
 
-    fun lock() = access.lock()
+    fun lock() {
+        access.lock()
+        close()
+    }
+
+    /** Only an open screen closes with its session; a refusal stays readable. */
+    private fun close() {
+        mutableUi.compareAndSet(AccessUi.Open, AccessUi.Closed)
+    }
 
     private fun problem(reason: AuthFailure) = when (reason) {
         AuthFailure.LOCKED_OUT -> AccessProblem.LOCKED_OUT

@@ -27,10 +27,12 @@ private const val CALL_LIMIT_MS = 10_000L
 class CoreBinder(private val hub: ClientHub) : ICore.Stub() {
     override fun openPublic(callback: IPublicCallback): IPublicChannel {
         val closer = Closer()
-        val client = hub.openPublic(getCallingUid()) { state ->
+        val uid = getCallingUid()
+        val client = hub.openPublic(uid) { state ->
             closer.closeOnFailure { callback.onState(state.toParcel()) }
         }
         closer.watch(callback.asBinder(), client::close)
+        client.recheck(uid)
         return PublicChannel(client)
     }
 

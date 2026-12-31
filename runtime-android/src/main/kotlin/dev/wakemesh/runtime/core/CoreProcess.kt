@@ -139,7 +139,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
                     val next = facts.batteryPercent to facts.externalPower
                     if (next == power) return
                     power = next
-                    scope.launch { core.refresh() }
+                    scope.launch { core.refreshIfOpen() }
                 }
             }
         }

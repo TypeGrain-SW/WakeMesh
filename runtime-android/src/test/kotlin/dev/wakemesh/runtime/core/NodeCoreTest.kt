@@ -10,6 +10,7 @@ import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
+import dev.wakemesh.domain.model.TriggerPurpose
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.domain.publicapi.PublicMode
@@ -150,6 +151,25 @@ class NodeCoreTest {
 
         it.advanceTo("2027-01-04T07:00")
         assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
+    }
+
+    /** The same calls as in CoreProcess: the notification client, the sticky battery broadcast and the start. */
+    @Test
+    fun `nothing inside a cold process opens the node before the exact alarm that has started it`() = onDevice {
+        it.save(daily(it))
+        val timer = it.alarms.timers.minByOrNull { entry -> entry.value }!!.key
+        it.killProcess()
+        it.clock.advanceTo(at("2027-01-04T07:00"))
+        it.startProcess()
+        it.hub.openPublic(OWN_UID) {}
+        it.core.refreshIfOpen()
+        it.core.start()
+        assertNull(it.core.publicState.value)
+
+        it.fire(timer)
+        assertEquals(listOf(WakeSource.EXACT_ALARM), it.soundSources)
+        assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
+        assertTrue(it.alarms.ringTimers().keys.none { key -> key.purpose == TriggerPurpose.CHECK })
     }
 
     @Test

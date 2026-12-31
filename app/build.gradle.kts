@@ -25,6 +25,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // The Binder clients are tested on the JVM: stubs of Binder must not throw there.
+    testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         abortOnError = true
         checkDependencies = true
@@ -52,6 +54,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
     testRuntimeOnly(libs.junit.launcher)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

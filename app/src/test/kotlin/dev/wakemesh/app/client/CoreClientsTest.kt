@@ -1,0 +1,312 @@
+package dev.wakemesh.app.client
+
+import android.os.DeadObjectException
+import dev.wakemesh.app.ui.access.AccessProblem
+import dev.wakemesh.app.ui.access.AccessUi
+import dev.wakemesh.app.ui.access.AccessViewModel
+import dev.wakemesh.app.ui.schedule.AlarmDraft
+import dev.wakemesh.app.ui.schedule.ArmedState
+import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
+import dev.wakemesh.app.ui.schedule.RepeatMode
+import dev.wakemesh.app.ui.schedule.RiskState
+import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.domain.publicapi.PublicReadiness
+import dev.wakemesh.runtime.core.ArmedStatus
+import dev.wakemesh.runtime.core.AlarmRisk
+import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.ReadinessIssue
+import dev.wakemesh.runtime.core.ipc.AlarmParcel
+import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
+import dev.wakemesh.runtime.core.ipc.ICore
+import dev.wakemesh.runtime.core.ipc.IPrivateCallback
+import dev.wakemesh.runtime.core.ipc.IPrivateChannel
+import dev.wakemesh.runtime.core.ipc.IPublicCallback
+import dev.wakemesh.runtime.core.ipc.IPublicChannel
+import dev.wakemesh.runtime.core.ipc.PublicStateParcel
+import dev.wakemesh.runtime.core.ipc.ScheduleParcel
+import dev.wakemesh.runtime.security.AuthFailure
+import dev.wakemesh.runtime.security.AuthMethod
+import dev.wakemesh.runtime.security.AuthOutcome
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/** Core on the other side of the Binder, answering from a script. */
+private class FakeCore : ICore.Default(), CoreSource {
+    override val core = MutableStateFlow<ICore?>(this)
+    lateinit var publicCallback: IPublicCallback
+    lateinit var privateCallback: IPrivateCallback
+    val calls = CopyOnWriteArrayList<String>()
+    var isDead = false
+    var sessionId: String? = "s1"
+
+    /** Runs inside finishAuth, before its answer: callbacks may overtake it. */
+    var beforeGrant: () -> Unit = {}
+    var saved: AlarmParcel? = null
+
+    override fun openPublic(callback: IPublicCallback): IPublicChannel {
+        publicCallback = callback
+        return object : IPublicChannel.Default() {
+            override fun act(token: String, action: String): String {
+                if (isDead) throw DeadObjectException()
+                return PublicActionResult.APPLIED.name
+            }
+        }
+    }
+
+    override fun openPrivate(callback: IPrivateCallback): IPrivateChannel {
+        privateCallback = callback
+        return object : IPrivateChannel.Default() {
+            override fun beginAuth() = "request"
+
+            override fun finishAuth(requestId: String, method: String): String? {
+                calls += "finish:$requestId:$method"
+                beforeGrant()
+                return sessionId
+            }
+
+            override fun cancelAuth(requestId: String) {
+                calls += "cancel:$requestId"
+            }
+
+            override fun hidden() {
+                calls += "hidden"
+            }
+
+            override fun touch(sessionId: String) {
+                calls += "touch:$sessionId"
+            }
+
+            override fun save(sessionId: String, alarm: AlarmParcel): String {
+                if (isDead) throw DeadObjectException()
+                saved = alarm
+                return EditResult.SAVED.name
+            }
+        }
+    }
+}
+
+private fun schedule() = ScheduleParcel().apply {
+    selfId = "self"
+    zoneId = "Asia/Jerusalem"
+    issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
+    alarms = arrayOf(
+        AlarmViewParcel().apply {
+            alarm = AlarmParcel().apply {
+                alarmId = "a"
+                baseRevision = 3
+                enabled = true
+                minuteOfDay = 425
+                zoneId = "Europe/Paris"
+                isoDays = intArrayOf(1, 7)
+                targetIds = arrayOf("self")
+                targetOffsetsSec = intArrayOf(90)
+                snoozeSec = 300
+                label = "Work"
+            }
+            armed = ArmedStatus.FAILED.name
+            risk = AlarmRisk.MAY_NOT_RING.name
+            nextDate = "2027-01-04"
+            nextUtcMs = 42
+            skippedDates = arrayOf("2027-01-10")
+        },
+    )
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CoreClientsTest {
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val core = FakeCore()
+    private var now = 0L
+    private val access by lazy { PrivateAccess(core, scope) { now } }
+
+    @BeforeEach
+    fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
+
+    @AfterEach
+    fun tearDown() {
+        scope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    private fun <T> StateFlow<T>.await(condition: (T) -> Boolean): T =
+        runBlocking { withTimeout(5_000) { first(condition) } }
+
+    private fun eventually(condition: () -> Boolean) = runBlocking {
+        withTimeout(5_000) { while (!condition()) delay(5) }
+    }
+
+    private fun signIn(): PrivateScheduleSession = runBlocking {
+        val request = checkNotNull(access.begin())
+        assertTrue(access.finish(request, AuthMethod.DEVICE_CREDENTIAL))
+        checkNotNull(access.session.value)
+    }
+
+    @Test
+    fun `a lost Core clears the public state and a call to it fails`() {
+        val client = CorePublicClient(core, scope)
+        eventually { runCatching { core.publicCallback }.isSuccess }
+        core.publicCallback.onState(
+            PublicStateParcel().apply {
+                mode = "AMBIENT"
+                readiness = "READY"
+                otherStationMayRing = true
+            },
+        )
+        val shown = client.state.await { it != null }
+        assertEquals(PublicReadiness.READY, shown?.station?.readiness)
+        assertEquals(true, shown?.otherStationMayRing)
+
+        core.isDead = true
+        assertEquals(PublicActionResult.FAILED, runBlocking { client.stop("t") })
+        core.core.value = null
+        client.state.await { it == null }
+        assertEquals(PublicActionResult.FAILED, runBlocking { client.stop("t") })
+    }
+
+    @Test
+    fun `a schedule that overtakes the grant is not lost`() {
+        core.beforeGrant = { core.privateCallback.onSchedule("s1", schedule()) }
+
+        val item = checkNotNull(signIn().schedule.value).alarms.single()
+        assertEquals(LocalTime.of(7, 5), item.draft.time)
+        assertEquals(ZoneId.of("Europe/Paris"), item.draft.zone)
+        assertEquals(mapOf("self" to 90), item.draft.targets)
+        assertEquals(ArmedState.FAILED, item.status.single().armed)
+        assertEquals(RiskState.MAY_NOT_RING, item.status.single().risk)
+        assertEquals(listOf(LocalDate.parse("2027-01-10")), item.skippedDates)
+    }
+
+    @Test
+    fun `an end that overtakes the grant wins`() {
+        core.beforeGrant = { core.privateCallback.onSessionEnded("SCREEN_OFF") }
+
+        assertFalse(runBlocking { access.finish(checkNotNull(access.begin()), AuthMethod.DEVICE_CREDENTIAL) })
+        assertNull(access.session.value)
+    }
+
+    @Test
+    fun `data of another session is ignored`() {
+        val session = signIn()
+        core.privateCallback.onSchedule("old", schedule())
+
+        assertNull(session.schedule.value)
+    }
+
+    @Test
+    fun `the end of the session, a hidden screen and a dead Core clear the private data at once`() {
+        signIn()
+        core.privateCallback.onSessionEnded("IDLE")
+        assertNull(access.session.value)
+
+        signIn()
+        access.hidden()
+        assertNull(access.session.value)
+        eventually { "hidden" in core.calls }
+
+        val session = signIn()
+        core.isDead = true
+        assertEquals(EditResult.FAILED, runBlocking { session.save(AlarmDraft()) })
+        core.core.value = null
+        assertNull(access.session.value)
+    }
+
+    @Test
+    fun `the late echo of a repeated confirmation does not end the new session`() {
+        signIn()
+        core.privateCallback.onSessionEnded("REAUTHENTICATION")
+        assertNotNull(access.session.value)
+    }
+
+    @Test
+    fun `touches are sent at most once per second`() {
+        val session = signIn()
+        repeat(5) { session.touch() }
+        now += 1_000
+        session.touch()
+
+        eventually { core.calls.count { it == "touch:s1" } == 2 }
+    }
+
+    @Test
+    fun `a draft reaches Core unchanged`() {
+        val draft = AlarmDraft(
+            alarmId = "a", baseRevision = 4, time = LocalTime.of(23, 59), repeat = RepeatMode.ONCE,
+            oneShotDate = LocalDate.parse("2027-02-28"), targets = mapOf("x" to 0, "y" to 61), snoozeSec = 61, label = "L",
+        )
+        assertEquals(EditResult.SAVED, runBlocking { signIn().save(draft) })
+
+        val sent = checkNotNull(core.saved)
+        assertEquals(listOf("a", 4L, 1_439, null, "2027-02-28", 61, "L"),
+            listOf(sent.alarmId, sent.baseRevision, sent.minuteOfDay, sent.zoneId, sent.oneShotDate, sent.snoozeSec, sent.label))
+        assertEquals(listOf("x" to 0, "y" to 61), sent.targetIds.zip(sent.targetOffsetsSec.asIterable()))
+    }
+
+    @Test
+    fun `every status of Core has a counterpart on the screen`() {
+        ArmedStatus.entries.forEach { ArmedState.valueOf(it.name) }
+        AlarmRisk.entries.forEach { RiskState.valueOf(it.name) }
+    }
+
+    @Test
+    fun `a confirmation is used only while the screen is visible`() {
+        val model = AccessViewModel(access)
+        val request = checkNotNull(model.request.await { it != null })
+        model.onOutcome(request, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
+        assertTrue(core.calls.none { it.startsWith("finish") })
+
+        val visible = scope.launch { model.openWhenConfirmed() }
+        model.ui.await { it == AccessUi.Open }
+        visible.cancel()
+        model.hidden()
+        model.ui.await { it == AccessUi.Closed }
+    }
+
+    @Test
+    fun `refused confirmations have their own screens`() {
+        mapOf(
+            AuthOutcome.NotConfigured to AccessUi.NoScreenLock,
+            AuthOutcome.Cancelled to AccessUi.Closed,
+            AuthOutcome.Failed(AuthFailure.LOCKED_OUT) to AccessUi.Refused(AccessProblem.LOCKED_OUT),
+        ).forEach { (outcome, expected) ->
+            val model = AccessViewModel(access)
+            model.onOutcome(checkNotNull(model.request.await { it != null }), outcome)
+            assertEquals(expected, model.ui.value)
+        }
+        assertNull(access.session.value)
+    }
+
+    @Test
+    fun `without a grant the private screen stays closed`() {
+        core.sessionId = null
+        val model = AccessViewModel(access)
+        val request = checkNotNull(model.request.await { it != null })
+        scope.launch { model.openWhenConfirmed() }
+        model.onOutcome(request, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
+
+        model.ui.await { it == AccessUi.Refused(AccessProblem.UNAVAILABLE) }
+        assertNull(model.session.value)
+    }
+}

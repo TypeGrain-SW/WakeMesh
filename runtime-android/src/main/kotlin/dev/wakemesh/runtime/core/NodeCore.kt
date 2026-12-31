@@ -115,15 +115,22 @@ class NodeCore(
     }
 
     /** Power, permissions or the visible screen have changed. A returned permission re-arms the plans. */
-    suspend fun refresh() = guarded("refresh") {
-        serial {
-            val runtime = runtime(WakeSource.SYSTEM)
-            val refused = runtime.stored.state.occurrences.values.any { it.phase == Phase.DEGRADED }
-            if (refused && parts.facts().exactAlarms) {
-                reduce(runtime, Input.Reconcile(ReconcileReason.PERMISSION_CHANGED), WakeSource.SYSTEM)
-            } else {
-                publish(runtime)
-            }
+    suspend fun refresh() = guarded("refresh") { serial { refresh(runtime(WakeSource.SYSTEM)) } }
+
+    /**
+     * For events that the process itself receives at its start. They must not open the node: that is left
+     * to the event that has started the process, because only its source may start the sound service.
+     */
+    suspend fun refreshIfOpen() = guarded("refresh") {
+        serial { if (node != null) refresh(runtime(WakeSource.SYSTEM)) }
+    }
+
+    private suspend fun refresh(runtime: NodeRuntime) {
+        val refused = runtime.stored.state.occurrences.values.any { it.phase == Phase.DEGRADED }
+        if (refused && parts.facts().exactAlarms) {
+            reduce(runtime, Input.Reconcile(ReconcileReason.PERMISSION_CHANGED), WakeSource.SYSTEM)
+        } else {
+            publish(runtime)
         }
     }
 
