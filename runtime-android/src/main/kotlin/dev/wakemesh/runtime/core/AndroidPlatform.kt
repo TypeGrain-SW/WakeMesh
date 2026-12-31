@@ -57,8 +57,14 @@ internal class AndroidPlatform(private val context: Context) {
  */
 internal class NoticeNotifier(private val context: Context, private val bootId: String) : NoticeSink, StorageNotice {
     private val shownDamage = File(context.createDeviceProtectedStorageContext().filesDir, "storage-notice")
+    private val audioFailure =
+        ShownNotice(File(context.createDeviceProtectedStorageContext().filesDir, "audio-notice"), bootId)
 
-    override suspend fun post(notice: Effect.Notify) = show(notice.notice.name, textOf(notice.notice))
+    override suspend fun post(notice: Effect.Notify) {
+        val show = { show(notice.notice.name, textOf(notice.notice)) }
+        // The id of the effect is the same for every failed attempt of one ring.
+        if (notice.notice == Notice.AUDIO_FAILED) audioFailure.once(notice.id.value, show) else show()
+    }
 
     /** Once per boot: a process that starts again with the same damage must not return a dismissed notice. */
     override fun onStorage(isDamaged: Boolean) {
@@ -76,8 +82,9 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
         }
     }
 
-    private fun show(tag: String, textId: Int) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    /** Returns false when the user has switched the notifications off. */
+    private fun show(tag: String, textId: Int): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         val name = context.getString(R.string.runtime_notice_channel)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH))
         val text = context.getString(textId)
@@ -94,6 +101,7 @@ internal class NoticeNotifier(private val context: Context, private val bootId: 
             .setAutoCancel(true)
             .build()
         manager.notify(tag, NOTIFICATION_ID, notification)
+        return manager.areNotificationsEnabled()
     }
 
     private fun textOf(notice: Notice): Int = when (notice) {
