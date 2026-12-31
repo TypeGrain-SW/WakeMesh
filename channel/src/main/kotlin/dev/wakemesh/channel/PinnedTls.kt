@@ -40,7 +40,8 @@ class PinnedConnection internal constructor(
 
     /**
      * Use this and not the `close` of [socket]: that one may wait for an answer of the peer, so a silent peer
-     * would hold the thread. Also ends a read in another thread.
+     * would hold the thread. Also ends a read in another thread. Android counts it as network work, so never call
+     * it on the main thread.
      */
     override fun close() {
         plain.closeQuietly()
