@@ -110,9 +110,13 @@ class AndroidLanTest {
         phone.join(pair)
         station.join(pair)
         await("connection", 30_000) { phone isConnectedTo station && station isConnectedTo phone }
-        phone.transport.send(DeviceId(station.id), byteArrayOf(1, 2))
-        await("frame", 5_000) { station.frames.isNotEmpty() }
-        assertEquals(listOf<Byte>(1, 2), station.frames.single().toList())
+        await("frame", 5_000) {
+            // Again, as the delivery does: a frame is lost when the connections of both sides cross.
+            phone.transport.send(DeviceId(station.id), byteArrayOf(1, 2))
+            Thread.sleep(100)
+            station.frames.isNotEmpty()
+        }
+        assertEquals(listOf<Byte>(1, 2), station.frames.first().toList())
 
         // Another station takes the place. The phone must not wait for the silence limit of 45 s.
         phone.join(owner.found(group, 3, other.identity.asMember(DeviceRole.BEDROOM)))

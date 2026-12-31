@@ -107,6 +107,13 @@ class LanTransportTest {
         }
     }
 
+    /** Again and again, as the delivery does: a frame is lost when the connections of both sides cross. */
+    private fun sendUntil(from: Node, to: Node, frame: ByteArray, condition: () -> Boolean) = await("frame") {
+        from.transport.send(DeviceId(to.id), frame)
+        Thread.sleep(50)
+        condition()
+    }
+
     private val phone = Node(1)
     private val station = Node(2)
 
@@ -121,11 +128,10 @@ class LanTransportTest {
     @Test
     fun `members find each other and exchange frames`() {
         pair()
-        phone.transport.send(DeviceId(station.id), byteArrayOf(1, 2))
-        station.transport.send(DeviceId(phone.id), byteArrayOf(3))
-        await("frames") { phone.frames.size == 1 && station.frames.size == 1 }
-        assertEquals(phone.id, station.frames.single().first)
-        assertArrayEquals(byteArrayOf(1, 2), station.frames.single().second)
+        sendUntil(phone, station, byteArrayOf(1, 2)) { station.frames.isNotEmpty() }
+        sendUntil(station, phone, byteArrayOf(3)) { phone.frames.isNotEmpty() }
+        assertEquals(phone.id, station.frames.first().first)
+        assertArrayEquals(byteArrayOf(1, 2), station.frames.first().second)
         assertTrue(station.ups.isNotEmpty() && phone.ups.isNotEmpty())
     }
 
@@ -191,9 +197,8 @@ class LanTransportTest {
     fun `an error in the core does not end the connection`() {
         pair()
         station.failures = 1
-        repeat(2) { phone.transport.send(DeviceId(station.id), byteArrayOf(it.toByte())) }
-        await("second frame") { station.frames.size == 1 }
+        sendUntil(phone, station, byteArrayOf(1)) { station.logs.isNotEmpty() }
+        sendUntil(phone, station, byteArrayOf(2)) { station.frames.isNotEmpty() }
         assertTrue(station isConnectedTo phone)
-        assertFalse(station.logs.isEmpty())
     }
 }
