@@ -33,7 +33,11 @@ class DebugCommandReceiver : BroadcastReceiver() {
             var mustRestart = false
             try {
                 val answer = when (intent.action) {
-                    RING_SOON -> withTimeoutOrNull(LIMIT_MS) { ringSoon(process, intent.getLongExtra(LEAD, MIN_LEAD_SEC)) } ?: "TIMEOUT"
+                    RING_SOON, MOVE_LAST -> {
+                        val leadSec = intent.getLongExtra(LEAD, MIN_LEAD_SEC)
+                        val prepare = { view: PrivateView -> if (intent.action == RING_SOON) oneShot(view, leadSec) else moveLast(view, leadSec) }
+                        withTimeoutOrNull(LIMIT_MS) { edit(process, prepare) } ?: "TIMEOUT"
+                    }
                     STATE -> state(context, process)
                     SILENT, AUDIBLE -> {
                         DebugPlayback.setAudible(context, intent.action == AUDIBLE)
@@ -62,8 +66,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
         return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound playing=${playing.size} other=${other.size}"
     }
 
-    /** One-shot at the next whole minute that is at least [leadSec] away: `--el lead_sec 240`. */
-    private suspend fun ringSoon(process: CoreProcess, leadSec: Long): String {
+    private suspend fun edit(process: CoreProcess, prepare: (PrivateView) -> AlarmEdit?): String {
         val first = CompletableDeferred<PrivateView>()
         val uid = Process.myUid()
         val client = process.hub.openPrivate(
@@ -78,12 +81,21 @@ class DebugCommandReceiver : BroadcastReceiver() {
         )
         return try {
             val session = client.beginAuth(uid)?.let { client.finishAuth(uid, it, AuthMethod.DEVICE_CREDENTIAL) }
-            if (session == null) "NO_SESSION" else client.edit(uid, session, oneShot(first.await(), leadSec)).name
+            if (session == null) return "NO_SESSION"
+            val change = prepare(first.await()) ?: return "NO_ALARM"
+            client.edit(uid, session, change).name
         } finally {
             client.close()
         }
     }
 
+    /** The newest one-shot, rung or not, gets a new time, as in the editor. */
+    private fun moveLast(view: PrivateView, leadSec: Long): AlarmEdit.Save? {
+        val last = view.alarms.filter { it.spec.oneShotDate != null }.maxByOrNull { it.spec.oneShotDate!!.atTime(it.spec.localTime) }
+        return last?.let { oneShot(view, leadSec).copy(alarmId = it.spec.alarmId.value, baseRevision = it.revision) }
+    }
+
+    /** One-shot at the next whole minute that is at least [leadSec] away: `--el lead_sec 240`. */
     private fun oneShot(view: PrivateView, leadSec: Long): AlarmEdit.Save {
         val time = Instant.now().plusSeconds(leadSec.coerceIn(MIN_LEAD_SEC, MAX_LEAD_SEC) + 60).atZone(view.zone).truncatedTo(ChronoUnit.MINUTES)
         return AlarmEdit.Save(
@@ -103,6 +115,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
     private companion object {
         const val PREFIX = "dev.wakemesh.debug"
         const val RING_SOON = "$PREFIX.RING_SOON"
+        const val MOVE_LAST = "$PREFIX.MOVE_LAST"
         const val STATE = "$PREFIX.STATE"
         const val SILENT = "$PREFIX.SILENT"
         const val AUDIBLE = "$PREFIX.AUDIBLE"

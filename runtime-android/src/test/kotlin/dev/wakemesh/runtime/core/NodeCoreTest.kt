@@ -17,6 +17,7 @@ import dev.wakemesh.domain.publicapi.PublicMode
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.FakeAudio
+import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.storage.B
 import dev.wakemesh.runtime.storage.LoadResult
@@ -169,7 +170,8 @@ class NodeCoreTest {
         it.fire(timer)
         assertEquals(listOf(WakeSource.EXACT_ALARM), it.soundSources)
         assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
-        assertTrue(it.alarms.ringTimers().keys.none { key -> key.purpose == TriggerPurpose.CHECK })
+        val check = it.alarms.ringTimers().entries.single { entry -> entry.key.purpose == TriggerPurpose.CHECK }
+        assertEquals(it.clock.utcMs + RingWatchdog.PERIOD_MS, check.value, "only the watchdog, no relaunch")
     }
 
     @Test
