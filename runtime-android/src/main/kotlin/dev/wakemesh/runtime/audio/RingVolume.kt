@@ -116,8 +116,7 @@ class RaisedVolume(
         guarded(Unit) {
             // The level of the speaker is hidden now; [recover] returns it later.
             if (!device.mayRaise) return@guarded
-            if (device.level == last.expected) device.level = last.initial
-            memory.clear()
+            if (device.level != last.expected || lowerTo(last.initial)) memory.clear()
         }
     }
 
@@ -125,8 +124,16 @@ class RaisedVolume(
         if (state != State.Idle) return@guarded
         val saved = memory.load() ?: return@guarded
         if (!device.mayRaise) return@guarded
-        if (device.level > saved) device.level = saved
-        memory.clear()
+        if (device.level <= saved || lowerTo(saved)) memory.clear()
+    }
+
+    /**
+     * Android 17 ignores the change without a word when no foreground service runs, for example in a process
+     * that has just started again. The level then stays on the disk for the next attempt, at the latest the next ring.
+     */
+    private fun lowerTo(level: Int): Boolean {
+        device.level = level
+        return device.level == level
     }
 
     /** The system may refuse a change of the volume; the alarm sounds without it too. */

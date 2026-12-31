@@ -9,12 +9,16 @@ private class FakeDevice(initial: Int) : DeviceVolume {
     val history = mutableListOf<Int>()
     var headphones = false
     var refuses = false
+
+    /** Android 17 without a foreground service: no exception and no change. */
+    var ignores = false
     override var isInCall = false
     override val max = 15
     override val mayRaise get() = !headphones
     override var level = initial
         set(value) {
             if (refuses) throw SecurityException("refused")
+            if (ignores) return
             field = value
             history += value
         }
@@ -186,6 +190,40 @@ class RingVolumeTest {
         device.refuses = false
         volume.onSilence()
         assertEquals(5, device.level)
+    }
+
+    @Test
+    fun `a process that dies during a ring gives the volume back although its first attempt is ignored`() {
+        val device = FakeDevice(11)
+        RaisedVolume(device, memory).ring(toMs = 40_000)
+        assertEquals(15, device.level)
+
+        val next = RaisedVolume(device, memory)
+        device.ignores = true
+        next.recover()
+        assertEquals(11, memory.saved)
+
+        device.ignores = false
+        next.ring(toMs = 5_000)
+        assertEquals(11, device.level)
+        next.onSilence()
+        assertEquals(11, device.level)
+        assertNull(memory.saved)
+    }
+
+    @Test
+    fun `the old volume is not forgotten when the end of the ring is ignored`() {
+        val device = FakeDevice(11)
+        val volume = RaisedVolume(device, memory)
+        volume.ring(toMs = 40_000)
+        device.ignores = true
+        volume.onSilence()
+        assertEquals(11, memory.saved)
+
+        device.ignores = false
+        volume.recover()
+        assertEquals(11, device.level)
+        assertNull(memory.saved)
     }
 
     @Test
