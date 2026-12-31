@@ -27,6 +27,7 @@ import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.OWN_UID
+import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import java.time.LocalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,7 +54,7 @@ class DeliveryTest {
     @TempDir
     lateinit var directory: File
 
-    private inner class Pair(private val test: TestScope) {
+    private inner class Pair(val test: TestScope) {
         // The generated IDs of both devices would be equal otherwise.
         val phone = CoreDevice(test, File(directory, "phone").apply { mkdirs() }, idPrefix = "a0000000")
         val station = CoreDevice(test, File(directory, "station").apply { mkdirs() }, idPrefix = "b0000000")
@@ -410,13 +411,12 @@ class DeliveryTest {
     }
 
     @Test
-    fun `an older, a foreign and a composition without this node change nothing`() = onPair {
+    fun `an older, a foreign and a composition with other keys of this node change nothing`() = onPair {
         it.start()
         it.connect()
         val before = it.station.state.household
         val own = it.phone.identityOf()
         val stranger = strangerKeys()
-        val third = strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)
         val station = it.station.identityOf()
 
         // Signed with a key that is not the key of the owner, although the document says so.
@@ -424,7 +424,7 @@ class DeliveryTest {
         it.sendToStation(forged.found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
         it.sendToStation(it.owner().found(GROUP, 1, station.asMember(DeviceRole.BEDROOM)))
         it.sendToStation(it.owner().found(GROUP, 2, station.asMember(DeviceRole.OFFICE)))
-        it.sendToStation(it.owner().found(GROUP, 9, third))
+        it.sendToStation(forged.found(GROUP, 9, strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)))
         // The place of this station belongs to another device.
         it.sendToStation(it.owner().found(GROUP, 9, station.copy(hpkeKey = stranger.hpke.publicKey).asMember(DeviceRole.BEDROOM)))
         runCurrent()
@@ -432,6 +432,153 @@ class DeliveryTest {
 
         it.sendToStation(it.owner().found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
         assertEquals(9, it.station.epoch)
+    }
+
+    private suspend fun Pair.removeStation() {
+        phone.core.removeMember(station.state.self.value)
+        test.runCurrent()
+    }
+
+    private suspend fun CoreDevice.isAlone() = state.household.members == setOf(state.self) && memory.saved().group == null
+
+    private suspend fun Pair.startWithAlarm() {
+        start()
+        connect()
+        saveForBoth()
+    }
+
+    @Test
+    fun `a connected station that is removed falls silent at once, and the phone rings on`() = onPair {
+        it.startWithAlarm()
+        it.advanceBothTo("2027-01-04T07:00")
+        assertEquals(setOf(it.ring()), it.station.playing)
+        it.removeStation()
+
+        assertTrue(it.station.playing.isEmpty() && it.station.state.alarms.isEmpty() && it.station.isAlone())
+        assertEquals(null, it.station.nextTimer)
+        assertEquals(setOf(it.ring()), it.phone.playing)
+        assertEquals(setOf(it.phone.state.self), it.phone.state.household.members)
+        assertTrue(it.phone.memory.saved().farewells.isEmpty(), "the station has confirmed")
+    }
+
+    @Test
+    fun `a station that was away learns the removal at its next connection, also after a restart of the phone`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        it.removeStation()
+        assertEquals(setOf(it.station.state.self.value), it.phone.memory.saved().farewells.keys)
+        assertEquals(1, it.station.state.alarms.size)
+
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        it.connect(stationFirst = true)
+        assertTrue(it.station.isAlone() && it.station.state.alarms.isEmpty())
+        assertTrue(it.phone.memory.saved().farewells.isEmpty())
+    }
+
+    @Test
+    fun `a removal without a confirmation is not forgotten`() = onPair {
+        it.startWithAlarm()
+        it.onWay = { null }
+        it.removeStation()
+        assertEquals(1, it.phone.memory.saved().farewells.size)
+
+        // The hourly check says it again over the same connection.
+        it.onWay = { frame -> frame }
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        runCurrent()
+        assertTrue(it.station.isAlone())
+        assertTrue(it.phone.memory.saved().farewells.isEmpty())
+    }
+
+    @Test
+    fun `a late answer to a plan does not confirm the removal`() = onPair {
+        it.start()
+        it.connect()
+        val late = mutableListOf<ByteArray>()
+        it.onWay = { frame -> late += frame; frame }
+        it.saveForBoth()
+        it.disconnect()
+        it.removeStation()
+        late.forEach { frame -> it.phone.core.onFrame(it.station.state.self, frame) }
+        assertEquals(1, it.phone.memory.saved().farewells.size)
+        assertEquals(1, it.station.state.alarms.size)
+    }
+
+    @Test
+    fun `a removal that the station could not save is not confirmed`() = onPair {
+        it.startWithAlarm()
+        it.station.diskFull = true
+        it.removeStation()
+        assertEquals(1, it.phone.memory.saved().farewells.size)
+        assertEquals(1, it.station.state.alarms.size)
+
+        it.station.diskFull = false
+        it.disconnect()
+        it.connect()
+        assertTrue(it.station.isAlone())
+        assertTrue(it.phone.memory.saved().farewells.isEmpty())
+    }
+
+    @Test
+    fun `a removal that the phone could not save has not happened`() = onPair {
+        it.startWithAlarm()
+        it.phone.diskFull = true
+        assertThrows<StorageException> { it.phone.core.removeMember(it.station.state.self.value) }
+        runCurrent()
+        assertEquals(2, it.phone.state.household.members.size)
+        assertEquals(1, it.station.state.alarms.size)
+        assertFalse(it.station.isAlone())
+    }
+
+    @Test
+    fun `a removed station cannot stop the phone before it has learned the removal`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        it.removeStation()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.STOP)
+        it.connect(stationFirst = true)
+        assertEquals(setOf(it.ring()), it.phone.playing)
+        assertTrue(it.phone.logs.any { line -> "removed device" in line })
+        assertTrue(it.station.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `a station that is paired again gets the alarms, and an old farewell cannot remove it`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        it.removeStation()
+        val farewells = mutableListOf<ByteArray>()
+        it.onWay = { frame -> farewells += frame; null }
+        it.connect(phoneSpeaks = true)
+        it.disconnect()
+        it.onWay = { frame -> frame }
+
+        val alone = checkNotNull(it.phone.memory.saved().group?.verified())
+        val again = it.owner().add(alone, it.station.identityOf().asMember(DeviceRole.BEDROOM), mayReplace = false)
+        it.phone.core.changeGroup(again, alone.nextTrust)
+        it.station.core.changeGroup(again, alone.nextTrust)
+        assertTrue(it.phone.memory.saved().farewells.isEmpty())
+        it.connect()
+        assertTrue(farewells.isNotEmpty())
+        farewells.forEach { frame -> it.station.core.onFrame(it.phone.state.self, frame) }
+        runCurrent()
+
+        assertEquals(4, it.station.epoch)
+        it.saveForBoth("08:00")
+        // The first alarm has moved to the phone, and the station has learned that too.
+        val times = it.station.state.alarms.values.filter { record -> record.spec?.target(it.station.state.self) != null }
+        assertEquals(listOf(LocalTime.of(8, 0)), times.map { record -> record.spec?.localTime })
+    }
+
+    @Test
+    fun `only the owner removes, and only a station of its group`() = onPair {
+        it.start()
+        assertThrows<IllegalArgumentException> { it.station.core.removeMember(it.phone.state.self.value) }
+        assertThrows<IllegalArgumentException> { it.phone.core.removeMember(it.phone.state.self.value) }
+        assertThrows<IllegalArgumentException> { it.phone.core.removeMember(THIRD) }
+        assertEquals(2, it.phone.epoch)
     }
 
     @Test

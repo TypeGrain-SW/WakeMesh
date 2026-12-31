@@ -102,8 +102,8 @@ class LanTransportTest {
             frames += peer.value to frame
         }
 
-        fun join(composition: VerifiedMembership) {
-            group.value = NodeGroup(id, composition.document.epoch, GroupRecord.of(composition, composition.nextTrust))
+        fun join(composition: VerifiedMembership, farewells: Map<String, GroupRecord> = emptyMap()) {
+            group.value = NodeGroup(id, composition.document.epoch, GroupRecord.of(composition, composition.nextTrust), farewells)
         }
 
         infix fun isConnectedTo(other: Node) = transport.isConnected(DeviceId(other.id))
@@ -240,6 +240,34 @@ class LanTransportTest {
         assertTrue(phone isConnectedTo office)
         Thread.sleep(1_500)
         assertFalse(station isConnectedTo phone || station isConnectedTo office)
+    }
+
+    @Test
+    fun `a removed station stays reachable until it has confirmed, and its last answer still arrives`() {
+        val pair = pair()
+        val ups = phone.ups.size
+        val alone = phone.owner.remove(pair, station.id)
+        phone.join(alone, mapOf(station.id to GroupRecord.of(pair, pair.nextTrust)))
+        Thread.sleep(500)
+        assertTrue(phone isConnectedTo station)
+        assertEquals(ups, phone.ups.size)
+
+        // Also after a restart of the phone, which has no other member.
+        phone.job.cancel()
+        await("end") { !(station isConnectedTo phone) }
+        val restarted = scope.launch { phone.transport.run(phone.group) }
+        await("new connection") { phone isConnectedTo station && station isConnectedTo phone }
+        Thread.sleep(300)
+        phone.frames.clear()
+        station.group.value = NodeGroup(station.id, 3, null)
+        // The core still stops the sound and clears its queue before it answers.
+        Thread.sleep(300)
+        station.transport.send(DeviceId(phone.id), byteArrayOf(7))
+        await("last answer") { phone.frames.isNotEmpty() }
+
+        phone.join(alone)
+        await("end") { !(phone isConnectedTo station) && air.services.isEmpty() }
+        restarted.cancel()
     }
 
     @Test

@@ -57,8 +57,8 @@ private fun Reduction.planWithout(removed: Set<DeviceId>, record: AlarmRecord) {
 }
 
 /**
- * This node rings in a started occurrence instead of the removed targets that nobody else stands in for. Its targets
- * may also name a device that was removed earlier, while another one still stood in for it.
+ * This node rings in a started occurrence instead of the removed targets that nobody else stands in for. The
+ * removed ones leave its targets.
  */
 private fun Reduction.takeOver(occurrence: Occurrence) {
     if (!occurrence.isWaiting && occurrence.phase != Phase.OBSERVED && occurrence.phase != Phase.SUPPRESSED) return
@@ -66,7 +66,12 @@ private fun Reduction.takeOver(occurrence: Occurrence) {
     val (gone, rest) = occurrence.targets.values.partition { it.deviceId !in members }
     // Older rings are over. Taking them over would only report a missed alarm.
     val ahead = gone.filter { now.utcMs - it.triggerUtcMs <= Limits.LATE_MS }
-    val lost = uncovered(ahead.map { it.presenceRule to it.offsetSec }, rest.map { it.presenceRule }) ?: return
+    val lost = uncovered(ahead.map { it.presenceRule to it.offsetSec }, rest.map { it.presenceRule })
+    if (lost == null) {
+        // A device that is paired again has forgotten this ring, so it must not count as a target any more.
+        if (gone.isNotEmpty() && rest.isNotEmpty()) put(occurrence.copy(targets = occurrence.targets.filterKeys { it in members }))
+        return
+    }
     val own = localPlan(occurrence)
     val offsetSec = if (own != null && occurrence.isWaiting) minOf(lost, own.offsetSec) else lost
     val standIn = (own ?: ahead.first()).copy(

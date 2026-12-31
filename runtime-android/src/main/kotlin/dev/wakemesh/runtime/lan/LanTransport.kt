@@ -79,12 +79,18 @@ class LanTransport(
         }
     }
 
-    private fun follow(node: NodeGroup?, network: LanNetwork?) {
+    private suspend fun follow(node: NodeGroup?, network: LanNetwork?) {
         val composition = node?.group?.verified()
-        if (composition == null || !composition.hasPeersFor(node.deviceId)) return end()
+        val farewells = node?.farewells.orEmpty()
+            .mapNotNull { (id, last) -> last.verified()?.tlsKeys()?.get(id)?.let { id to it } }.toMap()
+        if (composition == null || !composition.hasPeersFor(node.deviceId) && farewells.isEmpty()) {
+            // A station that was removed has just answered over the connection that ends here.
+            if (session != null) delay(LAST_WORDS_MS)
+            return end()
+        }
         val current = session?.takeIf { it.selfId == node.deviceId && it.groupId == composition.document.groupId }
             ?: begin(node.deviceId, composition) ?: return
-        current.update(composition, network)
+        current.update(farewells + composition.tlsKeys(), network)
     }
 
     private fun VerifiedMembership.hasPeersFor(selfId: String) =
@@ -143,8 +149,8 @@ class LanTransport(
             timing = timing,
         )
 
-        fun update(composition: VerifiedMembership, next: LanNetwork?) {
-            val keys = composition.tlsKeys()
+        /** @param keys of the members, and of removed devices that still have to learn it */
+        fun update(keys: Map<String, ByteString>, next: LanNetwork?) {
             val hasNewMembers = keys != members
             if (hasNewMembers) {
                 members = keys
@@ -216,6 +222,7 @@ class LanTransport(
 
     private companion object {
         const val RETRY_MS = 60_000L
+        const val LAST_WORDS_MS = 3_000L
         const val FIRST_PAUSE_MS = 500L
         const val LONGEST_PAUSE_MS = 60_000L
         const val DOUBLINGS = 7

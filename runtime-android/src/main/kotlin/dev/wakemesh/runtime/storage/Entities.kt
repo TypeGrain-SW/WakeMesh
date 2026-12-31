@@ -70,6 +70,16 @@ data class EffectRow(
     val attempts: Int = 0,
 )
 
+/** A removed device that has not confirmed it yet, with the last composition that it was in. */
+@Entity(tableName = "farewell")
+data class FarewellRow(
+    @PrimaryKey val deviceId: String,
+    val groupId: String,
+    val ownerId: String,
+    val ownerSignKey: ByteArray,
+    val message: ByteArray,
+)
+
 /** One message for one recipient, as the delivery has put it in the queue. */
 @Entity(tableName = "outbox", indices = [Index("messageId", "recipientId", unique = true)])
 data class OutboxRow(

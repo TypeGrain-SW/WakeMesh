@@ -89,6 +89,16 @@ class GroupChangeTest {
     }
 
     @Test
+    fun `a station that is removed and paired again does not stand in for the next one`() {
+        val phone = phoneAt("07:02:00", AlarmTarget(B, 300), AlarmTarget(O, 300))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        phone.apply(Input.UpdateHousehold(HOUSEHOLD.copy(membershipEpoch = 3)))
+        phone.apply(Input.UpdateHousehold(HOUSEHOLD.copy(membershipEpoch = 4, members = setOf(P, O))))
+        phone.runTo(at("2026-12-31T07:05:00"))
+        assertEquals(setOf(today), phone.playing)
+    }
+
+    @Test
     fun `a snoozed ring of the removed station passes to the phone`() {
         val phone = phoneAt("07:01:00", AlarmTarget(O))
         val snooze = Input.RemoteSnooze(remote(O, "snooze", phone.clock.utcMs), today, 42, 1, at("2026-12-31T07:11:00"))

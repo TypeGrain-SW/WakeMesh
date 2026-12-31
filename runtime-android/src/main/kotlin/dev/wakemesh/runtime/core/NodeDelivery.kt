@@ -11,6 +11,7 @@ import dev.wakemesh.delivery.MessageKey
 import dev.wakemesh.delivery.MessageQueue
 import dev.wakemesh.delivery.Messenger
 import dev.wakemesh.delivery.QueuedMessage
+import dev.wakemesh.delivery.ack
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Input
@@ -27,6 +28,7 @@ import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
+import dev.wakemesh.protocol.confirmsApplied
 import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
@@ -34,6 +36,7 @@ import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StorageException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import java.util.UUID
 import kotlin.random.Random
 
 /** Connections to the other members of the group. No call may wait or throw. */
@@ -94,6 +97,9 @@ internal interface DeliveryHost {
     val state: State
     val group: GroupRecord?
 
+    /** See [dev.wakemesh.runtime.storage.StoredState.farewells]. */
+    val farewells: Map<String, GroupRecord>
+
     /** False while the memory knows more than the disk. */
     val isSaved: Boolean
 
@@ -106,6 +112,20 @@ internal interface DeliveryHost {
      * @throws StorageException when nothing was saved
      */
     suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust)
+
+    /**
+     * This node was removed: forgets the group and everything that came from it.
+     *
+     * @throws StorageException when nothing was saved
+     */
+    suspend fun leaveGroup()
+
+    /**
+     * [peer] knows that it was removed.
+     *
+     * @throws StorageException when nothing was saved
+     */
+    suspend fun forgetFarewell(peer: DeviceId)
 
     /** Runs [work] in the serial handler, unless the storage was opened again in the meantime. */
     fun later(delayMs: Long, work: suspend () -> Unit)
@@ -123,6 +143,7 @@ internal class NodeDelivery(
     private val codec = WireCodec()
     private val messenger = Messenger(this, PAGE_RECORDS)
     private var protection: Protection? = null
+    private val farewells = HashMap<String, Protection>()
 
     suspend fun enqueue(effect: Effect.Broadcast) = messenger.enqueue(effect, effect.messageId.value)
 
@@ -130,6 +151,7 @@ internal class NodeDelivery(
 
     /** The composition goes first: a peer with an older one could not use anything else. */
     suspend fun onLinkUp(peer: DeviceId) {
+        if (peer.value in host.farewells) return sendFarewell(peer)
         sendGroup(peer)
         messenger.onLinkUp(peer)
     }
@@ -138,15 +160,20 @@ internal class NodeDelivery(
     suspend fun onGroupChanged() {
         messenger.sweep()
         (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
+        sendFarewells()
     }
 
-    suspend fun sweep() = messenger.sweep()
+    suspend fun sweep() {
+        messenger.sweep()
+        sendFarewells()
+    }
 
     /**
      * @param peer has proven its TLS key. A frame of another member over this connection is refused: nobody
      * passes messages on yet.
      */
     suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
+        if (peer.value in host.farewells) return onFarewellAnswer(peer, frame)
         val protection = protection() ?: return
         when (val result = protection.opener.open(frame, protection.composition, utcMs)) {
             is OpenResult.Accepted -> {
@@ -195,8 +222,9 @@ internal class NodeDelivery(
         }
         when (received.orderAfter(current)) {
             MembershipOrder.NEWER -> {
-                // Not in it, or another device has the place of this one. What a removed node does is not decided here.
-                if (received.self() != current.self()) return refused("a composition without this node")
+                if (received.document.membersList.none { it.deviceId == state.self.value }) return leave(peer, id)
+                // Another device has the place of this one.
+                if (received.self() != current.self()) return refused("a composition with other keys of this node")
                 host.changeGroup(received, trust)
                 messenger.answer(peer, id, AckResult.APPLIED)
             }
@@ -226,12 +254,65 @@ internal class NodeDelivery(
         encode(message, composition.document.epoch)?.let { parts.transport.send(peer, it) }
     }
 
+    /** The answer is made before the keys of the group are gone, and sent when the disk knows about the removal. */
+    private suspend fun leave(peer: DeviceId, id: MessageId) {
+        val answer = QueuedMessage(
+            MessageKey(newId(), peer), Payload.Ack(ack(id, AckResult.APPLIED)), utcMs, utcMs + DeliveryPolicy.STATUS_TTL_MS, corr = "group",
+        )
+        val bytes = encode(answer, state.household.membershipEpoch)
+        host.leaveGroup()
+        bytes?.let { parts.transport.send(peer, it) }
+    }
+
+    private fun sendFarewells() = host.farewells.keys.map(::DeviceId).filter(::isConnected).forEach(::sendFarewell)
+
+    /** The composition without [peer], protected with the last one that it was in: it knows no other (ADR-004). */
+    private fun sendFarewell(peer: DeviceId) {
+        val composition = protection()?.composition ?: return
+        val last = farewellProtection(peer) ?: return
+        val message = QueuedMessage(
+            MessageKey(farewellId(peer, last), peer), Payload.Membership(composition.message),
+            utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "farewell",
+        )
+        seal(message, last.composition.document.epoch, last)?.let { parts.transport.send(peer, it) }
+    }
+
+    /** Nothing else of a removed device counts. Without this answer the owner cannot know that it has stopped. */
+    private suspend fun onFarewellAnswer(peer: DeviceId, frame: ByteArray) {
+        val last = farewellProtection(peer) ?: return
+        val message = when (val result = last.opener.open(frame, last.composition, utcMs)) {
+            is OpenResult.Accepted -> result.message
+            is OpenResult.ExchangeOnly -> result.message
+            is OpenResult.Refused, is OpenResult.Rejected -> return
+        }
+        val answer = (message.payload as? Payload.Ack)?.message ?: return refused("from a removed device")
+        val isOurs = message.envelope.senderId == peer.value && answer.inReplyTo == farewellId(peer, last).value
+        if (!isOurs || !answer.confirmsApplied) return
+        host.forgetFarewell(peer)
+        farewells -= peer.value
+    }
+
+    /** The same after a restart, so an answer that comes late still counts. */
+    private fun farewellId(peer: DeviceId, last: Protection): MessageId {
+        val document = last.composition.document
+        val text = "farewell|${document.groupId}|${document.epoch}|${peer.value}"
+        return MessageId(UUID.nameUUIDFromBytes(text.toByteArray()).toString())
+    }
+
+    private fun farewellProtection(peer: DeviceId): Protection? {
+        val record = host.farewells[peer.value] ?: return null
+        return farewells[peer.value]?.takeIf { it.record == record } ?: protect(record)?.also { farewells[peer.value] = it }
+    }
+
     private fun refused(why: String) = parts.log("Frame refused: $why")
 
     /** Null while this node has no group or cannot use its keys. */
     private fun protection(): Protection? {
         val record = host.group ?: return null
-        protection?.takeIf { it.record == record }?.let { return it }
+        return protection?.takeIf { it.record == record } ?: protect(record)?.also { protection = it }
+    }
+
+    private fun protect(record: GroupRecord): Protection? {
         val composition = record.verified()
         val keys = if (composition == null) null else nodeKeys()
         if (composition == null || keys == null) {
@@ -240,7 +321,6 @@ internal class NodeDelivery(
         }
         val self = state.self.value
         return Protection(record, composition, FrameSealer(self, keys.signer, codec), FrameOpener(self, keys.hpke, codec))
-            .also { protection = it }
     }
 
     private fun nodeKeys(): NodeKeys? = try {
@@ -268,7 +348,10 @@ internal class NodeDelivery(
     override fun encode(message: QueuedMessage, epoch: Long): ByteArray? {
         // The peer would count on something that a restart forgets. A later attempt sends it.
         if (message.payload.kind in PROMISES && !host.isSaved) return null
-        val protection = protection() ?: return null
+        return protection()?.let { seal(message, epoch, it) }
+    }
+
+    private fun seal(message: QueuedMessage, epoch: Long, protection: Protection): ByteArray? {
         val (id, recipient) = message.key
         val header = EnvelopeHeader(
             protection.composition.document.groupId, state.self.value, recipient.value, id.value, epoch,
