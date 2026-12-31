@@ -32,7 +32,7 @@ internal fun Reduction.updateHousehold(input: Input.UpdateHousehold): Reply {
         val own = orderedAlarms().filter { it.writerId == self }
         own.forEach { planWithout(removed, it) }
         // The new revision does not touch a date that has already started, but its ring may still be ahead.
-        own.flatMap { occurrencesOf(it.alarmId) }.forEach { takeOver(removed, it) }
+        own.flatMap { occurrencesOf(it.alarmId) }.forEach { takeOver(it) }
     }
     return APPLIED
 }
@@ -56,10 +56,14 @@ private fun Reduction.planWithout(removed: Set<DeviceId>, record: AlarmRecord) {
     val _ = once(origin) { upsert(Input.UpsertAlarm(origin, spec.copy(revision = record.latestRevision + 1, targets = targets))) }
 }
 
-/** This node rings in a started occurrence instead of the removed targets that nobody else stands in for. */
-private fun Reduction.takeOver(removed: Set<DeviceId>, occurrence: Occurrence) {
+/**
+ * This node rings in a started occurrence instead of the removed targets that nobody else stands in for. Its targets
+ * may also name a device that was removed earlier, while another one still stood in for it.
+ */
+private fun Reduction.takeOver(occurrence: Occurrence) {
     if (!occurrence.isWaiting && occurrence.phase != Phase.OBSERVED && occurrence.phase != Phase.SUPPRESSED) return
-    val (gone, rest) = occurrence.targets.values.partition { it.deviceId in removed }
+    val members = state.household.members
+    val (gone, rest) = occurrence.targets.values.partition { it.deviceId !in members }
     // Older rings are over. Taking them over would only report a missed alarm.
     val ahead = gone.filter { now.utcMs - it.triggerUtcMs <= Limits.LATE_MS }
     val lost = uncovered(ahead.map { it.presenceRule to it.offsetSec }, rest.map { it.presenceRule }) ?: return
@@ -76,7 +80,7 @@ private fun Reduction.takeOver(removed: Set<DeviceId>, occurrence: Occurrence) {
     val released = release(occurrence)
     put(
         released.copy(
-            targets = released.targets - removed + (self to standIn),
+            targets = released.targets.filterKeys { it in members } + (self to standIn),
             phase = if (occurrence.round > 0) Phase.SNOOZED else Phase.PENDING_ARM,
             generation = occurrence.generation + 1,
             closedUtcMs = null,
