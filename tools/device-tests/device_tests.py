@@ -218,7 +218,8 @@ def lock(device: Device) -> None:
         back = left and "RingActivity" in device.focus() and device.is_locked()
         device.check(f"{name}: the ring screen comes back", back, f"{time.monotonic() - pressed:.1f} s")
     device.key(KEY_SLEEP)
-    time.sleep(SHOWN_AGAIN_SEC)
+    # Longer than the pause, which would otherwise hide a screen that lights up by itself.
+    time.sleep(REOPENED_AGAIN_SEC)
     device.check("a display turned off stays off", "mWakefulness=Awake" not in device.sh("dumpsys power"))
     device.key(KEY_WAKE)
     time.sleep(2)

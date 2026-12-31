@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 /** One UI takes the small ring notification off an unlocked screen after about 5 s, and Stop goes with it. */
 internal const val SHOW_AGAIN_MS = 8_000L
 
-/** Pause after the ring screen has been opened again: time to enter the PIN or an emergency number. */
+/** Least time between two reopenings of the ring screen, so that a PIN or an emergency number can be entered. */
 internal const val REOPEN_PAUSE_MS = 4 * SHOW_AGAIN_MS
 
 /** Where the user can find Stop while something rings. */
