@@ -648,6 +648,22 @@ class MovedDateTest {
     }
 
     @Test
+    fun `a distant date does not keep an outdated mark`() {
+        val phone = TestNode(P, FakeClock(at("2027-02-01T12:00:00")))
+        fun distant(revision: Long, time: String) = berlin(revision, time).copy(weekdays = emptySet(), oneShotDate = spring.date)
+        phone.edit(distant(42, "02:10"))
+        phone.edit(distant(43, "02:20"))
+        // Now the alarm is weekly and its time is 03:05, but the date is behind the horizon.
+        phone.edit(berlin(44, "03:05"))
+        assertEquals(44, phone.state.alarms.getValue(spring.alarmId).movedRevision(spring.date))
+        phone.runTo(gap + 6 * 60_000)
+        assertEquals(Phase.RINGING, phone.phase(spring))
+
+        assertEquals(ResultCode.STALE, phone.stopSpring(42).code)
+        assertEquals(Phase.RINGING, phone.phase(spring))
+    }
+
+    @Test
     fun `later edits repeat the mark of every date`() {
         val label = springPlans(berlin(43, "02:20"), berlin(44, "02:20").copy(snoozeSec = 300)).last().message as Outbound.Upsert
         assertEquals(43, label.spec.movedRevision)

@@ -96,7 +96,8 @@ class ExpectedPlan(private val self: DeviceId) {
     private fun movedByAuthor(spec: AlarmSpec, known: Alarm?, utcMs: Long): Map<LocalDate, Long> {
         val previous = known?.spec ?: return emptyMap()
         val today = Instant.ofEpochMilli(utcMs).atZone(spec.zoneId).toLocalDate()
-        val dates = (-1L until HORIZON_DAYS).map { today.plusDays(it) } + listOfNotNull(spec.oneShotDate)
+        val special = known.moves.filter { (date, mark) -> mark != known.moved && date >= today.minusDays(2) }.keys
+        val dates = (-1L until HORIZON_DAYS).map { today.plusDays(it) } + listOfNotNull(spec.oneShotDate, previous.oneShotDate) + special
         return known.moves + dates.associateWith { if (start(spec, it) > start(previous, it)) spec.revision else known.moved(it) }
     }
 

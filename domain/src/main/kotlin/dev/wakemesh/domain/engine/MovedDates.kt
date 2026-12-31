@@ -23,11 +23,13 @@ internal fun Reduction.withMoves(spec: AlarmSpec, existing: AlarmRecord?): Moved
         return MovedPlan(spec.copy(movedRevision = minOf(known.movedRevision, spec.revision)), existing.moves)
     }
     val today = AlarmCalendar.localDate(now.utcMs, spec.zoneId)
-    val dates = (-1L until Limits.HORIZON_DAYS).map { today.plusDays(it) } + listOfNotNull(spec.oneShotDate)
+    val horizon = (-1L until Limits.HORIZON_DAYS).map { today.plusDays(it) }
+    // Also the dates behind the horizon that have a mark or a ring of their own: an old mark would accept an old Stop.
+    val dates = horizon.toSet() + listOfNotNull(spec.oneShotDate, known.oneShotDate) + existing.moves.keys
     // A clock change can hide a move: 02:10 and 02:20 are both 03:00 when that hour is missing.
     val later = dates.filter { AlarmCalendar.baseUtcMs(spec, it) > AlarmCalendar.baseUtcMs(known, it) }.toSet()
     val last = if (later.isEmpty()) known.movedRevision else spec.revision
-    val marks = existing.moves + dates.associateWith { if (it in later) spec.revision else existing.movedRevision(it) }
+    val marks = dates.associateWith { if (it in later) spec.revision else existing.movedRevision(it) }
     return MovedPlan(spec.copy(movedRevision = last), marks.filterValues { it != last })
 }
 
