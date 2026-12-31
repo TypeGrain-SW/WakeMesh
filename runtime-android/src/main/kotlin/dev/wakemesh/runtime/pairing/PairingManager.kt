@@ -85,7 +85,10 @@ class PairingManager(
         attempt?.confirm()
     }
 
-    /** The owner has compared the screens and says no. The other device hears it. */
+    /**
+     * The owner has compared the screens and says no. The phone hears it at once. A station notices it only when
+     * its owner answers, and may then see a lost connection.
+     */
     @Synchronized
     fun decline() {
         val comparing = mutableState.value as? PairingState.Comparing ?: return
