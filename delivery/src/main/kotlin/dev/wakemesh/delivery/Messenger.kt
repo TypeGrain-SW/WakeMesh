@@ -71,7 +71,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val entries = recipients.sortedBy { it.value }.map {
             QueuedMessage(MessageKey(id, it), payload, node.utcMs, expiresUtcMs, corr)
         }
-        if (payload is Payload.AlarmArmed) recipients.forEach { dropReceipts(it, payload.message.occurrenceId) }
+        if (payload is Payload.AlarmArmed) recipients.forEach { dropReceipts(it, payload.message.occurrenceId, except = id) }
         node.queue.put(entries)
         entries.forEach { start(it.key) }
     }
@@ -218,8 +218,9 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         .forEach { drop(it.key) }
 
     /** Only the last receipt of an occurrence matters. */
-    private suspend fun dropReceipts(peer: DeviceId, occurrenceId: String) = node.queue.all()
-        .filter { it.key.recipient == peer && (it.payload as? Payload.AlarmArmed)?.message?.occurrenceId == occurrenceId }
+    private suspend fun dropReceipts(peer: DeviceId, occurrenceId: String, except: MessageId) = node.queue.all()
+        .filter { it.key.recipient == peer && it.key.messageId != except }
+        .filter { (it.payload as? Payload.AlarmArmed)?.message?.occurrenceId == occurrenceId }
         .forEach { drop(it.key) }
 
     private fun watchDelivery(id: MessageId, occurrence: OccurrenceId) = node.later(DeliveryPolicy.PARTIAL_AFTER_MS) {
