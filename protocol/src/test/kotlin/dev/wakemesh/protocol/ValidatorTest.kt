@@ -2,7 +2,9 @@ package dev.wakemesh.protocol
 
 import dev.wakemesh.protocol.fixtures.Scenario
 import dev.wakemesh.protocol.v1.AlarmSpec
+import dev.wakemesh.protocol.v1.AlarmUpsert
 import dev.wakemesh.protocol.v1.Envelope
+import dev.wakemesh.protocol.v1.Occurrence
 import dev.wakemesh.protocol.v1.ProtocolVersion
 import dev.wakemesh.protocol.v1.SnapshotRecord
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -123,6 +125,46 @@ class ValidatorTest {
     )
 
     @TestFactory
+    fun `skip revision of a label`(): List<DynamicTest> {
+        fun first(change: Occurrence.Builder.() -> Unit) = Scenario.upsert().toBuilder()
+            .apply { setOccurrences(0, getOccurrences(0).toBuilder().apply(change)) }.build()
+        fun snapshot(upsert: AlarmUpsert) = Payload.Snapshot(
+            Samples.snapshot().clearRecords().addRecords(SnapshotRecord.newBuilder().setAlarm(upsert)).build(),
+        )
+        val zero = first { setSkipRevision(0) }
+        return listOf(
+            refuses("explicit zero", "occurrences[0].skip_revision", Payload.AlarmUpsert(zero)),
+            refuses("over 2^63", "occurrences[0].skip_revision", Payload.AlarmUpsert(first { setSkipRevision(-1) })),
+            refuses("in a snapshot", "records[0].alarm.occurrences[0].skip_revision", snapshot(zero)),
+            accepts("skip without a revision", Payload.AlarmUpsert(first { setSkipped(true) })),
+            accepts("set and cancelled skips", Payload.AlarmUpsert(Scenario.upsertWithSkips())),
+            accepts("set and cancelled skips in a snapshot", snapshot(Scenario.upsertWithSkips())),
+        )
+    }
+
+    @Test
+    fun `a missing skip revision stays missing`() {
+        val decoded = decode(Payload.AlarmUpsert(Scenario.upsertWithSkips())) as DecodeResult.Decoded
+        val labels = (decoded.payload as Payload.AlarmUpsert).message.occurrencesList
+        assertEquals(listOf(true, true, false), labels.take(3).map { it.hasSkipRevision() })
+        assertEquals(listOf(false to 44L, true to 45L), labels.take(2).map { it.skipped to it.skipRevision })
+    }
+
+    @TestFactory
+    fun `membership message`() = listOf(
+        refuses("missing", "document", Payload.Membership(Scenario.membership().toBuilder().clearDocument().build())),
+        refuses("missing", "signature", Payload.Membership(Scenario.membership().toBuilder().clearSignature().build())),
+        refuses("over the limit", "document", Payload.Membership(Scenario.membership(Scenario.key(0, Wm1.MAX_MEMBERSHIP_BYTES + 1)))),
+        refuses(
+            "over the limit",
+            "signature",
+            Payload.Membership(Scenario.membership().toBuilder().setSignature(Scenario.key(0, Wm1.MAX_SIGNATURE_BYTES + 1)).build()),
+        ),
+        // The content is checked only after the signature, see MembershipTest.
+        accepts("opaque document", Payload.Membership(Scenario.membership(Scenario.key(0, 5)))),
+    )
+
+    @TestFactory
     fun `actions and receipts of a target`() = listOf(
         refuses("alias", "occurrence_id", Payload.AlarmDismiss(Scenario.action(0).toBuilder().setOccurrenceId("morning-work/2026-12-31").build())),
         refuses("missing", "plan_revision", Payload.AlarmDismiss(Scenario.action(0).toBuilder().clearPlanRevision().build())),
@@ -164,6 +206,13 @@ class ValidatorTest {
         val outcomes = listOf("APPLIED" to "", "DUPLICATE" to "", "DUPLICATE" to "STORAGE_ERROR", "STALE" to "", "FAILED" to "EXPIRED")
             .map { (result, reason) -> Samples.ack(result, reason).build().confirmsApplied }
         assertEquals(listOf(true, true, false, false, false), outcomes)
+    }
+
+    @Test
+    fun `a duplicate tells the result of the first copy`() {
+        val originals = listOf("DUPLICATE" to "", "DUPLICATE" to "FORBIDDEN", "APPLIED" to "", "STALE" to "", "REJECTED" to "FORBIDDEN")
+            .map { (result, reason) -> Samples.ack(result, reason).build().duplicateOf }
+        assertEquals(listOf(AckResult.APPLIED, AckResult.REJECTED, null, null, null), originals)
     }
 
     @TestFactory

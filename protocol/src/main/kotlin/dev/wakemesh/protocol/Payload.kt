@@ -10,6 +10,7 @@ import dev.wakemesh.protocol.v1.AlarmTriggered as AlarmTriggeredMessage
 import dev.wakemesh.protocol.v1.AlarmUpsert as AlarmUpsertMessage
 import dev.wakemesh.protocol.v1.DeviceStatus as DeviceStatusMessage
 import dev.wakemesh.protocol.v1.Hello as HelloMessage
+import dev.wakemesh.protocol.v1.Membership as MembershipMessage
 import dev.wakemesh.protocol.v1.OccurrenceAction
 import dev.wakemesh.protocol.v1.PresenceUpdate as PresenceUpdateMessage
 import dev.wakemesh.protocol.v1.Snapshot as SnapshotMessage
@@ -32,6 +33,9 @@ sealed class Payload(val kind: Kind) {
     data class AlarmSnooze(override val message: OccurrenceAction) : Payload(Kind.ALARM_SNOOZE)
     data class AlarmSkip(override val message: AlarmSkipMessage) : Payload(Kind.ALARM_SKIP)
     data class PresenceUpdate(override val message: PresenceUpdateMessage) : Payload(Kind.PRESENCE_UPDATE)
+
+    /** Not verified: get a [VerifiedMembership] before using the document. */
+    data class Membership(override val message: MembershipMessage) : Payload(Kind.MEMBERSHIP)
     data class Ack(override val message: AckMessage) : Payload(Kind.ACK)
     data class Error(override val message: AckMessage) : Payload(Kind.ERROR)
 
@@ -51,6 +55,7 @@ sealed class Payload(val kind: Kind) {
             Kind.ALARM_SNOOZE -> AlarmSnooze(OccurrenceAction.parseFrom(bytes))
             Kind.ALARM_SKIP -> AlarmSkip(AlarmSkipMessage.parseFrom(bytes))
             Kind.PRESENCE_UPDATE -> PresenceUpdate(PresenceUpdateMessage.parseFrom(bytes))
+            Kind.MEMBERSHIP -> Membership(MembershipMessage.parseFrom(bytes))
             Kind.ACK -> Ack(AckMessage.parseFrom(bytes))
             Kind.ERROR -> Error(AckMessage.parseFrom(bytes))
         }

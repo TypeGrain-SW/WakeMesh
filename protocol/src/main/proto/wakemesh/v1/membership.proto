@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+// Payload of MEMBERSHIP. Any member may forward it. The receiver checks the signature over the
+// received bytes, so a forwarder must never parse and serialize the document again.
+message Membership {
+  // Serialized MembershipDocument, exactly as the owner signed it.
+  bytes document = 1;
+  // Owner's signature over "WakeMesh/WM1/membership", a zero byte and the document.
+  bytes signature = 2;
+}
+
+// Composition of a group. It is trusted only after its signature has been checked.
+message MembershipDocument {
+  string group_id = 1;
+  // Grows with every change. A member replaced or revoked means a new epoch.
+  uint64 epoch = 2;
+  // The only author of the composition and of the shared schedule. Must be one of the members.
+  string owner_id = 3;
+  repeated Member members = 4;
+}
+
+message Member {
+  string device_id = 1;
+  // PHONE, BEDROOM, OFFICE. An unknown role is kept, a role grants no permission.
+  string role = 2;
+  // CONTROL_ACTIVE: may stop and snooze an active occurrence without being its target.
+  // An unknown right grants nothing and does not make the document invalid.
+  repeated string rights = 3;
+  // X.509 SubjectPublicKeyInfo, DER.
+  bytes tls_key = 4;
+  // X.509 SubjectPublicKeyInfo, DER.
+  bytes sign_key = 5;
+  // Serialized public key of the HPKE KEM (RFC 9180), 32 bytes for X25519.
+  bytes hpke_key = 6;
+}

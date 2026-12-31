@@ -22,4 +22,11 @@ object Wm1 {
     const val MAX_TARGETS = 16
     const val MAX_SNAPSHOT_PAGES = 1024
     const val MAX_CURSOR_CHARS = 256
+    const val MAX_MEMBERS = 16
+    const val MAX_RIGHTS = 16
+
+    // Room for post-quantum keys and signatures. A largest MEMBERSHIP still leaves the 2 KiB of ADR-004.
+    const val MAX_PUBLIC_KEY_BYTES = 2048
+    const val MAX_SIGNATURE_BYTES = 4096
+    const val MAX_MEMBERSHIP_BYTES = 48 * 1024
 }
