@@ -155,6 +155,19 @@ class RecoveryTest {
     }
 
     @Test
+    fun `an outdated callback just before the new time does not start the sound early`() {
+        plan()
+        val old = node.timers.keys.single()
+        node.runTo(at("2026-12-31T07:00:00"))
+        node.apply(Input.LocalSnooze(local("z"), today))
+        node.runTo(at("2026-12-31T07:09:58"))
+        assertEquals(Reason.OUTDATED, node.apply(Input.TimerFired(old)).reply.reason)
+        assertTrue(node.playing.isEmpty())
+        node.runTo(at("2026-12-31T07:10:00"))
+        assertEquals(setOf(today), node.playing)
+    }
+
+    @Test
     fun `moving the clock back after stop does not ring again`() {
         plan()
         node.runTo(at("2026-12-31T07:00:00"))
