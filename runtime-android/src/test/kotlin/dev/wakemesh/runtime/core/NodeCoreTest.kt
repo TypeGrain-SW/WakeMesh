@@ -68,7 +68,7 @@ class NodeCoreTest {
         assertEquals(it.state.self, it.state.household.ownerId)
         assertEquals(it.state, it.memory.saved().state)
         assertEquals(PublicMode.AMBIENT, it.public.station.mode)
-        assertEquals(PublicReadiness.UNKNOWN, it.public.station.readiness, "nothing is armed yet")
+        assertEquals(PublicReadiness.NOTHING_PLANNED, it.public.station.readiness)
 
         val identity = it.state.self
         it.restartProcess()

@@ -115,6 +115,7 @@ private fun Readiness(readiness: PublicReadiness, errorColor: Color) {
     val (text, color) = when (readiness) {
         PublicReadiness.READY -> R.string.public_ready to MaterialTheme.colorScheme.onBackground
         PublicReadiness.NOT_READY -> R.string.public_not_ready to errorColor
+        PublicReadiness.NOTHING_PLANNED -> R.string.public_nothing_planned to MaterialTheme.colorScheme.onBackground
         PublicReadiness.UNKNOWN -> R.string.public_readiness_unknown to MaterialTheme.colorScheme.onSurfaceVariant
     }
     FittingText(stringResource(text), STATUS_MAX_SP, color = color)

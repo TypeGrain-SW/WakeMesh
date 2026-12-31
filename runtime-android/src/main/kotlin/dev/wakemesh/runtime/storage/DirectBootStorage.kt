@@ -69,7 +69,9 @@ class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = D
     /** Call it only when [saved], which contains the merged journal, is on disk. */
     suspend fun forgetJournal(saved: StoredState, nowUtcMs: Long) {
         // An unreadable journal stays for diagnostics.
-        if (readJournal() !is FileContent.Valid) return
+        val events = (readJournal() as? FileContent.Valid)?.value ?: return
+        // The merge may have failed to read what is readable now. Such a journal waits for the next start.
+        if (events.isNotEmpty() && marker(saved.state, events) !in saved.state.inbox) return
         // The plan must know the outcome before the journal forgets it.
         update(saved, nowUtcMs)
         withContext(io) { journal.delete() }

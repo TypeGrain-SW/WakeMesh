@@ -5,6 +5,7 @@
     <string name="public_core_disconnected">אין חיבור לשירות השעון המעורר. מצב השעון המעורר אינו ידוע</string>
     <string name="public_ready">השעון המעורר מוכן</string>
     <string name="public_not_ready">השעון המעורר לא מוכן. יש לבטל את הנעילה ולבדוק</string>
+    <string name="public_nothing_planned">אין התראות קרובות</string>
     <string name="public_readiness_unknown">מצב השעון המעורר אינו ידוע</string>
     <string name="public_next_alarm">הצלצול הבא: %1$s</string>
     <string name="public_battery">סוללה %1$s</string>

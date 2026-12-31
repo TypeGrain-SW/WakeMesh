@@ -5,6 +5,7 @@
     <string name="public_core_disconnected">Нет связи со службой будильника. Состояние будильника неизвестно</string>
     <string name="public_ready">Будильник готов</string>
     <string name="public_not_ready">Будильник не готов. Разблокируйте и проверьте</string>
+    <string name="public_nothing_planned">Будильников впереди нет</string>
     <string name="public_readiness_unknown">Состояние будильника неизвестно</string>
     <string name="public_next_alarm">Следующий звонок: %1$s</string>
     <string name="public_battery">Заряд %1$s</string>

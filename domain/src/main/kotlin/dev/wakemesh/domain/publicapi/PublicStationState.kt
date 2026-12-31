@@ -28,7 +28,14 @@ data class PublicStationState(
 enum class PublicMode { AMBIENT, RINGING, SNOOZED }
 
 /** UNKNOWN is distinct from NOT_READY: missing information must not look like a failure or success. */
-enum class PublicReadiness { READY, NOT_READY, UNKNOWN }
+enum class PublicReadiness {
+    READY,
+    NOT_READY,
+
+    /** The station can ring, and it has nothing to ring for. */
+    NOTHING_PLANNED,
+    UNKNOWN,
+}
 
 data class PublicRinging(
     /** Opaque and valid only for the current ring. It must not be derived from an occurrence ID. */

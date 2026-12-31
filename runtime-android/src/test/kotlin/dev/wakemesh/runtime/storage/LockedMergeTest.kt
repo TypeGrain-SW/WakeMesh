@@ -18,7 +18,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class LockedMergeTest {
     private val today = occ("2027-01-04")
@@ -43,6 +47,27 @@ class LockedMergeTest {
         val results = permutations(events).map { LockedMerge.merge(planned, it) }
         assertEquals(1, results.toSet().size)
         assertEquals(Phase.DISMISSED, results.first().today().phase)
+    }
+
+    @Test
+    fun `a journal that was unreadable during the merge is not deleted`(@TempDir directory: File) = runTest {
+        val storage = DirectBootStorage(directory, Dispatchers.Unconfined)
+        storage.update(StoredState(planned, 1), evening)
+        val locked = (storage.lockedStore().load() as LoadResult.Loaded).stored
+        storage.lockedStore().commit(locked, LockedMerge.merge(locked.state, listOf(ring, stop)))
+        val journal = File(directory, "journal")
+        val written = journal.readBytes()
+
+        journal.writeBytes(ByteArray(3))
+        val without = storage.merge(planned, base)
+        journal.writeBytes(written)
+        storage.forgetJournal(StoredState(without, 2), base)
+        assertTrue(journal.exists())
+
+        val merged = storage.merge(without, base)
+        assertEquals(Phase.DISMISSED, merged.today().phase)
+        storage.forgetJournal(StoredState(merged, 3), base)
+        assertFalse(journal.exists())
     }
 
     @Test
