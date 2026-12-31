@@ -39,7 +39,11 @@ message Occurrence {
   string occurrence_id = 1;
   // Base time T, before target offsets.
   int64 base_utc_ms = 2;
+  // Current state of the skip register of this date.
   bool skipped = 3;
+  // Revision that set this state, also for a cancelled skip. The larger revision wins, even over the
+  // plan. Missing: skipped = true belongs to the plan revision, skipped = false says nothing.
+  optional uint64 skip_revision = 4;
 }
 
 // Payload of ALARM_UPSERT.

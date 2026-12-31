@@ -92,6 +92,7 @@ object Samples {
         Payload.AlarmSnooze(Scenario.action(1, Scenario.T0711)),
         Payload.AlarmSkip(skip().build()),
         Payload.PresenceUpdate(presence().build()),
+        Payload.Membership(Scenario.membership()),
         Payload.Ack(Scenario.applied(Scenario.messageId(5), Scenario.T0716)),
         Payload.Error(ack("REJECTED", "FORBIDDEN").build()),
     )

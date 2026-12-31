@@ -26,3 +26,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальны
 | `runtime-android` | Хранение, планировщик, звук, Core |
 | `app` | Интерфейс и итоговый манифест |
 | `tools/device-audit` | Опрос стенда в режиме чтения |
+
+## Лицензия
+
+[PolyForm Noncommercial License 1.0.0](LICENSE): использовать, изменять и распространять код можно только в некоммерческих целях.
