@@ -11,7 +11,7 @@
 | Параметр | Значение | Причина |
 |---|---|---|
 | minSdk | 33 | Не нужны старые ветки Bluetooth, Wi-Fi через геолокацию и BiometricPrompt. Старых API на стенде нет, поддержать их без проверки нельзя |
-| targetSdk | 37 | Стенд работает на API 37. Фоновый звук [разрешён](https://developer.android.com/about/versions/17/changes/bg-audio) сервису звонка, потому что это `USAGE_ALARM` и есть право `USE_EXACT_ALARM`. С `SCHEDULE_EXACT_ALARM` система глушит звонок ([ADR-006](006-core-process-and-ipc.md)). Доступ к локальной сети запрашивать вместе с экранами сопряжения (#14) |
+| targetSdk | 37 | Стенд работает на API 37. Фоновый звук [разрешён](https://developer.android.com/about/versions/17/changes/bg-audio) сервису звонка, потому что это `USAGE_ALARM` и есть право `USE_EXACT_ALARM`. С `SCHEDULE_EXACT_ALARM` система глушит звонок ([ADR-006](006-core-process-and-ipc.md)). Доступ к локальной сети запрашивает экран «Устройства» в начале сопряжения (#14) |
 | compileSdk | 37.1 | Требуют Compose 1.13.1 и новее. На поведение приложения не влияет, его задаёт targetSdk |
 | Байткод | Java 17 | Собирается JDK 17+, проверено на 23, в CI 21 |
 | UI | Compose, временно | Решение подтвердить замером первого кадра, PSS и плавности на планшете. При провале перейти на Android Views |

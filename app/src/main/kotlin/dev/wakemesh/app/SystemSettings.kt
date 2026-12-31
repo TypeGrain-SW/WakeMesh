@@ -13,6 +13,8 @@ import dev.wakemesh.runtime.core.ReadinessIssue
 internal object SystemSettings {
     fun open(context: Context, issue: ReadinessIssue) = start(context, pageOf(context, issue))
 
+    fun openApplication(context: Context) = start(context, details(context))
+
     fun openScreenLock(context: Context) = start(context, Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD))
 
     private fun pageOf(context: Context, issue: ReadinessIssue): Intent = when (issue) {

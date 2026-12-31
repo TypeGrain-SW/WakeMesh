@@ -43,6 +43,8 @@ class ListActions(
     val onEdit: (alarmId: String) -> Unit,
     val onSkip: (alarmId: String, date: LocalDate, skipped: Boolean) -> Unit,
     val onFix: (ReadinessIssue) -> Unit,
+    val onDevices: () -> Unit,
+    val onUnlockEditing: () -> Unit,
     val onClose: () -> Unit,
 )
 
@@ -62,10 +64,12 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(actions.onCreate) { Text(stringResource(R.string.schedule_add)) }
+                if (snapshot.canEdit) Button(actions.onCreate) { Text(stringResource(R.string.schedule_add)) }
+                OutlinedButton(actions.onDevices) { Text(stringResource(R.string.devices_title)) }
                 OutlinedButton(actions.onClose) { Text(stringResource(R.string.schedule_close)) }
             }
         }
+        if (!snapshot.canEdit) item { StationCard(actions.onUnlockEditing) }
         items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
         ui.error?.let { error ->
             item {
@@ -78,6 +82,17 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         }
         if (snapshot.alarms.isEmpty()) item { Text(stringResource(R.string.schedule_empty)) }
         items(snapshot.alarms, key = { it.draft.alarmId.orEmpty() }) { AlarmCard(it, ui, tick, actions) }
+    }
+}
+
+/** Looking needs one confirmation, changing the alarms of a station one more. */
+@Composable
+private fun StationCard(onUnlockEditing: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.schedule_station))
+            OutlinedButton(onUnlockEditing) { Text(stringResource(R.string.pair_unlock)) }
+        }
     }
 }
 
@@ -103,7 +118,7 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
         Column(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(actions.onEdit) }
+                .clickable(enabled = snapshot.canEdit, onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(actions.onEdit) }
                 .padding(16.dp),
         ) {
             Text(formatTime(draft.time, tick.style), style = MaterialTheme.typography.displaySmall)
@@ -112,7 +127,7 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
             if (!draft.enabled) Text(stringResource(R.string.alarm_disabled), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (draft.enabled) Text(nextRingText(item, tick))
         }
-        SkipButtons(item, tick, ui.isBusy, actions.onSkip)
+        if (snapshot.canEdit) SkipButtons(item, tick, ui.isBusy, actions.onSkip)
         // An alarm that is off has no timers, so there is nothing to report about them.
         val shownTargets = if (draft.enabled && item.nextUtcMs != null) draft.targets else emptyMap()
         shownTargets.forEach { (deviceId, delaySec) ->

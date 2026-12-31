@@ -166,9 +166,9 @@ class ClientHub(
         private fun subscribe(sessionId: String) {
             val updates = scope.launch {
                 core.view.filterNotNull().collect {
-                    val view = PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs)
                     // The session may have ended while this job was waiting for a thread.
-                    if (sessions.session(caller, sessionId) != null) events.onSchedule(sessionId, view)
+                    val session = sessions.session(caller, sessionId) ?: return@collect
+                    events.onSchedule(sessionId, PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs, session.role))
                 }
             }
             subscription.getAndSet(updates)?.cancel()
