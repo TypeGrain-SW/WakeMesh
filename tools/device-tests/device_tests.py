@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 
 PACKAGE = "dev.wakemesh.app.debug"
@@ -415,9 +417,18 @@ def processes(device: Device) -> None:
     device.press("Stop", IDLE)
 
 
-def unlocked(device: Device) -> None:
-    """The ring notification over the launcher stays within reach and opens Stop and Snooze. The screen must be unlocked."""
-    device.prepare()
+@contextmanager
+def appear_on_top(device: Device, is_allowed: bool) -> Iterator[None]:
+    """The owner's switch "Appear on top". It gets its old value back."""
+    found = re.search(r"SYSTEM_ALERT_WINDOW: (\w+)", device.sh(f"appops get {PACKAGE} SYSTEM_ALERT_WINDOW"))
+    device.sh(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW {'allow' if is_allowed else 'deny'}")
+    try:
+        yield
+    finally:
+        device.sh(f"appops set {PACKAGE} SYSTEM_ALERT_WINDOW {found[1] if found else 'default'}")
+
+
+def notification_over_launcher(device: Device) -> None:
     device.key(KEY_WAKE)
     device.key(KEY_HOME)
     device.check("the screen is unlocked", not device.is_locked())
@@ -442,6 +453,39 @@ def unlocked(device: Device) -> None:
         device.open_app()
     device.press("Stop", IDLE)
     device.notice(False)
+    device.key(KEY_HOME)
+
+
+def unlocked(device: Device) -> None:
+    """Without "Appear on top" the notification stays within reach and opens Stop and Snooze. The screen must be unlocked."""
+    device.prepare()
+    with appear_on_top(device, False):
+        notification_over_launcher(device)
+
+
+def over_app(device: Device) -> None:
+    """With "Appear on top" the ring screen opens over another app and comes back after Home. The screen must be unlocked."""
+    device.prepare()
+    device.key(KEY_WAKE)
+    device.check("the screen is unlocked", not device.is_locked())
+    with appear_on_top(device, True):
+        device.ring_soon(15)
+        device.sh("am start -a android.settings.SETTINGS")
+        device.expect_ring("rings")
+        device.wait_ring_screen()
+        device.check("the ring screen is over the app", "RingActivity" in device.focus(), device.focus())
+        device.check("Stop and Snooze are there", device.offers("Stop", "Snooze"))
+        device.key(KEY_HOME)
+        left = time.monotonic()
+        time.sleep(3)
+        device.check("Home leaves it", "RingActivity" not in device.focus(), device.focus())
+        while "RingActivity" not in device.focus() and time.monotonic() - left < REOPENED_AGAIN_SEC:
+            time.sleep(1)
+        device.check("it comes back", "RingActivity" in device.focus(), f"{time.monotonic() - left:.0f} s after Home")
+        time.sleep(1)
+        device.press("Stop", IDLE)
+        time.sleep(SHOWN_AGAIN_SEC)
+        device.check("it is gone after Stop", "RingActivity" not in device.focus(), device.focus())
     device.key(KEY_HOME)
 
 
@@ -724,7 +768,7 @@ def state(device: Device) -> None:
 
 def main() -> int:
     every = (
-        state, ring, lock, reboot, permissions, processes, dark, unlocked, service, moved, private, foreign, rotation,
+        state, ring, lock, reboot, permissions, processes, dark, unlocked, over_app, service, moved, private, foreign, rotation,
         talkback, ramp,
     )
     checks = {check.__name__: check for check in every}

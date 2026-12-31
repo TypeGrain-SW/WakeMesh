@@ -93,6 +93,7 @@
     <string name="issue_muted">מצב \"נא לא להפריע\" משתיק כעת שעונים מעוררים. מסך הצלצול יופיע, אבל לא יישמע צליל. יש לאפשר שעונים מעוררים בהגדרות המצב</string>
     <string name="issue_notifications">ההתראות כבויות. השעון המעורר יישמע, אבל ייתכן שכפתורי העצירה והדחייה לא יופיעו</string>
     <string name="issue_full_screen">ייתכן שמסך הצלצול לא ייפתח מעצמו כשהמכשיר נעול</string>
+    <string name="issue_over_apps">כשאפליקציה אחרת פתוחה, הצלצול מוצג רק כהתראה קטנה. אפשרו ל-WakeMesh להופיע מעל אפליקציות אחרות, ומסך הצלצול ייפתח</string>
     <string name="issue_open_settings">פתיחת ההגדרות</string>
     <string name="auth_title">השעונים המעוררים במכשיר הזה</string>
     <string name="auth_subtitle">אשרו שזה אתם</string>

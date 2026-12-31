@@ -64,6 +64,7 @@ internal fun ReadinessIssue.message(): Int = when (this) {
     ReadinessIssue.ALARMS_MUTED -> R.string.issue_muted
     ReadinessIssue.NOTIFICATIONS_OFF -> R.string.issue_notifications
     ReadinessIssue.FULL_SCREEN_OFF -> R.string.issue_full_screen
+    ReadinessIssue.OVER_APPS_OFF -> R.string.issue_over_apps
 }
 
 @StringRes

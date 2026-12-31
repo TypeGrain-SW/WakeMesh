@@ -1,11 +1,13 @@
 package dev.wakemesh.runtime.core
 
+import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -44,7 +46,7 @@ class CoreScreens(
 )
 
 /** Object graph of the `:core` process. Create it once, only there. */
-class CoreProcess(private val context: Context, screens: CoreScreens, output: PlaybackOutput) {
+class CoreProcess(private val context: Context, private val screens: CoreScreens, output: PlaybackOutput) {
     val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
             // Messages may contain private values, so only the type is logged.
@@ -136,6 +138,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
                         RingReach.OTHER_APP -> manager.notify(ringNotification.notificationId, ringNotification.create(context))
                         // The system opens the full-screen intent of a new notification only, not of an updated one.
                         RingReach.LOCK_SCREEN -> manager.notify(REOPEN_ID, ringNotification.create(context))
+                        RingReach.OVER_APP -> openRing()
                     }
                 },
                 // Does nothing while the service still shows it; the service removes it with itself.
@@ -144,6 +147,25 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
                     manager.cancel(ringNotification.notificationId)
                 },
             )
+        }
+    }
+
+    /** The system allows it from the background because the owner has let this application appear on top. */
+    private fun openRing() {
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+        } else {
+            @Suppress("DEPRECATION")
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        val options = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            options.setPendingIntentBackgroundActivityStartMode(mode)
+        }
+        try {
+            screens.ring()?.send(context, 0, null, null, null, null, options.toBundle())
+        } catch (e: PendingIntent.CanceledException) {
+            Log.e(TAG, "The ring screen did not open", e)
         }
     }
 

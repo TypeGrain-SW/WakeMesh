@@ -30,6 +30,8 @@ internal object SystemSettings {
             else -> details(context)
         }
 
+        ReadinessIssue.OVER_APPS_OFF -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri(context))
+
         ReadinessIssue.ALARMS_MUTED -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
 
         ReadinessIssue.STORAGE_FAILED -> details(context)
