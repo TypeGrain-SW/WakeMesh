@@ -5,6 +5,7 @@
     <!-- Asked only when the owner scans the code of a station. The address can be typed instead. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name=".WakeMeshApp"
