@@ -100,13 +100,52 @@ class LockedMergeTest {
     }
 
     @Test
-    fun `a newer plan keeps its time against an old snooze but not against stop`() {
-        val edited = WakeEngine()
-            .reduce(planned, upsert(alarm(time = "08:00", revision = 43), evening + 1), FakeClock(evening + 1).now()).state
-        val snoozedOld = merge(ring, snooze, state = edited)
-        assertNull(snoozedOld.today().snooze)
-        assertEquals(edited.today().phase, snoozedOld.today().phase)
-        assertEquals(Phase.DISMISSED, merge(ring, stop, state = edited).today().phase)
+    fun `a date moved to a later time is not touched by the journal of the old time`() {
+        val moved = edited("08:00", movedRevision = 43)
+        val events = listOf(ring, snooze, stop)
+        permutations(events).forEach { order ->
+            val merged = LockedMerge.merge(moved, order)
+            val today = merged.today()
+            assertEquals(moved.today(), today.copy(delivery = null))
+            // Another node may still play the old time.
+            val sent = merged.pendingEffects.values.filterIsInstance<Effect.Broadcast>().map { it.message }
+            assertEquals(listOf(Outbound.Stop(this.today, 42, 1)), sent.filter { it !is Outbound.Armed })
+            assertEquals(merged, LockedMerge.merge(merged, order))
+        }
+        val clock = FakeClock(base + 1_000_000).also { it.reboot() }
+        val next = WakeEngine().reduce(merge(ring, stop, state = moved), Input.Reconcile(ReconcileReason.BOOT), clock.now()).state
+        assertEquals(at("2027-01-04T08:00"), next.today().targets.getValue(B).triggerUtcMs)
+        assertEquals(Phase.PENDING_ARM, next.today().phase)
+    }
+
+    @Test
+    fun `an old stop ends a date that was edited but not moved later`() {
+        listOf("07:00", "06:30").forEach { time ->
+            val merged = merge(ring, stop, state = edited(time, movedRevision = 0))
+            assertEquals(Phase.DISMISSED, merged.today().phase)
+            assertEquals(42, merged.today().dismissal?.planRevision)
+        }
+    }
+
+    @Test
+    fun `a stop merged after the edit lets the later time ring`() {
+        val clock = FakeClock(base).also { it.reboot() }
+        val engine = WakeEngine()
+        val ringing = engine.reduce(planned, Input.Reconcile(ReconcileReason.BOOT), clock.now()).state
+        val plan = upsert(alarm(time = "08:00", revision = 43).copy(movedRevision = 43), base + 1_000)
+        val pending = engine.reduce(ringing, plan, clock.now()).state
+        assertEquals(42, pending.today().planRevision)
+        val merged = merge(stop, state = pending)
+        assertEquals(Phase.DISMISSED, merged.today().phase)
+        val next = engine.reduce(merged, Input.Reconcile(ReconcileReason.PROCESS_RESTART), clock.now()).state
+        assertEquals(43, next.today().planRevision)
+        assertEquals(Phase.PENDING_ARM, next.today().phase)
+        assertNull(next.today().dismissal)
+    }
+
+    private fun edited(time: String, movedRevision: Long): State {
+        val spec = alarm(time = time, revision = 43).copy(movedRevision = movedRevision)
+        return WakeEngine().reduce(planned, upsert(spec, evening + 1), FakeClock(evening + 1).now()).state
     }
 
     @Test

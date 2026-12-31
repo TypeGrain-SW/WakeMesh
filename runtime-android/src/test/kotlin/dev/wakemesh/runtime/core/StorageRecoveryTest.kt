@@ -229,7 +229,7 @@ class StorageRecoveryTest {
 
         assertEquals(PublicReadiness.READY, it.public.station.readiness)
         assertEquals(1, it.state.alarms.size)
-        assertEquals(EditResult.SAVED, it.save(daily(it, "09:00", it.onlyAlarm().alarmId.value, base = 1)))
+        assertEquals(EditResult.SAVED, it.save(daily(it, "06:30", it.onlyAlarm().alarmId.value, base = 1)))
         assertEquals(opened, it.mainOpened, "one process opens one database")
         it.assertSettled(Phase.DISMISSED)
     }

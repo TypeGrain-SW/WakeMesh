@@ -31,6 +31,10 @@ data class AlarmTarget(
 /**
  * Schedule written by a single author. Exactly one of [weekdays] and [oneShotDate] is used.
  * [privateLabel] is private content: it must not reach public DTOs or device-protected storage.
+ *
+ * @property movedRevision last revision that moved the alarm to a later time, 0 when there was none. It opens a date
+ * that has already rung, and a Stop or Snooze of an older revision does not touch the new ring. The engine of the
+ * author fills it in; the value of a local edit is ignored.
  */
 data class AlarmSpec(
     val alarmId: AlarmId,
@@ -45,9 +49,11 @@ data class AlarmSpec(
     val unknownPolicy: UnknownPolicy = UnknownPolicy.RING,
     val snoozeSec: Int = 600,
     val privateLabel: String? = null,
+    val movedRevision: Long = 0,
 ) {
     init {
         require(revision > 0) { "revision must be positive" }
+        require(movedRevision in 0..revision) { "movedRevision out of range" }
         require(weekdays.isEmpty() != (oneShotDate == null)) { "use either weekdays or oneShotDate" }
         require(localTime.second == 0 && localTime.nano == 0) { "localTime has minute precision" }
         require(targets.isNotEmpty()) { "targets are empty" }

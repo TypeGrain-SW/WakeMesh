@@ -86,8 +86,6 @@
     <string name="alarm_unskip">Пропущено: %1$s. Вернуть</string>
     <string name="editor_delete">Удалить</string>
     <string name="delete_question">Удалить этот будильник?</string>
-    <string name="editor_save_as_new">Создать новый будильник</string>
-    <string name="save_already_rang">Этот разовый будильник уже звонил в выбранный день, перенести его нельзя. Создайте новый с этим временем</string>
     <string name="save_skip_limit">Пропущено слишком много дат. Верните одну из них или выключите будильник</string>
     <string name="save_invalid">Служба будильника не приняла эти значения. Проверьте их</string>
     <string name="issue_storage">Данные будильников не сохраняются или не читаются. Изменения не принимаются, после перезапуска будильник может не прозвонить</string>

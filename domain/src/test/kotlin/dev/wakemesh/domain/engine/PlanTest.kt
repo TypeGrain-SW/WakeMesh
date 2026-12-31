@@ -14,7 +14,6 @@ import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
 import java.time.LocalDate
-import java.time.LocalTime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,15 +65,15 @@ class PlanTest {
     }
 
     @Test
-    fun `an edit during the ring starts from the next date`() {
+    fun `an edit to an earlier time during the ring starts from the next date`() {
         upsert(workAlarm(42))
         node.runTo(at("2026-12-31T07:00:30"))
-        upsert(workAlarm(43, time = "08:00"))
+        upsert(workAlarm(43, time = "06:00"))
         assertEquals(setOf(today), node.playing)
         assertEquals(42, node.occurrence(today).planRevision)
-        assertEquals(at("2027-01-03T08:00:00"), node.trigger(sunday))
+        assertEquals(at("2027-01-03T06:00:00"), node.trigger(sunday))
         node.apply(Input.LocalStop(local("stop"), today))
-        assertEquals(listOf(at("2027-01-03T08:00:00")), node.timers.values.toList())
+        assertEquals(listOf(at("2027-01-03T06:00:00")), node.timers.values.toList())
     }
 
     @Test
@@ -219,15 +218,39 @@ class PlanTest {
     }
 
     @Test
-    fun `stop of the old revision wins over an edit that moved the same date`() {
+    fun `an action of the old revision does not touch a date that was moved later before its ring`() {
         upsert(workAlarm(42))
         node.runTo(at("2026-12-31T06:50:00"))
-        upsert(workAlarm(43).copy(localTime = LocalTime.of(7, 30)))
+        upsert(workAlarm(43, time = "07:30").copy(movedRevision = 43))
         node.runTo(at("2026-12-31T07:01:00"))
         val snooze = Input.RemoteSnooze(origin(O), today, 42, 1, at("2026-12-31T07:11:00"))
         assertEquals(ResultCode.STALE, node.apply(snooze).reply.code)
+        assertEquals(ResultCode.STALE, node.apply(Input.RemoteStop(origin(O), today, 42, 0)).reply.code)
         assertEquals(at("2026-12-31T07:30:00"), node.trigger(today))
+        assertEquals(Phase.ARMED, node.phase(today))
+    }
+
+    @Test
+    fun `stop of the old revision ends a date that was moved earlier`() {
+        upsert(workAlarm(42))
+        upsert(workAlarm(43, time = "06:50"))
+        node.runTo(at("2026-12-31T07:01:00"))
         assertEquals(ResultCode.APPLIED, node.apply(Input.RemoteStop(origin(O), today, 42, 0)).reply.code)
         assertEquals(Phase.DISMISSED, node.phase(today))
+    }
+
+    @Test
+    fun `only the author decides that a plan was moved`() {
+        val phone = TestNode(P, FakeClock(at("2026-12-30T22:00:00")))
+        fun moved(message: String, spec: AlarmSpec): Long? {
+            phone.apply(Input.UpsertAlarm(local(message), spec))
+            return phone.state.alarms.getValue(today.alarmId).spec?.movedRevision
+        }
+        assertEquals(0L, moved("1", workAlarm(42).copy(movedRevision = 42)))
+        assertEquals(43L, moved("2", workAlarm(43, time = "08:00")))
+        assertEquals(43L, moved("3", workAlarm(44, time = "07:30")))
+        assertEquals(43L, moved("4", workAlarm(44, time = "07:30")), "a repeated plan stays the same")
+        assertEquals(45L, moved("5", workAlarm(45, time = "07:30").copy(zoneId = java.time.ZoneId.of("Europe/London"))))
+        assertEquals(45L, moved("6", workAlarm(46, time = "07:30")))
     }
 }

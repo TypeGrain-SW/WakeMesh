@@ -47,7 +47,7 @@ class CodecTest {
         "boot-1",
     )
     private val record = AlarmRecord(
-        AlarmId("work"), P, 42, alarm(presence = PresenceRule.HOME_ONLY).copy(unknownPolicy = UnknownPolicy.SILENT),
+        AlarmId("work"), P, 42, alarm(presence = PresenceRule.HOME_ONLY).copy(unknownPolicy = UnknownPolicy.SILENT, movedRevision = 41),
         stamps = mapOf(day to 1L), skips = mapOf(day to SkipMark(43, true)), effectiveFromUtcMs = 5, materializedOn = day,
         authoredUtcMs = 6, lastGeneration = 8,
     )
@@ -58,13 +58,13 @@ class CodecTest {
         phase = Phase.RINGING, tzMismatch = true, generation = 9,
         snooze = SnoozeVector(1, 110, O, MessageId("m1")), ringing = Ringing(TimeSample(111, 5, "boot-1")),
         armFailure = ArmFailure.STORAGE_ERROR, delivery = Delivery(MessageId("m1"), setOf(P, O)), closedUtcMs = 120,
-        snoozedAt = TimeSample(109, 4, "boot-1"),
+        snoozedAt = TimeSample(109, 4, "boot-1"), movedRevision = 40,
     )
     private val dismissed = occurrence.copy(
-        phase = Phase.DISMISSED, ringing = null, dismissal = Dismissal(O, MessageId("m2")),
+        phase = Phase.DISMISSED, ringing = null, dismissal = Dismissal(O, MessageId("m2"), 43),
     )
     private val messages = listOf(
-        Outbound.Upsert(alarm(), listOf(OccurrenceStamp(day, 7, true, 43), OccurrenceStamp(day.plusDays(1), 8))),
+        Outbound.Upsert(alarm().copy(movedRevision = 39), listOf(OccurrenceStamp(day, 7, true, 43), OccurrenceStamp(day.plusDays(1), 8))),
         Outbound.Delete(AlarmId("work"), 44),
         Outbound.Skip(id, 45, true),
         Outbound.Stop(id, 42, 1),
@@ -117,10 +117,41 @@ class CodecTest {
         assertEquals(events, LockedJournal.decode(LockedJournal.encode(events)))
     }
 
+    /** The same values as they were known to version 1. */
+    private val firstVersion: Map<String, Any> = buildMap {
+        val old = record.copy(spec = record.spec?.copy(movedRevision = 0))
+        put("alarm", old)
+        put("alarm-one-shot", record.copy(spec = oneShot))
+        put("alarm-deleted", record.copy(spec = null))
+        val ringing = occurrence.copy(movedRevision = 0)
+        put("occurrence", ringing)
+        // The Stop belonged to the plan that the occurrence had.
+        put("occurrence-dismissed", dismissed.copy(movedRevision = 0, dismissal = Dismissal(O, MessageId("m2"), 42)))
+        put("node", header)
+        val oldMessages = messages.map { if (it is Outbound.Upsert) it.copy(spec = it.spec.copy(movedRevision = 0)) else it }
+        oldMessages.forEachIndexed { i, message -> put("outbox-$i", message) }
+        effects.forEachIndexed { i, effect ->
+            put("effect-$i", if (effect is Effect.Broadcast) effect.copy(message = oldMessages[messages.indexOf(effect.message)]) else effect)
+        }
+        put("journal", events)
+        put("plan", DirectBootPlan(B, 5, listOf(ringing)))
+    }
+
+    private fun golden(version: Int) = File("src/test/resources/dev/wakemesh/runtime/storage/payloads-v$version.txt")
+
+    @Test
+    fun `payloads of version 1 are still readable`() {
+        val stored = golden(1).readLines().filter { it.isNotBlank() }.associate { line ->
+            line.substringBefore(' ') to line.substringAfter(' ').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        }
+        assertEquals(firstVersion.keys, stored.keys)
+        stored.forEach { (name, bytes) -> assertEquals(firstVersion[name], payloads.getValue(name).second(bytes), name) }
+    }
+
     /** Set WM_UPDATE_GOLDEN=1 only together with a new payload version. */
     @Test
-    fun `version 1 bytes are frozen`() {
-        val file = File("src/test/resources/dev/wakemesh/runtime/storage/payloads-v1.txt")
+    fun `bytes of the current version are frozen`() {
+        val file = golden(StateCodec.VERSION)
         val actual = payloads.entries.joinToString("") { (name, value) -> "$name ${value.first.toHex()}\n" }
         if (System.getenv("WM_UPDATE_GOLDEN") == "1") {
             file.parentFile?.mkdirs()
@@ -137,7 +168,7 @@ class CodecTest {
                 assertThrows(CorruptDataException::class.java, { decode(bytes.copyOf(size)) }, "$name cut to $size")
             }
             assertThrows(CorruptDataException::class.java) { decode(bytes + 0) }
-            assertThrows(CorruptDataException::class.java) { decode(byteArrayOf(2) + bytes.drop(1)) }
+            assertThrows(CorruptDataException::class.java) { decode(byteArrayOf(9) + bytes.drop(1)) }
         }
     }
 

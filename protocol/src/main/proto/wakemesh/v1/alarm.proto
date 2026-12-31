@@ -33,6 +33,10 @@ message AlarmSpec {
   repeated AlarmTarget targets = 11;
   // Capabilities the receiver must know to apply this alarm correctly.
   repeated string required_capabilities = 12;
+  // Last revision in which the author moved the alarm to a later time. It opens a date that has already rung
+  // or was stopped. ALARM_DISMISS and ALARM_SNOOZE with a smaller plan_revision do not touch the new ring.
+  // Missing: no such move. The author repeats it in every later revision.
+  optional uint64 moved_revision = 13;
 }
 
 message Occurrence {

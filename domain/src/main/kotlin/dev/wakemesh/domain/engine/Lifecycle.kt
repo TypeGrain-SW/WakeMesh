@@ -95,7 +95,8 @@ internal fun Reduction.startSound(occurrence: Occurrence, started: TimeSample) {
         armFailure = null,
         closedUtcMs = null,
     )
-    drop { it.isSoundOf(occurrence) }
+    // Silence requested in this very step comes first: the player must forget the limit of the previous ring.
+    drop { it.isSoundOf(occurrence) && !(it is Effect.StopAudio && isEmitted(it)) }
     put(next)
     emit(
         Effect.StartAudio(
@@ -123,12 +124,11 @@ internal fun Reduction.close(occurrence: Occurrence, phase: Phase, notice: Notic
     if (notice != null) notify(notice, closed)
 }
 
-/** Terminal Stop. The smaller (sender, message) pair is kept, so the delivery order does not matter. */
+/** Terminal Stop of this ring. The same one of several Stops is kept, so the delivery order does not matter. */
 internal fun Reduction.dismiss(occurrence: Occurrence, by: Dismissal) {
     val known = occurrence.dismissal
     if (known != null) {
-        val first = compareValuesBy(by, known, { it.senderId.value }, { it.messageId.value }) < 0
-        if (first) put(occurrence.copy(dismissal = by))
+        if (by < known) put(occurrence.copy(dismissal = by))
         return
     }
     val silent = release(stopSound(occurrence))
@@ -147,6 +147,11 @@ internal fun Reduction.dismiss(occurrence: Occurrence, by: Dismissal) {
 internal fun Reduction.mergeSnooze(occurrence: Occurrence, vector: SnoozeVector): Boolean {
     val current = occurrence.snooze
     if (current != null && vector <= current) return false
+    if (current != null && vector.round == current.round && vector.resumeUtcMs == current.resumeUtcMs) {
+        // The same snooze under another author, for example after a snapshot: its round must not ring again.
+        put(occurrence.copy(snooze = vector))
+        return true
+    }
     val trigger = localPlan(occurrence)?.let { vector.resumeUtcMs + it.offsetSec * 1000L }
     val live = trigger != null && now.utcMs - trigger <= Limits.LATE_MS
     when {

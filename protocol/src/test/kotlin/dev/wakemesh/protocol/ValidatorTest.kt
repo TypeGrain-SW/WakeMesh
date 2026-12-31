@@ -142,6 +142,16 @@ class ValidatorTest {
         )
     }
 
+    @TestFactory
+    fun `revision of the last move`() = listOf(
+        refuses("explicit zero", "spec.moved_revision", spec { setMovedRevision(0) }),
+        refuses("over 2^63", "spec.moved_revision", spec { setMovedRevision(-1) }),
+        refuses("newer than the plan", "spec.moved_revision", spec { setMovedRevision(Scenario.REVISION + 1) }),
+        accepts("this revision", spec { setMovedRevision(Scenario.REVISION) }),
+        accepts("an earlier revision", Payload.AlarmUpsert(Scenario.movedUpsert())),
+        accepts("no move", Payload.AlarmUpsert(Scenario.upsert())),
+    )
+
     @Test
     fun `a missing skip revision stays missing`() {
         val decoded = decode(Payload.AlarmUpsert(Scenario.upsertWithSkips())) as DecodeResult.Decoded

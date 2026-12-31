@@ -61,6 +61,36 @@ class StorageTest {
         assertEquals(state.pendingEffects.keys.toList(), loaded.pendingEffects.keys.toList())
     }
 
+    /** An update of the app must keep the plans: tables stay, rows of the first payload version are read as they are. */
+    @Test
+    fun `rows of payload version 1 keep the plan and are rewritten with their next change`() {
+        val old = File("src/test/resources/dev/wakemesh/runtime/storage/payloads-v1.txt").readLines()
+            .filter { it.isNotBlank() }.associate { line ->
+                line.substringBefore(' ') to line.substringAfter(' ').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            }
+        val rows = StateRows(
+            node = NodeRow(sequence = 5, deviceId = B.value, payload = old.getValue("node")),
+            alarms = listOf(AlarmRow("work", P.value, 42, old.getValue("alarm"))),
+            occurrences = listOf(
+                OccurrenceRow("work/2027-01-04", "work", 42, 1, "DISMISSED", old.getValue("occurrence-dismissed")),
+            ),
+            inbox = emptyList(),
+            effects = emptyList(),
+        )
+        val stored = rows.toStored()
+        val record = stored.state.alarms.values.single()
+        val occurrence = stored.state.occurrences.values.single()
+        assertEquals(alarm().localTime to 0L, record.spec?.localTime to record.spec?.movedRevision)
+        assertEquals(42L to 0L, occurrence.dismissal?.planRevision to occurrence.movedRevision)
+
+        val unchanged = RowChanges.between(stored.state, stored.state, 6)
+        assertTrue(unchanged.alarms.isEmpty() && unchanged.occurrences.isEmpty())
+        val next = record.copy(spec = record.spec?.copy(revision = 43, movedRevision = 43), revision = 43)
+        val changed = RowChanges.between(stored.state, stored.state.copy(alarms = mapOf(next.alarmId to next)), 6)
+        assertEquals(StateCodec.VERSION, changed.alarms.single().payload.first().toInt())
+        assertEquals(next, StateCodec.decodeAlarm(changed.alarms.single().payload))
+    }
+
     @Test
     fun `an outdated writer is refused`() = runTest {
         val store = MemoryStore()

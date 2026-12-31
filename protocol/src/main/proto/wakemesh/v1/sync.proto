@@ -25,6 +25,7 @@ message SyncRequest {
 // Outcome of an occurrence on the snapshot writer. It is merged and never removed by absence.
 message OccurrenceOutcome {
   string occurrence_id = 1;
+  // For DISMISSED the revision of the Stop itself: a later AlarmSpec.moved_revision opens the date again.
   uint64 plan_revision = 2;
   uint32 round = 3;
   // SNOOZED, DISMISSED, SKIPPED, MISSED, TIMED_OUT, SUPPRESSED.

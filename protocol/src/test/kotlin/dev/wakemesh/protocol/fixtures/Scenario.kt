@@ -83,6 +83,12 @@ object Scenario {
         setOccurrences(1, getOccurrences(1).toBuilder().setSkipped(true).setSkipRevision(45))
     }.build()
 
+    /** Plan 43 moves 07:00 of plan 42 to 09:00, plan 44 changes something else and repeats the move. */
+    fun movedUpsert(revision: Long = 44, movedRevision: Long = 43): AlarmUpsert = AlarmUpsert.newBuilder()
+        .setSpec(spec().setRevision(revision).setLocalTime("09:00").setMovedRevision(movedRevision))
+        .addAllOccurrences(horizon.map { (date, days) -> occurrence(date, T0700 + 2 * 3_600_000L + days * DAY_MS) })
+        .build()
+
     /** Recognizable bytes, not a real key: the codec checks only the size. */
     fun key(seed: Int, size: Int): ByteString = ByteString.copyFrom(ByteArray(size) { (seed * 16 + it).toByte() })
 

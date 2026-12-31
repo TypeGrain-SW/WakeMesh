@@ -21,7 +21,7 @@ internal fun Reduction.materialize(stored: AlarmRecord) {
     val existing = occurrencesOf(record.alarmId)
     val hadMismatch = existing.any { it.tzMismatch }
     for (occurrence in existing) {
-        if (!occurrence.isStarted(now.utcMs) && occurrence.id.date !in planned) {
+        if (!occurrence.isStarted(now.utcMs) && occurrence.id.date !in planned && !startedForAuthor(record, occurrence)) {
             release(occurrence)
             remove(occurrence.id)
             record = record.copy(lastGeneration = maxOf(record.lastGeneration, occurrence.generation))
@@ -53,6 +53,7 @@ private fun Reduction.withCorrectedStart(record: AlarmRecord): AlarmRecord {
 /** Extends horizons on a new local day and makes sure that the nearest signal of every alarm is armed. */
 internal fun Reduction.ensureArmed() {
     reopenClosedTooEarly()
+    replaceMoved()
     for (record in orderedAlarms()) {
         val spec = record.spec
         if (spec != null && record.materializedOn != AlarmCalendar.localDate(now.utcMs, spec.zoneId)) {
@@ -70,7 +71,7 @@ internal fun Reduction.ensureArmed() {
 
 /**
  * A wrong clock may have closed or started an occurrence before its real time. Once the clock is corrected and
- * the time is ahead again, the occurrence is planned anew (R1). A Stop is never reopened.
+ * the time is ahead again, the occurrence is planned anew (R1). The clock never reopens a Stop.
  */
 private fun Reduction.reopenClosedTooEarly() {
     val premature = orderedOccurrences().filter(::isClosedTooEarly)
@@ -115,7 +116,7 @@ private fun Reduction.isDueWithoutTimer(occurrence: Occurrence): Boolean {
 }
 
 /** Dates to keep planned, with the author's labels first and local tzdata beyond them. */
-private fun Reduction.plannedDates(record: AlarmRecord): Map<LocalDate, Long> {
+internal fun Reduction.plannedDates(record: AlarmRecord): Map<LocalDate, Long> {
     val spec = record.spec ?: return emptyMap()
     val concernsUs = spec.target(self) != null || state.household.ownerId == self
     if (!spec.enabled || !concernsUs) return emptyMap()
@@ -132,31 +133,54 @@ private fun Reduction.plannedDates(record: AlarmRecord): Map<LocalDate, Long> {
     return if (next == null) horizon else horizon + (next.date to base(next.date))
 }
 
+/** The author left out a date that had already started there: a slower clock must not cancel it here. */
+private fun startedForAuthor(record: AlarmRecord, occurrence: Occurrence): Boolean =
+    occurrence.phase != Phase.SKIPPED && !record.isSkipped(occurrence.id.date) && occurrence.baseUtcMs <= record.authoredUtcMs
+
 private fun Reduction.syncDate(record: AlarmRecord, spec: AlarmSpec, date: LocalDate, baseUtcMs: Long) {
     val id = OccurrenceId(spec.alarmId, date)
     val old = state.occurrences[id]
-    if (old != null && old.isStarted(now.utcMs)) return
     val skipped = record.isSkipped(date)
+    // A cancelled Skip may become known after T: the own ring or the end of a snooze may still be ahead.
+    val restored = old?.phase == Phase.SKIPPED && !skipped
+    if (old != null && old.isStarted(now.utcMs) && !restored) return
     val unchanged = old != null && old.planRevision == spec.revision && old.baseUtcMs == baseUtcMs &&
         (old.phase == Phase.SKIPPED) == skipped
     if (unchanged) return
     if (old != null) release(old)
-    put(
-        Occurrence(
-            id = id,
-            planRevision = spec.revision,
-            baseUtcMs = baseUtcMs,
-            firstBaseUtcMs = minOf(baseUtcMs, old?.firstBaseUtcMs ?: baseUtcMs),
-            snoozeSec = spec.snoozeSec,
-            targets = targetPlans(spec, baseUtcMs),
-            phase = when {
-                skipped -> Phase.SKIPPED
-                spec.target(self) == null -> Phase.OBSERVED
-                else -> Phase.PENDING_ARM
-            },
-            tzMismatch = baseUtcMs != AlarmCalendar.baseUtcMs(spec, date),
-            generation = maxOf(old?.generation ?: 0, record.lastGeneration) + 1,
-        ),
+    val next = newOccurrence(record, spec, date, baseUtcMs, old)
+    put(next)
+    // A Snooze learned during the Skip belongs to this ring, unless the author has moved the date since.
+    val snooze = old?.snooze?.takeIf { restored && spec.movedRevision <= old.planRevision }
+    if (snooze != null) mergeSnooze(next, snooze)
+}
+
+/** Round 0 of [date] by the current plan. Of [old] only the versions and the open delivery are kept. */
+internal fun Reduction.newOccurrence(
+    record: AlarmRecord,
+    spec: AlarmSpec,
+    date: LocalDate,
+    baseUtcMs: Long,
+    old: Occurrence?,
+): Occurrence {
+    // Actions of the revisions before the last move are refused, so their times do not matter.
+    val firstBase = old?.takeIf { spec.movedRevision <= it.planRevision }?.firstBaseUtcMs ?: baseUtcMs
+    return Occurrence(
+        id = OccurrenceId(spec.alarmId, date),
+        planRevision = spec.revision,
+        movedRevision = spec.movedRevision,
+        baseUtcMs = baseUtcMs,
+        firstBaseUtcMs = minOf(baseUtcMs, firstBase),
+        snoozeSec = spec.snoozeSec,
+        targets = targetPlans(spec, baseUtcMs),
+        phase = when {
+            record.isSkipped(date) -> Phase.SKIPPED
+            spec.target(self) == null -> Phase.OBSERVED
+            else -> Phase.PENDING_ARM
+        },
+        tzMismatch = baseUtcMs != AlarmCalendar.baseUtcMs(spec, date),
+        generation = maxOf(old?.generation ?: 0, record.lastGeneration) + 1,
+        delivery = old?.delivery,
     )
 }
 

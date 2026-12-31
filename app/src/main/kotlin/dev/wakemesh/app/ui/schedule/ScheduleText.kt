@@ -50,7 +50,6 @@ internal fun DraftError.message(): Int = when (this) {
 internal fun EditResult.message(): Int = when (this) {
     EditResult.CONFLICT -> R.string.save_conflict
     EditResult.SESSION_ENDED -> R.string.save_session_ended
-    EditResult.ALREADY_RANG -> R.string.save_already_rang
     EditResult.IN_PAST -> R.string.error_in_past
     EditResult.SKIP_LIMIT -> R.string.save_skip_limit
     EditResult.INVALID -> R.string.save_invalid

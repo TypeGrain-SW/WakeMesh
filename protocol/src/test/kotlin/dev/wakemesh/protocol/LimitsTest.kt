@@ -17,7 +17,7 @@ class LimitsTest {
 
     private val largestPlan: AlarmUpsert = AlarmUpsert.newBuilder()
         .setSpec(
-            Scenario.spec().clearWeekdays().addAllWeekdays(1..7).setRevision(Long.MAX_VALUE).clearTargets().addAllTargets(
+            Scenario.spec().clearWeekdays().addAllWeekdays(1..7).setRevision(Long.MAX_VALUE).setMovedRevision(Long.MAX_VALUE).clearTargets().addAllTargets(
                 // Three bytes per character is the most that UTF-8 needs for one UTF-16 unit.
                 (1..Wm1.MAX_TARGETS).map {
                     Scenario.target(Scenario.messageId(it), Wm1.MAX_OFFSET_SEC, "HOME_ONLY").toBuilder()

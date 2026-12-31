@@ -17,19 +17,21 @@ import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.SnoozeVector
 
 internal fun Reduction.localStop(input: Input.LocalStop): Reply {
-    val occurrence = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val known = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val occurrence = heardNow(known)
     refuseLocalAction(input.origin, occurrence)?.let { return it }
-    dismiss(occurrence, Dismissal(self, input.origin.messageId))
+    dismiss(occurrence, Dismissal(self, input.origin.messageId, occurrence.planRevision))
     announce(
         input.origin,
-        occurrence.id,
+        known,
         Outbound.Stop(occurrence.id, occurrence.planRevision, occurrence.round),
     )
     return APPLIED
 }
 
 internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
-    val occurrence = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val known = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val occurrence = heardNow(known)
     refuseLocalAction(input.origin, occurrence)?.let { return it }
     val duration = input.durationSec ?: occurrence.snoozeSec
     if (duration !in 1..AlarmSpec.MAX_SNOOZE_SEC) return rejected(Reason.INVALID_PLAN)
@@ -40,26 +42,26 @@ internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
     mergeSnooze(occurrence, SnoozeVector(round, resume, self, input.origin.messageId))
     announce(
         input.origin,
-        occurrence.id,
+        known,
         Outbound.Snooze(occurrence.id, occurrence.planRevision, round, resume),
     )
     return APPLIED
 }
 
 internal fun Reduction.remoteStop(input: Input.RemoteStop): Reply {
-    val occurrence = state.occurrences[input.occurrenceId]
+    val occurrence = state.occurrences[input.occurrenceId]?.let { addressedBy(input.planRevision, it) }
         ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
     // The date is the same in every revision, so a known sender need not wait for the newer plan.
     val started = occurrence.baseUtcMs - now.utcMs <= Limits.SKEW_MS
     val enough = started && mayControl(input.origin.senderId, occurrence)
     val revision = if (enough) minOf(input.planRevision, occurrence.planRevision) else input.planRevision
     refuseRemoteAction(input.origin, occurrence, revision)?.let { return it }
-    dismiss(occurrence, Dismissal(input.origin.senderId, input.origin.messageId))
+    dismiss(occurrence, Dismissal(input.origin.senderId, input.origin.messageId, input.planRevision))
     return APPLIED
 }
 
 internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
-    val occurrence = state.occurrences[input.occurrenceId]
+    val occurrence = state.occurrences[input.occurrenceId]?.let { addressedBy(input.planRevision, it) }
         ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
     refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
     val movedByEdit = input.planRevision < occurrence.planRevision &&
@@ -72,6 +74,14 @@ internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
         occurrence.phase == Phase.DISMISSED -> stale(Reason.INVALID_STATE)
         // The snooze refers to a start time that the author has already replaced.
         movedByEdit -> stale(Reason.OUTDATED)
+        isLeftOut(occurrence) ->
+            // The senders no longer count this node, so a Stop of the postponed ring would not come here.
+            if (occurrence.phase == Phase.RINGING) {
+                close(occurrence, Phase.TIMED_OUT, notice = null)
+                APPLIED
+            } else {
+                stale(Reason.OUTDATED)
+            }
         else -> {
             val vector = SnoozeVector(input.round, input.resumeUtcMs, input.origin.senderId, input.origin.messageId)
             if (mergeSnooze(occurrence, vector)) APPLIED else stale(Reason.OUTDATED)
@@ -118,6 +128,8 @@ private fun Reduction.refuseRemoteAction(origin: Origin.Remote, occurrence: Occu
     val known = maxOf(occurrence.planRevision, state.alarms[occurrence.id.alarmId]?.revision ?: 0)
     if (planRevision > known) return failed(Reason.UNKNOWN_PLAN)
     if (!mayControl(origin.senderId, occurrence)) return rejected(Reason.FORBIDDEN)
+    // The action belongs to an earlier time of this date, which the author has moved since.
+    if (planRevision < occurrence.movedRevision) return stale(Reason.OUTDATED)
     val start = if (planRevision < occurrence.planRevision) occurrence.firstBaseUtcMs else occurrence.baseUtcMs
     val early = start - now.utcMs
     return when {
@@ -147,9 +159,10 @@ private fun fitsWindow(occurrence: Occurrence, resumeUtcMs: Long): Boolean {
     return resumeUtcMs >= occurrence.firstBaseUtcMs && resumeUtcMs + maxOffsetMs <= end
 }
 
-private fun Reduction.announce(origin: Origin.Local, id: OccurrenceId, message: Outbound) {
-    val occurrence = state.occurrences.getValue(id)
-    val recipients = occurrence.targets.keys + state.household.ownerId - self
+/** Also reaches the targets of [before], the plan heard until now: a node that the move left out may still sound. */
+private fun Reduction.announce(origin: Origin.Local, before: Occurrence, message: Outbound) {
+    val occurrence = state.occurrences.getValue(before.id)
+    val recipients = before.targets.keys + occurrence.targets.keys + state.household.ownerId - self
     put(occurrence.copy(delivery = Delivery(origin.messageId, recipients)))
     broadcast(origin.messageId, occurrence.version, recipients, message)
 }

@@ -23,6 +23,7 @@ internal class AlarmValidator(private val supportedCapabilities: Set<String>) {
         checkRequired(spec.requiredCapabilitiesList, supportedCapabilities, "${prefix}required_capabilities")
             ?: checkUuid(spec.alarmId, "${prefix}alarm_id")
             ?: checkPositive(spec.revision, "${prefix}revision")
+            ?: movedRevision(spec, "${prefix}moved_revision")
             ?: checkUuid(spec.writerId, "${prefix}writer_id")
             ?: ensure(spec.hasEnabled(), "${prefix}enabled", "is missing")
             ?: checkZone(spec.zoneId, "${prefix}zone_id")
@@ -33,6 +34,12 @@ internal class AlarmValidator(private val supportedCapabilities: Set<String>) {
             ?: checkRange(spec.targetsCount, 1..Wm1.MAX_TARGETS, "${prefix}targets")
             ?: firstError(spec.targetsList, "${prefix}targets", ::target)
             ?: checkUnique(spec.targetsList.map { it.deviceId }, "${prefix}targets")
+
+    private fun movedRevision(spec: AlarmSpec, field: String): WireError? {
+        if (!spec.hasMovedRevision()) return null
+        return checkPositive(spec.movedRevision, field)
+            ?: ensure(spec.movedRevision <= spec.revision, field, "is newer than the plan")
+    }
 
     private fun schedule(spec: AlarmSpec, prefix: String): WireError? {
         val weekdays = spec.weekdaysList

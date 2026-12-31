@@ -24,6 +24,9 @@ import dev.wakemesh.domain.model.State
  * final round follow the journal. Merging the same events again changes nothing, so a crash before
  * the journal is cleared is harmless.
  *
+ * Events of a time that the author has replaced by a later one do not touch the new ring. Such a Stop is
+ * still announced, because another node may play the old one.
+ *
  * Messages to other nodes are added as pending effects. Timers and sound are left to the
  * `Reconcile` that must follow.
  */
@@ -36,11 +39,13 @@ object LockedMerge {
         }
 
     private fun mergeOccurrence(state: State, before: Occurrence, events: List<LockedEvent>): State {
-        val snooze = events.filterIsInstance<LockedEvent.Snoozed>().maxByOrNull { it.vector }
-        val stop = events.filterIsInstance<LockedEvent.Stopped>().minByOrNull { it.messageId.value }
+        val (own, outdated) = events.partition { it.planRevision >= before.movedRevision }
+        val snooze = own.filterIsInstance<LockedEvent.Snoozed>().maxByOrNull { it.vector }
+        val stop = own.lastStop()
+        val oldStop = outdated.lastStop()?.takeIf { InboxKey(state.self, it.messageId) !in state.inbox }
 
         val postponed = if (snooze == null) before else before.withSnooze(snooze, state.self)
-        val played = events.fold(postponed) { occurrence, event -> occurrence.withLocal(event) }
+        val played = own.fold(postponed) { occurrence, event -> occurrence.withLocal(event) }
         val after = if (stop == null) played else played.withStop(stop, state.self)
 
         val changed = if (after == before) before else after.copy(generation = before.generation + 1).unarmed(state.self)
@@ -51,7 +56,11 @@ object LockedMerge {
         )
         return when {
             stop != null && before.dismissal == null -> {
-                merged.announce(changed, stop.messageId, Outbound.Stop(changed.id, changed.planRevision, changed.round))
+                merged.announce(changed, stop.messageId, Outbound.Stop(changed.id, stop.planRevision, changed.round))
+            }
+            oldStop != null && stop == null -> {
+                val round = outdated.filterIsInstance<LockedEvent.Snoozed>().maxOfOrNull { it.vector.round } ?: 0
+                merged.announce(changed, oldStop.messageId, Outbound.Stop(changed.id, oldStop.planRevision, round))
             }
             snooze != null && stop == null && changed.snooze == snooze.vector && before.snooze != snooze.vector -> {
                 val vector = snooze.vector
@@ -61,6 +70,9 @@ object LockedMerge {
             else -> merged
         }
     }
+
+    private fun List<LockedEvent>.lastStop(): LockedEvent.Stopped? = filterIsInstance<LockedEvent.Stopped>()
+        .minWithOrNull(compareBy({ -it.planRevision }, { it.messageId.value }))
 
     private fun received(state: State, events: List<LockedEvent>): Map<InboxKey, InboxEntry> = events
         .mapNotNull { event ->
@@ -134,14 +146,14 @@ private fun Occurrence.withEnd(event: LockedEvent.Closed): Occurrence {
     return copy(phase = event.phase, ringing = null, armFailure = null, closedUtcMs = event.atUtcMs)
 }
 
-/** Stop ends the date whatever else happened to it, plan edits included. */
+/** Stop ends the date whatever else happened to it. Only a move to a later time opens it again. */
 private fun Occurrence.withStop(event: LockedEvent.Stopped, self: DeviceId): Occurrence {
     if (phase == Phase.DISMISSED) return this
     return copy(
         phase = Phase.DISMISSED,
         ringing = null,
         armFailure = null,
-        dismissal = Dismissal(self, event.messageId),
+        dismissal = Dismissal(self, event.messageId, event.planRevision),
         closedUtcMs = event.atUtcMs,
     )
 }

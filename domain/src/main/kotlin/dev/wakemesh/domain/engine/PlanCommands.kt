@@ -8,10 +8,10 @@ import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
-import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
+import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.SkipMark
@@ -19,12 +19,12 @@ import java.time.LocalDate
 import kotlin.math.abs
 
 internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
-    val spec = input.spec
-    if (!mayWrite(input.origin, spec)) return rejected(Reason.FORBIDDEN)
-    val existing = state.alarms[spec.alarmId]
-    if (existing != null) refuseRevision(existing, input)?.let { return it }
-
+    if (!mayWrite(input.origin, input.spec)) return rejected(Reason.FORBIDDEN)
+    val existing = state.alarms[input.spec.alarmId]
     val local = input.origin is Origin.Local
+    val spec = if (local) withMovedRevision(input.spec, existing?.spec) else input.spec
+    if (existing != null) refuseRevision(existing, input.origin, spec)?.let { return it }
+
     val stamps = if (local && input.stamps.isEmpty()) authorStamps(spec, existing) else input.stamps
     if (!areValid(spec, stamps)) return rejected(Reason.INVALID_PLAN)
     // A past one-shot would be accepted and never ring.
@@ -71,7 +71,8 @@ internal fun Reduction.delete(input: Input.DeleteAlarm): Reply {
         if (input.revision == existing.revision) return conflict(input.origin, input.revision)
     }
     // The tombstone is stored even for an unknown alarm: a late older UPSERT must not create it.
-    val tombstone = AlarmRecord(input.alarmId, senderOf(input.origin), input.revision, spec = null)
+    val authored = authoredAt(input.origin)
+    val tombstone = AlarmRecord(input.alarmId, senderOf(input.origin), input.revision, spec = null, authoredUtcMs = authored)
     put(tombstone)
     materialize(tombstone)
     if (input.origin is Origin.Local) {
@@ -98,10 +99,13 @@ internal fun Reduction.skip(input: Input.SkipOccurrence): Reply {
         return if (local) rejected(Reason.INVALID_PLAN) else failed(Reason.UNKNOWN_PLAN)
     }
     val base = record.stamps[id.date] ?: AlarmCalendar.baseUtcMs(spec, id.date)
+    // Sent in time by the author's clock: either ours is fast or the message is late.
+    val sentInTime = input.origin is Origin.Remote && input.origin.sentUtcMs < base
+    // A late cancellation can only add a ring, so it is not refused.
+    val restores = !input.skip && sentInTime && state.occurrences[id]?.phase == Phase.SKIPPED
     // Only a future date may be skipped: a late Skip never silences a started occurrence.
-    if (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true) {
-        // Sent in time by the author's clock: either ours is fast or the message is late. Not a final answer.
-        val sentInTime = input.origin is Origin.Remote && input.origin.sentUtcMs < base
+    if (!restores && (base <= now.utcMs || state.occurrences[id]?.isStarted(now.utcMs) == true)) {
+        // Not a final answer: the clock may be corrected.
         return if (sentInTime) failed(Reason.CLOCK_SKEW) else rejected(Reason.INVALID_STATE)
     }
 
@@ -118,14 +122,14 @@ internal fun Reduction.skip(input: Input.SkipOccurrence): Reply {
 private fun Reduction.futureSkips(record: AlarmRecord, spec: AlarmSpec): Int =
     record.skips.count { (date, mark) -> mark.skipped && AlarmCalendar.baseUtcMs(spec, date) > now.utcMs }
 
-private fun Reduction.refuseRevision(existing: AlarmRecord, input: Input.UpsertAlarm): Reply? {
-    val revision = input.spec.revision
-    val newest = if (input.origin is Origin.Local) existing.latestRevision else existing.revision
+private fun Reduction.refuseRevision(existing: AlarmRecord, origin: Origin, spec: AlarmSpec): Reply? {
+    val revision = spec.revision
+    val newest = if (origin is Origin.Local) existing.latestRevision else existing.revision
     return when {
         revision < existing.revision -> stale(Reason.OUTDATED)
         existing.deleted && revision == existing.revision -> stale(Reason.OUTDATED)
         existing.deleted -> rejected(Reason.INVALID_STATE)
-        revision == existing.revision && existing.spec != input.spec -> conflict(input.origin, revision)
+        revision == existing.revision && existing.spec != spec -> conflict(origin, revision)
         revision > existing.revision && revision <= newest -> stale(Reason.OUTDATED)
         else -> null
     }
@@ -141,18 +145,16 @@ private fun Reduction.conflict(origin: Origin, revision: Long): Reply {
 }
 
 /**
- * Labels of the author. A date that has already started keeps its outcome and gets no label, so other
- * nodes do not ring again today. Every future skip is repeated: only an explicit command cancels it.
+ * Labels of the author: dates whose time is still ahead. A label does not revive a date that has rung, only a
+ * move to a later time does. Every future skip is repeated: only an explicit command cancels it.
  */
 private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): List<OccurrenceStamp> {
     val marks = existing?.skips.orEmpty()
     val skipped = { date: LocalDate -> marks[date]?.skipped == true }
-    // By time, not by phase: a false ring stopped under a wrong clock must not remove a future date.
-    val started = { date: LocalDate -> state.occurrences[OccurrenceId(spec.alarmId, date)]?.let { it.baseUtcMs <= now.utcMs + Limits.SKEW_MS } == true }
     val planned = if (spec.enabled) {
         val horizon = AlarmCalendar.materialize(spec, now.utcMs + 1, Limits.HORIZON_DAYS)
-        val next = AlarmCalendar.next(spec, now.utcMs) { skipped(it) || started(it) }
-        (horizon + listOfNotNull(next)).distinct().filterNot { started(it.date) }
+        val next = AlarmCalendar.next(spec, now.utcMs, skipped)
+        (horizon + listOfNotNull(next)).distinct()
             .map { OccurrenceStamp(it.date, it.baseUtcMs, skipped(it.date), marks[it.date]?.revision) }
     } else {
         emptyList()

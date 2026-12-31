@@ -86,8 +86,6 @@
     <string name="alarm_unskip">דילוג: %1$s. החזרה</string>
     <string name="editor_delete">מחיקה</string>
     <string name="delete_question">למחוק את השעון המעורר הזה?</string>
-    <string name="editor_save_as_new">יצירת שעון מעורר חדש</string>
-    <string name="save_already_rang">השעון המעורר החד־פעמי הזה כבר צלצל בתאריך שנבחר ולכן אי אפשר להזיז אותו. צרו שעון מעורר חדש בשעה הזאת</string>
     <string name="save_skip_limit">דילגתם על יותר מדי תאריכים. החזירו אחד מהם או כבו את השעון המעורר</string>
     <string name="save_invalid">שירות השעון המעורר דחה את הערכים. בדקו אותם</string>
     <string name="issue_storage">אי אפשר לשמור או לקרוא את נתוני השעונים המעוררים. שינויים לא יתקבלו, ולאחר הפעלה מחדש ייתכן שלא יהיה צלצול</string>
