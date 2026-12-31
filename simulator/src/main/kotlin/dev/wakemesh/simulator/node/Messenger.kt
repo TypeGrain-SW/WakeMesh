@@ -43,11 +43,15 @@ class Messenger(private val node: SimNode) {
     private val loops = HashMap<OutboxKey, Int>()
     private var loopCounter = 0
 
+    /** Bytes of the last attempt: a retry in the same epoch is the same frame. */
+    private val encoded = HashMap<OutboxKey, Pair<Long, ByteArray>>()
+
     /** Peers whose clock is ahead of ours, to report the change and not every message. */
     private val ahead = HashSet<DeviceId>()
 
     fun reset() {
         loops.clear()
+        encoded.clear()
         ahead.clear()
         sync.reset()
     }
@@ -76,6 +80,7 @@ class Messenger(private val node: SimNode) {
         val entries = recipients.sortedBy { it.value }.map {
             OutboxEntry(OutboxKey(id, it), payload, node.clock.utcMs, expiresUtcMs, corr)
         }
+        if (payload is Payload.AlarmArmed) recipients.forEach { dropReceipts(it, payload.message.occurrenceId) }
         node.disk.putOutbox(entries)
         entries.forEach { start(it.key) }
     }
@@ -96,7 +101,7 @@ class Messenger(private val node: SimNode) {
         if (peer == null || node.clock.utcMs >= entry.expiresUtcMs) {
             node.trace("OUTBOX_EXPIRED", "deadline", entry.corr) { listOf("kind" to entry.payload.kind, "to" to peer) }
             drop(key)
-            if (needsResync(entry.payload.kind)) sync.request(key.recipient, "expired")
+            if (needsResync(entry.payload.kind) || entry.payload.kind == Kind.ALARM_ARMED) sync.request(key.recipient, "expired")
             return
         }
         // Without a link the entry waits for the next one.
@@ -108,16 +113,23 @@ class Messenger(private val node: SimNode) {
     /** The epoch is current at every attempt: a member keeps its messages after a change of the group. */
     private fun transmit(peer: Station, id: MessageId, payload: Payload, sent: Long, expires: Long, corr: String, number: Int) {
         val epoch = node.state.household.membershipEpoch
-        val header = EnvelopeHeader(World.GROUP_ID, node.station.id.value, peer.id.value, id.value, epoch, sent, expires)
-        when (val encoded = world.codec.encode(header, payload)) {
-            is EncodeResult.Rejected -> world.observer.problem(node, "cannot encode ${payload.kind}: ${encoded.error}")
-            is EncodeResult.Encoded -> {
-                world.observer.frameSent(node, payload, encoded.bytes)
-                val fate = world.network.send(Frame(node.station, peer, payload.kind, corr, encoded.bytes))
-                node.trace("SEND", if (number == 0) "first" else "retry", corr) {
-                    listOf("kind" to payload.kind, "to" to peer, "attempt" to number, "fate" to fate, "bytes" to encoded.bytes.size)
-                }
-            }
+        val key = OutboxKey(id, peer.id)
+        val known = encoded[key]?.takeIf { it.first == epoch }?.second
+        val bytes = known ?: encode(EnvelopeHeader(World.GROUP_ID, node.station.id.value, peer.id.value, id.value, epoch, sent, expires), payload)
+        if (bytes == null) return
+        if (known == null && key in loops) encoded[key] = epoch to bytes
+        world.observer.frameSent(node, payload, bytes)
+        val fate = world.network.send(Frame(node.station, peer, payload.kind, corr, bytes))
+        node.trace("SEND", if (number == 0) "first" else "retry", corr) {
+            listOf("kind" to payload.kind, "to" to peer, "attempt" to number, "fate" to fate, "bytes" to bytes.size)
+        }
+    }
+
+    private fun encode(header: EnvelopeHeader, payload: Payload): ByteArray? = when (val result = world.codec.encode(header, payload)) {
+        is EncodeResult.Encoded -> result.bytes
+        is EncodeResult.Rejected -> {
+            world.observer.problem(node, "cannot encode ${payload.kind}: ${result.error}")
+            null
         }
     }
 
@@ -219,11 +231,17 @@ class Messenger(private val node: SimNode) {
 
     private fun drop(key: OutboxKey) {
         loops.remove(key)
+        encoded.remove(key)
         node.disk.removeOutbox(listOf(key))
     }
 
     fun dropFor(peer: DeviceId, kind: Kind) = node.disk.image.outbox.values
         .filter { it.key.recipient == peer && it.payload.kind == kind }
+        .forEach { drop(it.key) }
+
+    /** Only the last receipt of an occurrence matters. */
+    private fun dropReceipts(peer: DeviceId, occurrenceId: String) = node.disk.image.outbox.values
+        .filter { it.key.recipient == peer && (it.payload as? Payload.AlarmArmed)?.message?.occurrenceId == occurrenceId }
         .forEach { drop(it.key) }
 
     fun newId() = MessageId(world.ids.nextUuid())

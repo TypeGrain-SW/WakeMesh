@@ -37,6 +37,6 @@ private fun Reason.toWire(): AckReason = when (this) {
     Reason.WRONG_EPOCH -> AckReason.WRONG_EPOCH
     Reason.CLOCK_SKEW -> AckReason.CLOCK_SKEW
     Reason.INVALID_STATE, Reason.UNKNOWN_PLAN, Reason.INVALID_PLAN, Reason.REVISION_CONFLICT,
-    Reason.SNOOZE_LIMIT, Reason.OUT_OF_WINDOW, Reason.NOT_DUE, Reason.OUTDATED,
+    Reason.SNOOZE_LIMIT, Reason.OUT_OF_WINDOW, Reason.NOT_DUE, Reason.OUTDATED, Reason.SKIP_LIMIT,
     -> AckReason.INVALID_STATE
 }

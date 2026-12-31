@@ -34,7 +34,9 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     /** Volatile, in monotonic time. A request is open until a complete snapshot is applied. */
     private val open = HashMap<DeviceId, Long>()
     private val lastRequest = HashMap<DeviceId, Long>()
-    private val pages = HashMap<DeviceId, MutableList<Snapshot>>()
+
+    /** Unfinished snapshots by ID: pages of two of them may arrive mixed. */
+    private val pages = HashMap<DeviceId, LinkedHashMap<String, List<Snapshot>>>()
 
     /** Stop and Snooze results in the last snapshot made for each peer. */
     private val shown = HashMap<DeviceId, List<OccurrenceOutcome>>()
@@ -98,18 +100,19 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     fun onPage(origin: Origin.Remote, page: Snapshot, corr: String): Reply {
         val peer = origin.senderId
         if (page.writerId != peer.value) return Reply(ResultCode.REJECTED, Reason.FORBIDDEN)
-        val collected = pages.getOrPut(peer, ::ArrayList)
-        if (collected.any { it.snapshotId != page.snapshotId }) collected.clear()
-        collected += page
+        val unfinished = pages.getOrPut(peer, ::LinkedHashMap)
+        val collected = unfinished.remove(page.snapshotId).orEmpty() + page
+        if (unfinished.size >= MAX_UNFINISHED) unfinished.remove(unfinished.keys.first())
+        unfinished[page.snapshotId] = collected
         when (val assembly = assembleSnapshot(collected)) {
             is SnapshotAssembly.Incomplete ->
                 node.trace("SNAPSHOT_PARTIAL", "page", corr) { listOf("missing" to assembly.missingPages.sorted()) }
             is SnapshotAssembly.Inconsistent -> {
-                pages.remove(peer)
+                unfinished.remove(page.snapshotId)
                 request(peer, "bad-snapshot")
             }
             is SnapshotAssembly.Complete -> {
-                pages.remove(peer)
+                unfinished.remove(page.snapshotId)
                 complete(origin, assembly, corr)
             }
         }
@@ -156,5 +159,6 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
 
     private companion object {
         const val DEBOUNCE_MS = 30_000L
+        const val MAX_UNFINISHED = 3
     }
 }

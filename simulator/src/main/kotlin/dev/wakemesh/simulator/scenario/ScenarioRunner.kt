@@ -16,6 +16,7 @@ import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.simulator.World
 import dev.wakemesh.simulator.check.Convergence
 import dev.wakemesh.simulator.check.InvariantChecker
+import dev.wakemesh.simulator.check.KnownDefect
 import dev.wakemesh.simulator.check.Violation
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.trace.Trace
@@ -27,11 +28,17 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 /** Outcome of one scenario or one random sequence; [name] and [seed] are enough to run it again. */
-class RunResult(val name: String, val seed: Long, val violations: List<Violation>, val trace: List<String>) {
+class RunResult(
+    val name: String,
+    val seed: Long,
+    val violations: List<Violation>,
+    val trace: List<String>,
+    val knownDefects: List<KnownDefect> = emptyList(),
+) {
     val passed: Boolean get() = violations.isEmpty()
 
     fun report(): String = if (passed) {
-        "PASS $name seed=$seed"
+        "PASS $name seed=$seed" + if (knownDefects.isEmpty()) "" else ", known defects: $knownDefects"
     } else {
         violations.joinToString("\n", "FAIL $name seed=$seed\n", "\nRepeat: ${repeatCommand(name, seed)}") { "  $it" }
     }

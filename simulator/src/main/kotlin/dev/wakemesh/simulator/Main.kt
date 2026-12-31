@@ -1,5 +1,6 @@
 package dev.wakemesh.simulator
 
+import dev.wakemesh.simulator.check.KnownDefect
 import dev.wakemesh.simulator.scenario.AcceptanceScenarios
 import dev.wakemesh.simulator.scenario.Reliability
 import dev.wakemesh.simulator.scenario.RunResult
@@ -10,7 +11,7 @@ import kotlin.system.exitProcess
 
 private const val DEFAULT_SEED = 42L
 private const val DEFAULT_COUNT = 10_000
-private const val MAX_REPORTS = 5
+private const val MAX_REPORTS = 20
 
 private const val USAGE = """Usage:
   --scenario <name> [--seed N] [--trace file]    one scenario, or one random night with the name "reliability"
@@ -99,14 +100,16 @@ private fun reliability(seed: Long, count: Int, print: (String) -> Unit): Int {
     var failures = 0
     var rings = 0L
     var stops = 0L
+    val known = java.util.TreeMap<KnownDefect, Int>()
     for (index in 0 until count) {
         val night = Reliability(seed + index)
         val result = night.run()
         rings += night.rings
         stops += night.stops
+        result.knownDefects.forEach { known.merge(it, 1, Int::plus) }
         if (!result.passed && ++failures <= MAX_REPORTS) print(result.report())
     }
-    print("${if (failures == 0) "PASS" else "FAIL"} reliability: $count sequences, seeds $seed..${seed + count - 1}, $failures failed, $rings rings, $stops stops")
+    print("${if (failures == 0) "PASS" else "FAIL"} reliability: $count sequences, seeds $seed..${seed + count - 1}, $failures failed, $rings rings, $stops stops, known defects: $known")
     return if (failures == 0) 0 else 1
 }
 

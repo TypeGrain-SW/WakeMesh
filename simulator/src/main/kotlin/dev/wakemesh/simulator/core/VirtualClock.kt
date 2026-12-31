@@ -15,6 +15,9 @@ class VirtualClock(
     private var bootedAt = loop.now
     private var boot = 1
 
+    var bootId = "$device-boot-1"
+        private set
+
     val utcMs: Long get() = utcAt(loop.now)
 
     val monotonicMs: Long get() = monotonicAt(loop.now)
@@ -22,7 +25,7 @@ class VirtualClock(
     /** Error of the wall clock against the true time. */
     val errorMs: Long get() = utcMs - loop.now
 
-    fun sample() = TimeSample(utcMs, monotonicMs, "$device-boot-$boot")
+    fun sample() = TimeSample(utcMs, monotonicMs, bootId)
 
     fun setUtc(target: Long) {
         setAt = loop.now
@@ -30,7 +33,7 @@ class VirtualClock(
     }
 
     fun reboot() {
-        boot++
+        bootId = "$device-boot-${++boot}"
         bootedAt = loop.now
     }
 

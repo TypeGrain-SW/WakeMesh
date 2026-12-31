@@ -49,10 +49,10 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         trace.header("scenario" to NAME, "seed" to seed)
         world.observer = checker
         world.start()
-        world.loop.runTo(at("2026-12-30T22:00:00"))
+        world.loop.runTo(at("${EVENING}T22:00:00"))
         if (random.chance(5)) jumpClock(world.node(Station.P))
         alarms.forEach { edit(it, time = if (it == 1) "07:00" else "07:0${random.nextInt(0, 5)}") }
-        world.loop.runTo(at("2026-12-30T22:05:00"))
+        world.loop.runTo(at("${EVENING}T22:05:00"))
         repeat(random.nextInt(0, 4)) {
             world.loop.runTo(random.nextLong(world.loop.now, at("${TODAY}T06:50:00")))
             night()
@@ -70,13 +70,13 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         trace.event(world.loop.now, "-", "END", "suite", "-") {
             listOf("result" to if (checker.violations.isEmpty()) "PASS" else "FAIL", "rings" to rings, "stops" to stops)
         }
-        return RunResult(NAME, seed, checker.violations, trace.lines)
+        return RunResult(NAME, seed, checker.violations, trace.lines, checker.knownDefects)
     }
 
     private fun settings(): WorldSettings {
         val spread = if (random.chance(25)) 20_000L else 2_000L
         return WorldSettings(
-            startUtcMs = at("2026-12-30T21:58:00"),
+            startUtcMs = at("${EVENING}T21:58:00"),
             clocks = Station.entries.associateWith { ClockError(random.nextLong(-spread, spread + 1), random.nextInt(-50, 51)) },
             profile = badNetwork(),
             snapshotPageRecords = random.nextInt(1, 5),
@@ -224,6 +224,11 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
 
     companion object {
         const val NAME = "reliability"
+
+        // Two work days in a row, Wednesday and Thursday.
+        private const val EVENING = "2026-12-29"
+        private const val TODAY = "2026-12-30"
+        private const val NEXT = "2026-12-31"
         private const val FIRST_REVISION = 41L
         private const val MINUTE_MS = 60_000L
         private const val HOUR_MS = 60 * MINUTE_MS

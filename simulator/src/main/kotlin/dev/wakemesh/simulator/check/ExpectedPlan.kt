@@ -31,6 +31,13 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
 
     /** Last round that has rung, or was missed because the device was off; -1 for none. */
     var doneRound = -1
+        set(value) {
+            field = value
+            soundedRound = minOf(soundedRound, value)
+        }
+
+    /** Last round that was heard here. */
+    var soundedRound = -1
     var sounding = false
 
     /** The process died while sounding. */
@@ -39,6 +46,25 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
 
     /** The same moment in true time: the clock of the node may be corrected while it rings. */
     var soundSince = 0L
+
+    /** Boot in which the clock of the node reached the trigger of [reachedRound]. */
+    private var reachedBoot: String? = null
+    private var reachedRound = -1
+    private var reachedUtcMs = 0L
+
+    /** Defect of the domain that explains why this ring is missing, see [KnownDefect]. */
+    var defect: KnownDefect? = null
+
+    fun reach(bootId: String, utcMs: Long) {
+        if (reachedRound == round) return
+        reachedRound = round
+        reachedUtcMs = utcMs
+        reachedBoot = bootId
+    }
+
+    /** A ring of an earlier boot goes on although the clock lost the time after it (ADR-002). */
+    fun isFromEarlierBoot(bootId: String, utcMs: Long) =
+        reachedRound == round && reachedBoot != bootId && utcMs - reachedUtcMs <= LATE_MS
 
     val triggerUtcMs: Long get() = (if (round == 0) baseUtcMs else resumeUtcMs) + target.offsetSec * 1000L
 
@@ -85,8 +111,6 @@ class ExpectedPlan(private val self: DeviceId) {
         val skips: Map<LocalDate, Pair<Long, Boolean>> = emptyMap(),
         /** The author's clock when the plan was sent. */
         val authoredUtcMs: Long = 0,
-        /** Skipped dates of older revisions that had already started: an edit does not bring them back. */
-        val closed: Map<LocalDate, Long> = emptyMap(),
     )
 
     private val alarms = HashMap<AlarmId, Alarm>()
@@ -99,13 +123,18 @@ class ExpectedPlan(private val self: DeviceId) {
         // The same revision may only repeat what is known.
         if (known != null && spec.revision <= known.revision) return
         val stamps = if (input.origin is Origin.Local && input.stamps.isEmpty()) labels(spec, known, utcMs) else input.stamps
-        val own = stamps.filter { it.skipped }.associate { it.date to (spec.revision to true) }
+        // A skipped date stays skipped after an edit of the time until the author restores it.
+        val kept = if (input.origin is Origin.Local) known?.skips.orEmpty().filterValues { it.second } else emptyMap()
+        val own = kept + stamps.filter { it.skipped }.associate { it.date to (spec.revision to true) }
         val newer = known?.skips.orEmpty().filterValues { it.first > spec.revision }
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
-        val closed = known?.closed.orEmpty() + known?.bases.orEmpty().filter { (date, base) -> base <= utcMs && known?.skips?.get(date)?.second == true }
-        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs, closed)
+        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs)
+        val nearStart = rings.values.filter {
+            it.id.alarmId == spec.alarmId && !it.isStarted(utcMs) && it.baseUtcMs <= utcMs + TOLERANCE_MS
+        }.map { it.id }
         correctAuthorClock(utcMs)
         rebuild(spec.alarmId, utcMs, now)
+        if (input.origin is Origin.Local) nearStart.forEach { rings[it]?.defect = KnownDefect.EDIT_JUST_BEFORE_START }
     }
 
     fun delete(input: Input.DeleteAlarm, utcMs: Long, now: Long) {
@@ -154,9 +183,9 @@ class ExpectedPlan(private val self: DeviceId) {
 
     /** A plan written under a fast clock lacks the dates between now and its first label. */
     private fun correctAuthorClock(utcMs: Long): List<AlarmId> {
-        val wrong = alarms.filterValues { it.spec?.enabled == true && it.authoredUtcMs > utcMs + TOLERANCE_MS }
+        val wrong = alarms.filterValues { it.spec?.enabled == true && it.authoredUtcMs > utcMs + AUTHOR_AHEAD_MS }
         for ((id, alarm) in wrong) {
-            val dates = alarm.spec?.let { calendar(it, utcMs) }.orEmpty().filterKeys { (alarm.closed[it] ?: Long.MAX_VALUE) > utcMs }
+            val dates = alarm.spec?.let { calendar(it, utcMs) }.orEmpty()
             alarms[id] = alarm.copy(bases = dates + alarm.bases, authoredUtcMs = utcMs)
         }
         return wrong.keys.toList()
@@ -167,9 +196,14 @@ class ExpectedPlan(private val self: DeviceId) {
         val alarm = alarms.getValue(alarmId)
         val target = alarm.spec?.target(self)
         val wanted = if (target == null) emptyMap() else alarm.bases.filterKeys { alarm.skips[it]?.second != true }
-        rings.values.removeAll { ring ->
-            ring.id.alarmId == alarmId && !ring.sounding && !ring.isStarted(utcMs) &&
-                (wanted[ring.id.date] != ring.baseUtcMs || ring.target != target)
+        val waiting = rings.values.filter { it.id.alarmId == alarmId && !it.sounding && !it.isStarted(utcMs) }
+        for (ring in waiting) {
+            val date = ring.id.date
+            if (wanted[date] == ring.baseUtcMs && ring.target == target) continue
+            // An edit after the start of a date does not cancel it on a node with a slower clock.
+            val startedForAuthor = alarm.spec?.enabled == true && date !in alarm.bases &&
+                alarm.skips[date]?.second != true && ring.baseUtcMs <= alarm.authoredUtcMs
+            if (startedForAuthor) ring.defect = KnownDefect.EDIT_AFTER_START else rings -= ring.id
         }
         for ((date, base) in wanted) {
             val id = OccurrenceId(alarmId, date)
@@ -203,6 +237,9 @@ class ExpectedPlan(private val self: DeviceId) {
 
     companion object {
         const val TOLERANCE_MS = 5_000L
+
+        /** A smaller lead of the author's clock is usual and changes nothing (ADR-002). */
+        private const val AUTHOR_AHEAD_MS = 10 * 60_000L
         private const val HORIZON_DAYS = 14L
         private const val AUTO_PRESENCE_MS = 12 * 60 * 60_000L
 

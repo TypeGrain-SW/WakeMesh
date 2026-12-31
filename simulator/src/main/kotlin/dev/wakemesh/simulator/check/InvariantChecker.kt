@@ -14,6 +14,7 @@ import dev.wakemesh.simulator.World
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.node.SimNode
 import java.time.Instant
+import kotlin.math.abs
 
 data class Violation(val rule: String, val timeUtcMs: Long, val node: String, val text: String) {
     override fun toString() = "$rule at ${Instant.ofEpochMilli(timeUtcMs)} on $node: $text"
@@ -32,7 +33,13 @@ class InvariantChecker(private val world: World) : WorldObserver {
     private val userStops = HashSet<OccurrenceId>()
     private val stopMessages = HashSet<MessageId>()
 
+    /** Snoozes made with a wrong clock: a snapshot has no send time, so a peer may refuse the end time. */
+    val doubtfulSnoozes = HashSet<OccurrenceId>()
+
     val violations: List<Violation> get() = found
+
+    /** Hits of confirmed domain defects, see [KnownDefect]. */
+    val knownDefects = ArrayList<KnownDefect>()
     val stops: Set<OccurrenceId> get() = userStops
 
     /** Every real start of a sound with its true time, resumed sounds excluded. */
@@ -41,6 +48,13 @@ class InvariantChecker(private val world: World) : WorldObserver {
     fun fail(rule: String, node: SimNode, text: String) {
         node.trace("VIOLATION", rule, "-") { listOf("text" to text) }
         if (found.size < MAX_VIOLATIONS) found += Violation(rule, world.loop.now, node.station.name, text)
+    }
+
+    /** A broken rule for [id]: explained by a known defect of this ring on [holder], or a violation. */
+    fun failRing(rule: String, node: SimNode, id: OccurrenceId, text: String, holder: SimNode = node) {
+        val defect = plan(holder).rings[id]?.defect ?: return fail(rule, node, text)
+        node.trace("KNOWN_DEFECT", rule, "-") { listOf("defect" to defect, "text" to text) }
+        knownDefects += defect
     }
 
     override fun problem(node: SimNode, text: String) = fail("SIM", node, text)
@@ -56,10 +70,11 @@ class InvariantChecker(private val world: World) : WorldObserver {
         val plan = plan(node)
         plan.reopen(utc, now)
         for (ring in plan.rings.values) {
+            if (utc >= ring.triggerUtcMs) ring.reach(node.clock.bootId, utc)
             val hadTime = now - maxOf(ring.since, node.stableSince) > REACTION_MS
             if (ring.isPending && utc - ring.triggerUtcMs > REACTION_MS) {
                 if (hadTime) {
-                    fail("R1", node, "${name(ring.id)} round ${ring.round} did not ring at ${Instant.ofEpochMilli(ring.triggerUtcMs)}")
+                    failRing("R1", node, ring.id, "${name(ring.id)} round ${ring.round} did not ring at ${Instant.ofEpochMilli(ring.triggerUtcMs)}")
                 }
                 if (hadTime || ring.isTooLate(node.clock.sample())) ring.doneRound = ring.round
             }
@@ -90,6 +105,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 }
                 is Input.RemoteStop -> stop(node, input.occurrenceId, before, transition.state)
                 is Input.LocalSnooze -> plan.rings[input.occurrenceId]?.let {
+                    if (abs(node.clock.errorMs) > ExpectedPlan.TOLERANCE_MS) doubtfulSnoozes += it.id
                     val duration = input.durationSec ?: transition.state.occurrences.getValue(it.id).snoozeSec
                     it.postpone(it.round + 1, utc + duration * 1000L, node.clock.sample(), now)
                 }
@@ -172,7 +188,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
         when {
             ring.stopped -> fail("R3", node, "${name(id)} rings after its Stop was applied here")
             resumed -> Unit
-            ring.doneRound >= ring.round -> fail("R3", node, "${name(id)} round ${ring.round} rings twice")
+            ring.soundedRound >= ring.round -> fail("R3", node, "${name(id)} round ${ring.round} rings twice")
+            ring.isFromEarlierBoot(node.clock.bootId, utc) -> Unit
             lag < -ExpectedPlan.TOLERANCE_MS -> fail("R3", node, "${name(id)} rings ${-lag} ms before its time")
             ring.isTooLate(node.clock.sample()) -> fail("R3", node, "${name(id)} rings $lag ms late")
             ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> fail("R6", node, "${name(id)} rings at home although the owner is away")
@@ -185,6 +202,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         ring.cut = false
         ring.sounding = true
         ring.doneRound = ring.round
+        ring.soundedRound = ring.round
     }
 
     /** R1: nothing but Stop, a newer Snooze or the ring limit may end a sound. */

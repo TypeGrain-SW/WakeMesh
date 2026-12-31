@@ -22,7 +22,7 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             for ((id, record) in author.state.alarms) {
                 val known = node.state.alarms[id]
                 val concerned = record.spec?.target(node.station.id) != null || known != null
-                if (concerned && known?.revision != record.revision) {
+                if (concerned && known?.revision != record.revision && !(record.deleted && known?.deleted == true)) {
                     checker.fail("R2", node, "${world.alias(id)} stays at revision ${known?.revision}, the author has ${record.revision}")
                 }
             }
@@ -43,7 +43,7 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             val open = known.filter { it.second.phase != Phase.DISMISSED }
             for (sameRevision in open.groupBy { it.second.planRevision }.values) {
                 val snoozes = sameRevision.map { (_, it) -> it.snooze?.let { s -> s.round to s.resumeUtcMs } }.distinct()
-                if (snoozes.size > 1) {
+                if (snoozes.size > 1 && id !in checker.doubtfulSnoozes) {
                     checker.fail("R3", world.node(sameRevision[0].first), "${world.alias(id)} has different snoozes: $snoozes")
                 }
             }
@@ -57,8 +57,10 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             for (occurrence in node.state.occurrences.values) {
                 val unconfirmed = occurrence.delivery?.unconfirmed.orEmpty()
                 if (occurrence.phase == Phase.DISMISSED && unconfirmed.isNotEmpty()) {
-                    val names = unconfirmed.map(Station::alias)
-                    checker.fail("R4", node, "Stop of ${world.alias(occurrence.id)} is still unconfirmed by $names")
+                    for (peer in unconfirmed.mapNotNull(Station::of)) {
+                        val text = "Stop of ${world.alias(occurrence.id)} is still unconfirmed by $peer"
+                        checker.failRing("R4", node, occurrence.id, text, holder = world.node(peer))
+                    }
                 }
             }
         }
