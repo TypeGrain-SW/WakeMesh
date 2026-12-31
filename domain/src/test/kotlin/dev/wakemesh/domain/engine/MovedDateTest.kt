@@ -510,7 +510,9 @@ class MovedDateTest {
             val copies = messages.indices + List(random.nextInt(5)) { random.nextInt(messages.size) }
             // A plan may come in the evening; an action exists only after the ring.
             val queue = copies.shuffled(random).toMutableList()
-            if (queue.first() == 0 && random.nextBoolean()) messages[queue.removeAt(0)](station)
+            if (queue.first() == 0 && random.nextBoolean()) {
+                val _ = messages[queue.removeAt(0)](station)
+            }
             station.runTo(clock("07:01:30"))
             val retries = mutableListOf<Int>()
             queue.forEach { index ->
@@ -528,7 +530,7 @@ class MovedDateTest {
             station.runTo(clock("09:06:00"))
             assertEquals(clock("09:00:00") + offset, station.ringsToday().last(), "seed $seed")
             assertEquals(ResultCode.APPLIED, station.remoteStop(43).code, "seed $seed")
-            messages.forEach { it(station) }
+            messages.forEach { val _ = it(station) }
             assertEquals(Phase.DISMISSED, station.phase(today), "seed $seed")
         }
     }
