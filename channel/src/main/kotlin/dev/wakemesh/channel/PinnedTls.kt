@@ -1,8 +1,10 @@
 package dev.wakemesh.channel
 
 import com.google.protobuf.ByteString
+import java.io.Closeable
 import java.io.IOException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.CertificateException
@@ -26,13 +28,47 @@ fun interface PeerTrust {
 }
 
 /** [tlsKey] is proven by the handshake. */
-class PinnedConnection internal constructor(val socket: SSLSocket, val tlsKey: ByteString)
+class PinnedConnection internal constructor(
+    val socket: SSLSocket,
+    val tlsKey: ByteString,
+    /** Our own key in this connection. */
+    val localKey: ByteString,
+    private val plain: Socket,
+) : Closeable {
+    /** Ends every read and write at once and never blocks. */
+    internal fun abort() = plain.closeQuietly()
+
+    /**
+     * Use this and not the `close` of [socket]: that one may wait for an answer of the peer, so a silent peer
+     * would hold the thread. Also ends a read in another thread. Android counts it as network work, so never call
+     * it on the main thread.
+     */
+    override fun close() {
+        plain.closeQuietly()
+        socket.closeQuietly()
+    }
+}
+
+private fun Socket.closeQuietly() {
+    try {
+        close()
+    } catch (_: IOException) {
+        // Nothing more can be done with it.
+    }
+}
 
 /**
  * TLS 1.3 with certificates on both sides and no certificate authority (ADR-004). The caller connects or
- * accepts a plain socket, sets its timeout, and gives it here before the first byte.
+ * accepts a plain socket and gives it here before the first byte.
+ *
+ * @param handshakeTimeoutMs limit for the whole handshake, however slowly the peer sends
  */
-class PinnedTls(identity: TlsIdentity, private val trust: PeerTrust) {
+class PinnedTls(
+    identity: TlsIdentity,
+    private val trust: PeerTrust,
+    private val handshakeTimeoutMs: Long = 10_000,
+) {
+    private val localKey = ByteString.copyFrom(identity.certificate.publicKey.encoded)
     private val context = SSLContext.getInstance(PROTOCOL).apply {
         init(arrayOf(SingleKeyManager(identity)), arrayOf(PinnedTrustManager(trust)), null)
     }
@@ -51,8 +87,10 @@ class PinnedTls(identity: TlsIdentity, private val trust: PeerTrust) {
             socket.useClientMode = isClient
             if (!isClient) socket.needClientAuth = true
             socket.enabledProtocols = arrayOf(PROTOCOL)
-            socket.startHandshake()
-            return PinnedConnection(socket, trustedPeer(socket))
+            return Watchdog.limit(handshakeTimeoutMs, plain::closeQuietly, { SocketTimeoutException("TLS handshake") }) {
+                socket.startHandshake()
+                PinnedConnection(socket, trustedPeer(socket), localKey, plain)
+            }
         } catch (e: IOException) {
             plain.closeQuietly()
             throw e
@@ -70,14 +108,6 @@ class PinnedTls(identity: TlsIdentity, private val trust: PeerTrust) {
         val key = session.peerCertificates.firstOrNull()?.publicKey?.encoded?.let(ByteString::copyFrom)
         if (key == null || !trust.isTrusted(key)) throw SSLPeerUnverifiedException("peer key is not trusted")
         return key
-    }
-
-    private fun Socket.closeQuietly() {
-        try {
-            close()
-        } catch (_: IOException) {
-            // The first failure is the one to report.
-        }
     }
 
     private companion object {

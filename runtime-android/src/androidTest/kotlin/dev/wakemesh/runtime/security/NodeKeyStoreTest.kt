@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.security
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.UserManager
 import android.security.keystore.KeyInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,8 +12,16 @@ import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.PeerTrust
 import dev.wakemesh.channel.PinnedTls
 import dev.wakemesh.channel.SealResult
+import dev.wakemesh.channel.pairing.NodeIdentity
+import dev.wakemesh.channel.pairing.PairingException
+import dev.wakemesh.channel.pairing.PairingFailure
+import dev.wakemesh.channel.pairing.PhonePairing
+import dev.wakemesh.channel.pairing.StationPairing
+import dev.wakemesh.channel.pairing.anyPeerWhilePairing
+import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.EncodeResult
 import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.MembershipResult
@@ -115,6 +124,9 @@ class NodeKeyStoreTest {
         assertEquals(created.tlsPublicKey, loaded.tlsPublicKey)
         assertEquals(created.hpke.publicKey, loaded.hpke.publicKey)
 
+        assertTrue(runCatching { stationStore.create() }.exceptionOrNull() is IllegalStateException)
+        assertEquals(created.signKey, stationStore.ready().signKey)
+        stationStore.delete()
         val replaced = stationStore.create()
         assertNotEquals(created.signKey, replaced.signKey)
         assertNotEquals(created.hpke.publicKey, replaced.hpke.publicKey)
@@ -145,7 +157,9 @@ class NodeKeyStoreTest {
         phoneStore.create()
         File(directory, "phone/hpke").copyTo(File(directory, "station/hpke"), overwrite = true)
         assertTrue(stationStore.load() is NodeKeysState.Unusable)
+        assertTrue(runCatching { stationStore.create() }.exceptionOrNull() is IllegalStateException)
 
+        stationStore.delete()
         stationStore.create()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("wakemesh.test.station.sign")
         assertTrue(stationStore.load() is NodeKeysState.Unusable)
@@ -158,8 +172,11 @@ class NodeKeyStoreTest {
         val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(keys.tls.privateKey, KeyInfo::class.java)
         assertFalse(info.isUserAuthenticationRequired)
         // Neither key is readable in the file.
-        val stored = File(directory, "station/hpke").readBytes()
-        assertTrue(stored.isNotEmpty())
+        val header = 12
+        val stored = File(directory, "station/hpke").readBytes().let { it.copyOfRange(header, it.size) }
+        // The same reader understands a key that is not encrypted, so its refusal means something.
+        val open = keys.hpke.wrapped(PlainWrapper, ByteArray(0))
+        assertEquals(keys.hpke.publicKey, HpkeKeys.unwrap(open, PlainWrapper, ByteArray(0)).publicKey)
         assertThrowsSecurity { HpkeKeys.unwrap(stored, PlainWrapper, ByteArray(0)) }
     }
 
@@ -173,14 +190,14 @@ class NodeKeyStoreTest {
                 fun plain() = Socket(listener.inetAddress, listener.localPort).apply { soTimeout = 5_000 }
                 fun accept(trusted: ByteString) = executor.submit(
                     Callable {
-                        val tls = PinnedTls(station.tls) { it == trusted }
+                        val tls = PinnedTls(station.tls, PeerTrust { it == trusted })
                         tls.accept(listener.accept().apply { soTimeout = 5_000 }).run {
                             socket.use { it.outputStream.write(7) }
                             tlsKey
                         }
                     },
                 )
-                val client = PinnedTls(phone.tls) { it == station.tlsPublicKey }
+                val client = PinnedTls(phone.tls, PeerTrust { it == station.tlsPublicKey })
 
                 val served = accept(phone.tlsPublicKey)
                 client.connect(plain()).socket.use {
@@ -196,9 +213,41 @@ class NodeKeyStoreTest {
                 assertTrue("$failure", failure?.cause is IOException)
 
                 val another = accept(phone.tlsPublicKey)
-                val wrongStation = PinnedTls(phone.tls) { it == phone.tlsPublicKey }
+                val wrongStation = PinnedTls(phone.tls, PeerTrust { it == phone.tlsPublicKey })
                 assertTrue(runCatching { wrongStation.connect(plain()) }.exceptionOrNull() is IOException)
                 assertTrue(runCatching { another.get(10, TimeUnit.SECONDS) }.isFailure)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    /** Android forbids any network work on the main thread, also a polite end of TLS. */
+    @Test
+    fun aScreenMayCancelThePairingOnTheMainThread() {
+        val phone = phoneStore.create()
+        val station = stationStore.create()
+        fun NodeKeys.identity(id: String) = NodeIdentity(id, tlsPublicKey, signKey, hpke.publicKey)
+        val pairing = StationPairing(station.identity(STATION), "tablet", hasCode = true, SystemClock::elapsedRealtime)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                val ticket = pairing.ticket("127.0.0.1", listener.localPort, System.currentTimeMillis())
+                val served = executor.submit(
+                    Callable { pairing.serve(PinnedTls(station.tls, anyPeerWhilePairing).accept(listener.accept())) },
+                )
+                val client = PinnedTls(phone.tls, ticket.trust).connect(Socket(listener.inetAddress, listener.localPort))
+                PhonePairing.start(client, phone.identity(PHONE), ticket).use { onPhone ->
+                    onPhone.offer(GROUP, DeviceRole.BEDROOM, emptySet())
+                    assertEquals(onPhone.check, served.get(10, TimeUnit.SECONDS).check)
+                    var failure: Throwable? = null
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                        failure = runCatching { pairing.cancel() }.exceptionOrNull()
+                    }
+                    assertNull("$failure", failure)
+                    val seen = runCatching { onPhone.awaitAccepted() }.exceptionOrNull()
+                    assertEquals(PairingFailure.CONNECTION, (seen as? PairingException)?.failure)
+                }
             }
         } finally {
             executor.shutdownNow()

@@ -34,6 +34,13 @@ internal object Hpke {
             .encrypt(plaintext, info)
     }
 
+    /** False for a wrong size and for points that give a shared secret known to everybody. */
+    fun isUsable(publicKey: ByteString): Boolean = try {
+        seal(publicKey, ByteArray(0), ByteArray(0)).isNotEmpty()
+    } catch (_: GeneralSecurityException) {
+        false
+    }
+
     fun keysetOf(entry: KeysetHandle.Builder.Entry): KeysetHandle =
         KeysetHandle.newBuilder().addEntry(entry.withRandomId().makePrimary()).build()
 }

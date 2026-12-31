@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+import "wakemesh/v1/membership.proto";
+
+// Content of the QR code that a new station shows. See ADR-004, "Сопряжение".
+message PairingTicket {
+  uint32 version = 1;
+  // IP address of the station in the local network.
+  string host = 2;
+  uint32 port = 3;
+  // SHA-256 of the station's `tls` key, X.509 SubjectPublicKeyInfo, DER.
+  bytes station_key_sha256 = 4;
+  // 16 random bytes, valid once.
+  bytes nonce = 5;
+  // Only to explain a refusal. The station measures the time itself.
+  uint64 expires_utc_ms = 6;
+}
+
+// Messages inside the TLS connection of a pairing, each after its length in 4 bytes, big-endian.
+// Order: claim, station, offer, accepted, membership, done. A refusal may replace any of them.
+message PairingMessage {
+  oneof body {
+    PairingClaim claim = 1;
+    PairingStation station = 2;
+    PairingOffer offer = 3;
+    PairingAccepted accepted = 4;
+    Membership membership = 5;
+    PairingDone done = 6;
+    PairingRefused refused = 7;
+  }
+}
+
+// Phone to station.
+message PairingClaim {
+  uint32 version = 1;
+  // Empty when the owner typed the address by hand and compares the whole fingerprints.
+  bytes nonce = 2;
+}
+
+// Station to phone. Its `tls` key is known from the connection.
+message PairingStation {
+  string device_id = 1;
+  bytes sign_key = 2;
+  bytes hpke_key = 3;
+  // Model for the screen of the phone. Not trusted for anything.
+  string model = 4;
+}
+
+// Phone to station: what the owner has chosen. Both screens show the role and the rights.
+message PairingOffer {
+  string group_id = 1;
+  string owner_id = 2;
+  bytes sign_key = 3;
+  string role = 4;
+  repeated string rights = 5;
+}
+
+// Station to phone: the owner has confirmed on the station.
+message PairingAccepted {}
+
+// Station to phone: the composition is stored.
+message PairingDone {}
+
+message PairingRefused {
+  // WRONG_NONCE, ALREADY_USED, CLOSED, DECLINED, INVALID, UNSUPPORTED_VERSION, STORAGE_ERROR.
+  string reason = 1;
+}

@@ -1,14 +1,11 @@
 package dev.wakemesh.channel
 
 import com.google.protobuf.ByteString
-import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.nio.file.Files
 import java.security.KeyStore
-import java.security.PrivateKey
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.Callable
@@ -25,31 +22,6 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-
-private const val PASSWORD = "test-only"
-
-/** The JDK has no public API for certificates, so its own tool makes them. */
-private fun newKeyStore(vararg algorithm: String = arrayOf("-keyalg", "EC", "-groupname", "secp256r1")): KeyStore {
-    val directory = Files.createTempDirectory("wakemesh-tls").toFile()
-    try {
-        val file = File(directory, "test.p12")
-        val command = listOf(
-            File(System.getProperty("java.home"), "bin/keytool").path, "-genkeypair", "-alias", "tls",
-            "-dname", "CN=ignored", "-storetype", "PKCS12", "-storepass", PASSWORD, "-keystore", file.path,
-        ) + algorithm
-        val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor() == 0) { output }
-        return KeyStore.getInstance("PKCS12").apply { file.inputStream().use { load(it, PASSWORD.toCharArray()) } }
-    } finally {
-        directory.deleteRecursively()
-    }
-}
-
-private val KeyStore.identity
-    get() = TlsIdentity(getKey("tls", PASSWORD.toCharArray()) as PrivateKey, getCertificate("tls") as X509Certificate)
-
-private val TlsIdentity.key: ByteString get() = ByteString.copyFrom(certificate.publicKey.encoded)
 
 class PinnedTlsTest {
     private companion object {
@@ -166,7 +138,7 @@ class PinnedTlsTest {
     @Test
     fun `a revoked node cannot come back with its session ticket`() {
         var isRevoked = false
-        val stationTls = PinnedTls(station) { it == phone.key && !isRevoked }
+        val stationTls = PinnedTls(station, PeerTrust { it == phone.key && !isRevoked })
         val phoneTls = PinnedTls(phone, trusting(station))
         repeat(2) {
             val served = serve(stationTls)
@@ -183,7 +155,7 @@ class PinnedTlsTest {
     fun `the client also forgets a revoked station`() {
         var isRevoked = false
         val stationTls = PinnedTls(station, trusting(phone))
-        val phoneTls = PinnedTls(phone) { it == station.key && !isRevoked }
+        val phoneTls = PinnedTls(phone, PeerTrust { it == station.key && !isRevoked })
         val first = serve(stationTls)
         greet(phoneTls)
         first.result()
@@ -210,6 +182,33 @@ class PinnedTlsTest {
         plainSocket().use { assertRefused { served.result() } }
     }
 
+    /** Every byte restarts the timeout of the socket. */
+    @Test
+    fun `a peer that sends byte after byte ends with the limit of the handshake`() {
+        val served = executor.submit(
+            Callable {
+                val plain = listener.accept().apply { soTimeout = 5_000 }
+                val start = System.nanoTime()
+                assertRefused { PinnedTls(station, trusting(phone), handshakeTimeoutMs = 300).accept(plain) }
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            },
+        )
+        plainSocket().use { socket ->
+            // The header of a long handshake record, and then its content without an end.
+            socket.outputStream.write(byteArrayOf(0x16, 3, 1, 0x40, 0))
+            executor.execute {
+                val _ = runCatching {
+                    while (true) {
+                        socket.outputStream.write(1)
+                        Thread.sleep(50)
+                    }
+                }
+            }
+            val tookMs = served.result()
+            assertTrue(tookMs < 2_000, "$tookMs ms")
+        }
+    }
+
     @Test
     fun `the trust manager itself refuses an unknown key`() {
         val manager = PinnedTrustManager(trusting(phone))
@@ -218,6 +217,21 @@ class PinnedTlsTest {
         val chain = arrayOf(stranger.certificate, phone.certificate)
         assertThrows<CertificateException> { manager.checkClientTrusted(chain, "EC") }
         assertThrows<CertificateException> { manager.checkServerTrusted(chain, "EC") }
+    }
+
+    @Test
+    fun `closing does not wait for a silent peer`() {
+        val served = executor.submit(
+            Callable {
+                val connection = PinnedTls(station, trusting(phone)).accept(listener.accept().apply { soTimeout = 60_000 })
+                val start = System.nanoTime()
+                connection.close()
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            },
+        )
+        val silent = PinnedTls(phone, trusting(station)).connect(plainSocket())
+        assertTrue(served.result() < 2_000)
+        silent.close()
     }
 
     @Test
