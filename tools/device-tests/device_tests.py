@@ -16,7 +16,7 @@ CORE = PACKAGE + ":core"
 RECEIVER = f"{PACKAGE}/dev.wakemesh.app.debug.DebugCommandReceiver"
 MAIN = f"{PACKAGE}/dev.wakemesh.app.MainActivity"
 PRIVATE = f"{PACKAGE}/dev.wakemesh.app.PrivateActivity"
-KEY_HOME, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 66, 187, 223, 224
+KEY_HOME, KEY_SHIFT, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 59, 66, 187, 223, 224
 PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
 # The debug command rounds the time up to a whole minute.
 ROUNDING_SEC = 60
@@ -291,6 +291,8 @@ def unlocked(device: Device) -> None:
     device.check("the screen is unlocked", not device.is_locked())
     device.ring_soon(15)
     device.expect_ring("rings")
+    other_in_front = not device.is_locked() and PACKAGE not in device.focus()
+    device.check("still unlocked, another app in front", other_in_front, device.focus())
     if not device.offers("Stop", "Snooze"):
         # One UI takes the small notification away after about 5 s, so it must come back by itself.
         time.sleep(10)
@@ -326,7 +328,9 @@ def service(device: Device) -> None:
         device.check("the core has not crashed", bool(core) and device.pid(CORE) == core)
         device.check("no foreground service", not device.ring_service_is_on())
     finally:
-        device.sh(f"appops set {PACKAGE} START_FOREGROUND default")
+        restore = f"appops set {PACKAGE} START_FOREGROUND default"
+        if not device.run("shell", restore, timeout=20)[0]:
+            device.log("NOT RESTORED, later rings are silent. Run: adb shell", restore)
     allowed = time.monotonic()
     device.check("allowed: the player plays", device.wait_state(PLAYING, RETURN_LIMIT_SEC), f"{time.monotonic() - allowed:.1f} s")
     device.check("allowed: the service is on", device.ring_service_is_on())
@@ -362,6 +366,7 @@ def private(device: Device) -> None:
         device.key(KEY_ENTER)
         time.sleep(3)
 
+    device.prepare()
     device.open_app()
     device.check("asks for a confirmation", device.tap("Unlock") and not is_open(), device.focus())
     device.check("not exported", "Permission Denial" in device.sh(f"am start -n {PRIVATE} 2>&1"))
@@ -384,6 +389,19 @@ def private(device: Device) -> None:
         time.sleep(1)
     closed = "MainActivity" in device.focus()
     device.check("closes when idle", closed, f"{time.monotonic() - idle:.0f} s")
+    device.ring_soon(20)
+    device.check("asks before the ring", device.tap("Unlock") and not is_open())
+    confirm()
+    device.check("open before the ring", is_open())
+    end = time.monotonic() + RING_LIMIT_SEC
+    while not device.ring_service_is_on() and time.monotonic() < end:
+        device.key(KEY_SHIFT)
+        time.sleep(1)
+    time.sleep(2)
+    in_front = "PrivateActivity" in device.focus()
+    device.check("the ring covers the private screen", in_front and device.offers("Stop", "Snooze") and not is_open(), device.focus())
+    device.press("Stop", IDLE)
+    device.check("the private screen is back", is_open())
     device.key(KEY_HOME)
 
 

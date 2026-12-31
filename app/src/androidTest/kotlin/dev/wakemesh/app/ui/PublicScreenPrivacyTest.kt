@@ -27,9 +27,11 @@ import dev.wakemesh.app.ui.publicstation.PublicStationScreen
 import dev.wakemesh.app.ui.publicstation.PublicStationHolder
 import dev.wakemesh.app.ui.publicstation.PublicStationUi
 import dev.wakemesh.app.ui.publicstation.PublicTestTags
+import dev.wakemesh.app.ui.publicstation.RingOrContent
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleHolder
 import dev.wakemesh.app.ui.schedule.ScheduleRoute
+import dev.wakemesh.app.ui.schedule.ScheduleUi
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import kotlinx.coroutines.CoroutineScope
@@ -124,6 +126,25 @@ class PublicScreenPrivacyTest {
         compose.onNodeWithTag(PublicTestTags.STOP).performClick()
 
         compose.waitUntil { compose.onAllNodesWithTag(PublicTestTags.STOP).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun aRingCoversTheEditorAndKeepsItsDraft() {
+        val station = PublicStationHolder(FakePublicStationClient(ringingState(token)), scope)
+        val session = FakeScheduleSession()
+        val schedule = ScheduleHolder(MutableStateFlow<PrivateScheduleSession?>(session), scope)
+        compose.runOnUiThread {
+            schedule.create()
+            schedule.change { it.copy(label = "Draft") }
+        }
+        compose.setContent { WakeMeshTheme { RingOrContent(station) { ScheduleRoute(session, schedule) {} } } }
+        assertFalse(allSpoken().any { "Draft" in it })
+
+        compose.onNodeWithTag(PublicTestTags.STOP).performClick()
+
+        compose.waitUntil { compose.onAllNodesWithTag(PublicTestTags.STOP).fetchSemanticsNodes().isEmpty() }
+        assertEquals("Draft", (schedule.ui.value as ScheduleUi.Editing).draft.label)
+        compose.onNodeWithText(resources.getString(R.string.editor_title_new)).assertIsDisplayed()
     }
 
     @Test

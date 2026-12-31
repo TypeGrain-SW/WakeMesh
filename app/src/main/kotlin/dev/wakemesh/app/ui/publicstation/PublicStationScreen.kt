@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wakemesh.app.ui.common.ClockTick
 import dev.wakemesh.app.ui.common.rememberClockTick
+import dev.wakemesh.domain.publicapi.PublicAction
 
 object PublicTestTags {
     const val CLOCK = "public_clock"
@@ -38,6 +39,21 @@ fun PublicStationRoute(holder: PublicStationHolder, onUnlock: () -> Unit) {
             tick = rememberClockTick(),
             actions = PublicStationActions(holder::stop, holder::snooze, onUnlock),
         )
+    }
+}
+
+/**
+ * Puts Stop in place of [content] while a ring can be stopped: a screen of this application gets no
+ * lasting notification. The state of [content] must live outside of it.
+ */
+@Composable
+fun RingOrContent(holder: PublicStationHolder, content: @Composable () -> Unit) {
+    val ui by holder.ui.collectAsStateWithLifecycle()
+    val ringing = ui as? PublicStationUi.Ringing
+    if (ringing != null && PublicAction.STOP in ringing.allowedActions) {
+        PublicStationRoute(holder, onUnlock = {})
+    } else {
+        content()
     }
 }
 

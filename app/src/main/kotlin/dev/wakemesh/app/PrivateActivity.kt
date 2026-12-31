@@ -18,6 +18,8 @@ import dev.wakemesh.app.ui.access.AccessScreen
 import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
 import dev.wakemesh.app.ui.common.WakeMeshTheme
+import dev.wakemesh.app.ui.publicstation.PublicStationViewModel
+import dev.wakemesh.app.ui.publicstation.RingOrContent
 import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.ScheduleHost
 import dev.wakemesh.app.ui.schedule.ScheduleRoute
@@ -37,6 +39,9 @@ class PrivateActivity : ComponentActivity() {
     private val model: AccessViewModel by viewModels {
         viewModelFactory { initializer { AccessViewModel(uiClients.private) } }
     }
+    private val publicStation: PublicStationViewModel by viewModels {
+        viewModelFactory { initializer { PublicStationViewModel(uiClients.public) } }
+    }
     private val authenticator by lazy { SystemAuthenticator(this) }
     private val askNotifications = registerForActivityResult(RequestPermission()) { uiClients.public.recheck() }
     private var hasAskedNotifications = false
@@ -51,10 +56,12 @@ class PrivateActivity : ComponentActivity() {
             WakeMeshTheme {
                 val ui by model.ui.collectAsStateWithLifecycle()
                 val session by model.session.collectAsStateWithLifecycle()
-                if (ui == AccessUi.Open) {
-                    ScheduleRoute(session, model.schedule, host, onClosed = ::closeAndLock)
-                } else {
-                    AccessScreen(ui, { SystemSettings.openScreenLock(this) }, model::begin, ::closeAndLock)
+                RingOrContent(publicStation.holder) {
+                    if (ui == AccessUi.Open) {
+                        ScheduleRoute(session, model.schedule, host, onClosed = ::closeAndLock)
+                    } else {
+                        AccessScreen(ui, { SystemSettings.openScreenLock(this) }, model::begin, ::closeAndLock)
+                    }
                 }
             }
         }
