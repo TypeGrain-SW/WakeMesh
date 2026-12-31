@@ -1,0 +1,28 @@
+# WakeMesh
+
+Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Правила: [AGENTS.md](AGENTS.md).
+
+## Сборка
+
+Нужен JDK 17+. Для Android-модулей нужны Android SDK с platform 37.0 и путь к нему в `ANDROID_HOME` или `local.properties`. В Windows используйте `gradlew.bat`.
+
+```bash
+# JVM-модули и симулятор, Android SDK не нужен
+./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :simulator:test
+
+# Полная проверка
+./gradlew :domain:test :protocol:test :simulator:test :app:lintDebug :app:assembleDebug
+```
+
+APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальные тесты `:app:connectedDebugAndroidTest` запускайте только на явно выбранном тестовом устройстве (`ANDROID_SERIAL`).
+
+## Модули
+
+| Путь | Содержание |
+|---|---|
+| `domain` | Чистый Kotlin: модель, календарь, автомат, публичный DTO |
+| `protocol` | WM/1: `.proto`, валидаторы, fixtures |
+| `simulator` | Виртуальные узлы и сценарии |
+| `runtime-android` | Хранение, планировщик, звук, Core |
+| `app` | Интерфейс и итоговый манифест |
+| `tools/device-audit` | Опрос стенда в режиме чтения |

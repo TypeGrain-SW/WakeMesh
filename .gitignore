@@ -13,4 +13,5 @@ captures/
 *.aab
 *.jks
 *.keystore
-/tools/device-audit/out/
+/build-*.txt
+__pycache__/
