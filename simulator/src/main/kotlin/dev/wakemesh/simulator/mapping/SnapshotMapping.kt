@@ -101,7 +101,8 @@ fun State.toSyncRequest(): SyncRequest = SyncRequest.newBuilder()
 
 /**
  * Labels of the plan, dates planned later, when a wrong author clock was corrected, and future dates
- * with a skip register. Each one carries the state and the revision of its register.
+ * with a skip register. Each one carries the state and the revision of its register. An old plan has more dates
+ * than fit: the future ones come first, then the latest past ones.
  */
 private fun State.stampsOf(record: AlarmRecord, spec: AlarmSpec, nowUtcMs: Long): List<OccurrenceStamp> {
     val planned = occurrences.values
@@ -110,9 +111,8 @@ private fun State.stampsOf(record: AlarmRecord, spec: AlarmSpec, nowUtcMs: Long)
     val marked = record.skips.keys.filter { AlarmCalendar.isScheduled(spec, it) }
         .associateWith { AlarmCalendar.baseUtcMs(spec, it) }
         .filterValues { it > nowUtcMs }
-    val labels = planned + record.stamps
-    val extra = (marked - labels.keys).toSortedMap().entries.take(maxOf(0, Limits.MAX_STAMPS - labels.size))
-    return (labels.entries + extra).map { (date, base) ->
+    val (future, past) = (marked + planned + record.stamps).entries.sortedBy { it.key }.partition { it.value > nowUtcMs }
+    return (future + past.reversed()).take(Limits.MAX_STAMPS).sortedBy { it.key }.map { (date, base) ->
         val mark = record.skips[date]
         OccurrenceStamp(date, base, mark?.skipped == true, mark?.revision)
     }
