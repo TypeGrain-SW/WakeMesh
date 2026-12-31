@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Уязвимость
+    url: https://github.com/TypeGrain-SW/WakeMesh/security/advisories/new
+    about: Сообщите закрыто, а не в публичной задаче
