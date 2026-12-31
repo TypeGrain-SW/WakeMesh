@@ -58,6 +58,12 @@ class PrivateActivity : ComponentActivity() {
         afterNetworkAnswer = {}
     }
 
+    /** Answers at once when the camera is already allowed. */
+    private val askCamera = registerForActivityResult(RequestPermission()) { isGranted ->
+        model.pairingForm.isScanning = isGranted
+        model.pairingForm.isCameraRefused = !isGranted
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setRecentsScreenshotEnabled(false)
@@ -126,7 +132,12 @@ class PrivateActivity : ComponentActivity() {
         val form = model.pairingForm
         return PairingActions(
             onInput = model::touch,
-            onInvite = { withNetwork(session::inviteByAddress) },
+            onInvite = { withCode -> withNetwork { if (withCode) session.inviteByCode() else session.inviteByAddress() } },
+            onScan = { askCamera.launch(Manifest.permission.CAMERA) },
+            onScanned = { code ->
+                form.isScanning = false
+                withNetwork { session.joinByCode(code, form.role, form.canControlRing) }
+            },
             onJoin = {
                 val port = form.portNumber
                 if (port != null) {

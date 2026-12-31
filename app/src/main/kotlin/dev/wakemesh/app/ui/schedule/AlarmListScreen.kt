@@ -126,6 +126,8 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
             if (draft.label.isNotBlank()) Text(isolateAuto(draft.label))
             if (!draft.enabled) Text(stringResource(R.string.alarm_disabled), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (draft.enabled) Text(nextRingText(item, tick))
+            // The buttons that name these dates are not shown there.
+            if (!snapshot.canEdit) item.skippedDates.forEach { Text(stringResource(R.string.alarm_skipped, formatDate(it, tick.style.locale))) }
         }
         if (snapshot.canEdit) SkipButtons(item, tick, ui.isBusy, actions.onSkip)
         // An alarm that is off has no timers, so there is nothing to report about them.

@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +64,10 @@ class PairingForm {
     var role by mutableStateOf(StationRole.BEDROOM)
     var canControlRing by mutableStateOf(true)
 
+    /** The camera is on. */
+    var isScanning by mutableStateOf(false)
+    var isCameraRefused by mutableStateOf(false)
+
     /** Null until the text can be a port. */
     val portNumber: Int? get() = port.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }
     val isComplete: Boolean get() = address.isNotBlank() && portNumber != null
@@ -71,7 +76,11 @@ class PairingForm {
 class PairingActions(
     /** Typing. The soft keyboard does not count as an activity of the user by itself. */
     val onInput: () -> Unit,
-    val onInvite: () -> Unit,
+    /** With a QR code or, without it, with an address. */
+    val onInvite: (withCode: Boolean) -> Unit,
+    /** Asks for the camera first. */
+    val onScan: () -> Unit,
+    val onScanned: (code: String) -> Unit,
     val onJoin: () -> Unit,
     val onConfirm: () -> Unit,
     val onDecline: () -> Unit,
@@ -86,7 +95,14 @@ class PairingActions(
 
 @Composable
 fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
-    BackHandler { if (ui == PairingUi.Idle) actions.onClose() else actions.onCancel() }
+    val isScanning = ui == PairingUi.Idle && form.isScanning
+    BackHandler {
+        when {
+            isScanning -> form.isScanning = false
+            ui == PairingUi.Idle -> actions.onClose()
+            else -> actions.onCancel()
+        }
+    }
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -99,7 +115,11 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 when (ui) {
-                    PairingUi.Idle -> Start(form, actions)
+                    PairingUi.Idle -> if (isScanning) {
+                        Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
+                    } else {
+                        Start(form, actions)
+                    }
                     PairingUi.Preparing -> {
                         CircularProgressIndicator()
                         Said(stringResource(R.string.pair_preparing))
@@ -128,7 +148,10 @@ private fun Start(form: PairingForm, actions: PairingActions) {
     Text(stringResource(R.string.pair_not_yet))
     Section(R.string.pair_station_title) {
         Text(stringResource(R.string.pair_station_text))
-        Button(actions.onInvite) { Text(stringResource(R.string.pair_station_button)) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button({ actions.onInvite(true) }) { Text(stringResource(R.string.pair_code_button)) }
+            OutlinedButton({ actions.onInvite(false) }) { Text(stringResource(R.string.pair_station_button)) }
+        }
     }
     Section(R.string.pair_phone_title) {
         Text(stringResource(R.string.pair_phone_text))
@@ -138,6 +161,13 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             }
         }
         ToggleRow(stringResource(R.string.pair_control), form.canControlRing) { form.canControlRing = it }
+        Button(actions.onScan) { Text(stringResource(R.string.pair_scan_button)) }
+        if (form.isCameraRefused) {
+            Said(stringResource(R.string.pair_camera_refused))
+            OutlinedButton(actions.onSettings) { Text(stringResource(R.string.issue_open_settings)) }
+        }
+        HorizontalDivider()
+        Text(stringResource(R.string.pair_address_text))
         OutlinedTextField(
             value = form.address,
             onValueChange = {
@@ -163,7 +193,7 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Button(actions.onJoin, enabled = form.isComplete) { Text(stringResource(R.string.pair_phone_button)) }
+        OutlinedButton(actions.onJoin, enabled = form.isComplete) { Text(stringResource(R.string.pair_phone_button)) }
     }
     OutlinedButton(actions.onClose) { Text(stringResource(R.string.pair_back)) }
 }
@@ -180,10 +210,15 @@ private fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -
 
 @Composable
 private fun Invitation(ui: PairingUi.Inviting, onCancel: () -> Unit) {
-    Said(stringResource(R.string.pair_invite_text))
-    Text(stringResource(R.string.pair_invite_address, isolateLtr(ui.address)), style = MaterialTheme.typography.headlineSmall)
-    // Not a number of the language: it is typed digit by digit.
-    Text(stringResource(R.string.pair_invite_port, isolateLtr(ui.port.toString())), style = MaterialTheme.typography.headlineSmall)
+    if (ui.code != null) {
+        Said(stringResource(R.string.pair_invite_code_text))
+        QrImage(ui.code)
+    } else {
+        Said(stringResource(R.string.pair_invite_text))
+        Text(stringResource(R.string.pair_invite_address, isolateLtr(ui.address)), style = MaterialTheme.typography.headlineSmall)
+        // Not a number of the language: it is typed digit by digit.
+        Text(stringResource(R.string.pair_invite_port, isolateLtr(ui.port.toString())), style = MaterialTheme.typography.headlineSmall)
+    }
     var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(ui.deadlineMs) {
         while (true) {
@@ -244,7 +279,7 @@ private fun Warning(@StringRes text: Int) = Text(stringResource(text), color = M
 
 /** The screen changes by itself, so a screen reader has to hear it. */
 @Composable
-private fun Said(text: String) =
+internal fun Said(text: String) =
     Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge)
 
 @Composable

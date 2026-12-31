@@ -14,7 +14,7 @@ internal const val CONTROL_RIGHT = "CONTROL_ACTIVE"
 internal fun PairingParcel.toUi(): PairingUi = when (PairingStage.entries.find { it.name == stage }) {
     PairingStage.IDLE -> PairingUi.Idle
     PairingStage.PREPARING -> PairingUi.Preparing
-    PairingStage.INVITING -> PairingUi.Inviting(host.orEmpty(), port, deadlineMs)
+    PairingStage.INVITING -> PairingUi.Inviting(host.orEmpty(), port, deadlineMs, code)
     PairingStage.COMPARING -> PairingUi.Comparing(
         check = digits?.let(Check::Code) ?: Check.Keys(stationKey.toList(), phoneKey.toList()),
         role = StationRole.entries.find { it.name == role },

@@ -3,6 +3,7 @@ package dev.wakemesh.runtime.pairing
 import dev.wakemesh.channel.pairing.KeyFingerprint
 import dev.wakemesh.channel.pairing.PairingCheck
 import dev.wakemesh.channel.pairing.PairingFailure
+import dev.wakemesh.channel.pairing.PairingTicket
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.MembershipTrust
@@ -11,6 +12,9 @@ import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.security.NodeKeys
 import java.net.InetAddress
 import java.net.Socket
+
+/** Whether a scanned text is worth an attempt. It proves nothing about the station. */
+fun isPairingCode(text: String): Boolean = PairingTicket.parse(text) != null
 
 /** What the pairing screen shows. */
 sealed interface PairingState {
