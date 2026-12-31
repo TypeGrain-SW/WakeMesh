@@ -6,11 +6,13 @@ import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.domain.publicapi.PublicStationState
 import dev.wakemesh.runtime.audio.AlarmAudio
 import dev.wakemesh.runtime.scheduling.NoticeSink
+import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.PublicSettings
 import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
+import dev.wakemesh.runtime.storage.StorageException
 import java.time.ZoneId
 
 /** Facts of the platform, read again before every publication. */
@@ -28,21 +30,6 @@ data class PlatformFacts(
 
 /** Credential-protected storage; opened only after the first unlock. */
 class MainStorage(val store: StateStore, val outbox: Outbox)
-
-/**
- * Work on stored messages: retry, deadline and removal. It runs in the serial handler after new
- * messages and on every periodic reconciliation. A09 replaces [DropUndeliverable] by the transport.
- */
-fun interface OutboxWorker {
-    suspend fun onWork(outbox: Outbox, state: State, nowUtcMs: Long)
-}
-
-/** Without a transport only messages that nobody can receive any more are removed. */
-object DropUndeliverable : OutboxWorker {
-    override suspend fun onWork(outbox: Outbox, state: State, nowUtcMs: Long) = outbox.entries()
-        .filter { it.recipient !in state.household.members || it.deadlineUtcMs?.let { end -> end <= nowUtcMs } == true }
-        .forEach { outbox.remove(it.messageId, it.recipient) }
-}
 
 /** Tells the user, without private data, that the main storage does not open or that it is back. */
 fun interface StorageNotice {
@@ -63,7 +50,9 @@ class CoreParts(
     val zone: () -> ZoneId,
     val facts: () -> PlatformFacts = { PlatformFacts() },
     val settings: PublicSettings = PublicSettings(),
-    val outboxWorker: OutboxWorker = DropUndeliverable,
+    /** Throws a [StorageException] when they cannot be used. Asked again after every change of the group. */
+    val nodeKeys: () -> NodeKeys = { throw StorageException("No keys") },
+    val transport: PeerTransport = PeerTransport.None,
     val storageNotice: StorageNotice = StorageNotice {},
     /** Technical messages only: no names, tokens or IDs. */
     val log: (String) -> Unit = {},

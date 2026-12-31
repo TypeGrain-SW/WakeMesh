@@ -33,6 +33,7 @@ dependencies {
     api(project(":domain"))
     implementation(project(":protocol"))
     implementation(project(":channel"))
+    implementation(project(":delivery"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)

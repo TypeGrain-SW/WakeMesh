@@ -1,0 +1,193 @@
+package dev.wakemesh.runtime.core
+
+import dev.wakemesh.channel.FrameOpener
+import dev.wakemesh.channel.FrameSealer
+import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.SealResult
+import dev.wakemesh.delivery.DeliveryNode
+import dev.wakemesh.delivery.DeliveryPolicy
+import dev.wakemesh.delivery.MessageKey
+import dev.wakemesh.delivery.MessageQueue
+import dev.wakemesh.delivery.Messenger
+import dev.wakemesh.delivery.QueuedMessage
+import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Reply
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.EnvelopeHeader
+import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.protocol.WireCodec
+import dev.wakemesh.runtime.security.NodeKeys
+import dev.wakemesh.runtime.storage.GroupRecord
+import dev.wakemesh.runtime.storage.Outbox
+import dev.wakemesh.runtime.storage.StorageException
+import kotlin.random.Random
+
+/** Connections to the other members of the group. No call may wait or throw. */
+interface PeerTransport {
+    fun isConnected(peer: DeviceId): Boolean
+
+    fun send(peer: DeviceId, frame: ByteArray)
+
+    /** A node that is alone or whose transport has not started yet. */
+    object None : PeerTransport {
+        override fun isConnected(peer: DeviceId) = false
+
+        override fun send(peer: DeviceId, frame: ByteArray) = Unit
+    }
+}
+
+/**
+ * Messages that wait for an answer. Only plans and actions go to the disk: a status is over after minutes, and
+ * the first connection after a restart brings the current one.
+ */
+internal class WaitingMessages(private val outbox: Outbox, stored: List<QueuedMessage>) : MessageQueue {
+    private val messages = stored.associateByTo(LinkedHashMap()) { it.key }
+
+    override suspend fun all() = messages.values.toList()
+
+    override suspend fun find(key: MessageKey) = messages[key]
+
+    override suspend fun put(messages: List<QueuedMessage>) {
+        val new = messages.filter { it.key !in this.messages }
+        val durable = new.filter { it.isDurable }
+        if (durable.isNotEmpty()) outbox.add(durable)
+        new.associateByTo(this.messages) { it.key }
+    }
+
+    override suspend fun remove(key: MessageKey) {
+        if (messages[key]?.isDurable == true) outbox.remove(key)
+        messages.remove(key)
+    }
+
+    private val QueuedMessage.isDurable
+        get() = DeliveryPolicy.isAction(payload.kind) || DeliveryPolicy.isSchedule(payload.kind)
+}
+
+/** The core as the delivery sees it. Used only in the serial handler. */
+internal interface DeliveryHost {
+    val state: State
+    val group: GroupRecord?
+
+    /** See [DeliveryNode.apply]. */
+    suspend fun apply(inputs: List<Input>): List<Reply>
+
+    /** Runs [work] in the serial handler, unless the storage was opened again in the meantime. */
+    fun later(delayMs: Long, work: suspend () -> Unit)
+}
+
+/** Connects the shared delivery to the storage, the keys and the transport of this device (ADR-004). */
+internal class NodeDelivery(
+    override val queue: MessageQueue,
+    private val host: DeliveryHost,
+    private val parts: CoreParts,
+) : DeliveryNode {
+    /** Everything that depends on the composition in force. */
+    private class Protection(val record: GroupRecord, val composition: VerifiedMembership, val sealer: FrameSealer, val opener: FrameOpener)
+
+    private val codec = WireCodec()
+    private val messenger = Messenger(this, PAGE_RECORDS)
+    private var protection: Protection? = null
+
+    suspend fun enqueue(effect: Effect.Broadcast) = messenger.enqueue(effect, effect.messageId.value)
+
+    suspend fun requestSnapshot(peer: DeviceId) = messenger.sync.request(peer, "revision-conflict")
+
+    suspend fun onLinkUp(peer: DeviceId) = messenger.onLinkUp(peer)
+
+    suspend fun sweep() = messenger.sweep()
+
+    /**
+     * @param peer has proven its TLS key. A frame of another member over this connection is refused: nobody
+     * passes messages on yet.
+     */
+    suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
+        val protection = protection() ?: return
+        when (val result = protection.opener.open(frame, protection.composition, utcMs)) {
+            is OpenResult.Accepted -> {
+                val envelope = result.message.envelope
+                if (envelope.senderId == peer.value) messenger.onMessage(result.message, envelope.messageId) else refused("foreign frame")
+            }
+            // Changes of the composition are not exchanged yet.
+            is OpenResult.ExchangeOnly -> refused("another epoch")
+            is OpenResult.Refused ->
+                if (result.senderId == peer.value) {
+                    messenger.onRefused(peer, MessageId(result.messageId), result.kind, result.reason, result.messageId)
+                } else {
+                    refused("foreign frame")
+                }
+            is OpenResult.Rejected -> {
+                refused(result.refusal.name)
+                val error = result.error
+                if (error != null && result.senderId == peer.value) messenger.onInvalid(peer, error, error.messageId.orEmpty())
+            }
+        }
+    }
+
+    private fun refused(why: String) = parts.log("Frame refused: $why")
+
+    /** Null while this node has no group or cannot use its keys. */
+    private fun protection(): Protection? {
+        val record = host.group ?: return null
+        protection?.takeIf { it.record == record }?.let { return it }
+        val composition = record.verified()
+        val keys = if (composition == null) null else nodeKeys()
+        if (composition == null || keys == null) {
+            parts.log("No messages: the composition or the keys cannot be used")
+            return null
+        }
+        val self = state.self.value
+        return Protection(record, composition, FrameSealer(self, keys.signer, codec), FrameOpener(self, keys.hpke, codec))
+            .also { protection = it }
+    }
+
+    private fun nodeKeys(): NodeKeys? = try {
+        parts.nodeKeys()
+    } catch (_: StorageException) {
+        null
+    }
+
+    override val state: State get() = host.state
+    override val utcMs: Long get() = parts.now().utcMs
+    override val monotonicMs: Long get() = parts.now().monotonicMs
+
+    override fun newId() = MessageId(parts.newId())
+
+    override fun jitter(from: Long, until: Long): Long = Random.nextLong(from, until)
+
+    override suspend fun apply(inputs: List<Input>, cause: String, corr: String): List<Reply> = host.apply(inputs)
+
+    override fun isConnected(peer: DeviceId): Boolean = parts.transport.isConnected(peer)
+
+    override fun encode(message: QueuedMessage, epoch: Long): ByteArray? {
+        val protection = protection() ?: return null
+        val (id, recipient) = message.key
+        val header = EnvelopeHeader(
+            protection.composition.document.groupId, state.self.value, recipient.value, id.value, epoch,
+            message.sentUtcMs, message.expiresUtcMs,
+        )
+        return when (val result = protection.sealer.seal(header, message.payload, protection.composition)) {
+            is SealResult.Sealed -> result.frame
+            is SealResult.Rejected -> {
+                parts.log("Not sent: ${message.payload.kind} ${result.refusal} ${result.error?.code ?: ""}")
+                null
+            }
+        }
+    }
+
+    override fun send(message: QueuedMessage, bytes: ByteArray, attempt: Int) = parts.transport.send(message.key.recipient, bytes)
+
+    override fun later(delayMs: Long, work: suspend () -> Unit) = host.later(delayMs, work)
+
+    /** Only problems, and nothing about devices and alarms. */
+    override fun trace(event: String, cause: String, corr: String, data: () -> List<Pair<String, Any?>>) {
+        if (event in PROBLEMS) parts.log("Delivery: $event $cause")
+    }
+
+    private companion object {
+        const val PAGE_RECORDS = 64
+        val PROBLEMS = setOf("OUTBOX_EXPIRED", "REFUSED", "REJECTED_BY_PEER", "PARTIAL_DELIVERY", "CLOCK_SKEW")
+    }
+}

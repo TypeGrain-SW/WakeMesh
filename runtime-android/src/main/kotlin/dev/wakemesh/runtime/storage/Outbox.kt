@@ -1,70 +1,48 @@
 package dev.wakemesh.runtime.storage
 
+import dev.wakemesh.delivery.MessageKey
+import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.model.DeviceId
-import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.MessageId
-import dev.wakemesh.domain.model.Outbound
-import dev.wakemesh.domain.model.ResultCode
+import dev.wakemesh.protocol.WireCodec
 
-/** One message for one recipient. [deadlineUtcMs] is null until the transport sets the message lifetime. */
-data class OutboxEntry(
-    val messageId: MessageId,
-    val recipient: DeviceId,
-    val message: Outbound,
-    val createdUtcMs: Long,
-    val deadlineUtcMs: Long? = null,
-    val attempts: Int = 0,
-    val lastAttemptUtcMs: Long? = null,
-    val lastAck: ResultCode? = null,
-)
-
+/** Messages that must survive the process. Every function throws a [StorageException] when the disk fails. */
 interface Outbox {
-    /** Adds the message for every recipient; an entry that already exists is not changed. */
-    suspend fun enqueue(effect: Effect.Broadcast, nowUtcMs: Long)
+    /** In the order in which they were added. */
+    suspend fun load(): List<QueuedMessage>
 
-    suspend fun entries(): List<OutboxEntry>
+    /** All or nothing. */
+    suspend fun add(messages: List<QueuedMessage>)
 
-    suspend fun setDeadline(messageId: MessageId, deadlineUtcMs: Long)
-
-    suspend fun countAttempt(messageId: MessageId, recipient: DeviceId, atUtcMs: Long)
-
-    suspend fun recordAck(messageId: MessageId, recipient: DeviceId, code: ResultCode)
-
-    suspend fun remove(messageId: MessageId, recipient: DeviceId)
+    suspend fun remove(key: MessageKey)
 }
 
 class RoomOutbox(database: WakeMeshDatabase) : Outbox {
     private val dao = database.outboxDao()
+    private val codec = WireCodec()
 
-    override suspend fun enqueue(effect: Effect.Broadcast, nowUtcMs: Long) {
-        val payload = EffectCodec.encode(effect.message)
-        guarded {
-            dao.add(effect.recipients.map { OutboxRow(effect.messageId.value, it.value, payload, nowUtcMs) })
-        }
+    /** A damaged row is left out: the peers compare their states at every connection anyway. */
+    override suspend fun load(): List<QueuedMessage> = guarded { dao.all() }.mapNotNull { row ->
+        val payload = codec.restore(row.kind, row.payload) ?: return@mapNotNull null
+        val key = MessageKey(MessageId(row.messageId), DeviceId(row.recipientId))
+        QueuedMessage(key, payload, row.sentUtcMs, row.expiresUtcMs, row.corr)
     }
 
-    override suspend fun entries(): List<OutboxEntry> = guarded { dao.all() }.map { row ->
-        OutboxEntry(
-            messageId = MessageId(row.messageId),
-            recipient = DeviceId(row.recipientId),
-            message = EffectCodec.decodeOutbound(row.payload),
-            createdUtcMs = row.createdUtcMs,
-            deadlineUtcMs = row.deadlineUtcMs,
-            attempts = row.attempts,
-            lastAttemptUtcMs = row.lastAttemptUtcMs,
-            lastAck = row.lastAck?.let(ResultCode::valueOf),
+    override suspend fun add(messages: List<QueuedMessage>) = guarded {
+        dao.add(
+            messages.map {
+                OutboxRow(
+                    messageId = it.key.messageId.value,
+                    recipientId = it.key.recipient.value,
+                    kind = it.payload.kind.name,
+                    payload = it.payload.message.toByteArray(),
+                    sentUtcMs = it.sentUtcMs,
+                    expiresUtcMs = it.expiresUtcMs,
+                    corr = it.corr,
+                )
+            },
         )
     }
 
-    override suspend fun setDeadline(messageId: MessageId, deadlineUtcMs: Long) =
-        guarded { dao.setDeadline(messageId.value, deadlineUtcMs) }
-
-    override suspend fun countAttempt(messageId: MessageId, recipient: DeviceId, atUtcMs: Long) =
-        guarded { dao.countAttempt(messageId.value, recipient.value, atUtcMs) }
-
-    override suspend fun recordAck(messageId: MessageId, recipient: DeviceId, code: ResultCode) =
-        guarded { dao.setAck(messageId.value, recipient.value, code.name) }
-
-    override suspend fun remove(messageId: MessageId, recipient: DeviceId) =
-        guarded { dao.delete(messageId.value, recipient.value) }
+    override suspend fun remove(key: MessageKey) = guarded { dao.delete(key.messageId.value, key.recipient.value) }
 }

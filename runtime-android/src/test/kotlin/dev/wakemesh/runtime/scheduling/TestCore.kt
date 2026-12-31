@@ -5,6 +5,7 @@ import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.ResultCode
@@ -19,8 +20,6 @@ import dev.wakemesh.runtime.storage.FakeClock
 import dev.wakemesh.runtime.storage.LoadResult
 import dev.wakemesh.runtime.storage.LockedProjection
 import dev.wakemesh.runtime.storage.MemoryStore
-import dev.wakemesh.runtime.storage.Outbox
-import dev.wakemesh.runtime.storage.OutboxEntry
 import dev.wakemesh.runtime.storage.PlanProjection
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
@@ -74,24 +73,17 @@ class FakeAudio : AlarmAudio {
     override suspend fun holds(occurrenceId: OccurrenceId) = occurrenceId in playing
 }
 
-class FakeOutbox : Outbox {
-    private val rows = LinkedHashMap<Pair<MessageId, DeviceId>, OutboxEntry>()
+/** What the effects have put in the queue of the delivery. */
+class FakeMessages : MessageSink {
+    data class Entry(val recipient: DeviceId, val message: Outbound)
 
-    override suspend fun enqueue(effect: Effect.Broadcast, nowUtcMs: Long) = effect.recipients.forEach {
-        rows.putIfAbsent(effect.messageId to it, OutboxEntry(effect.messageId, it, effect.message, nowUtcMs))
+    private val rows = LinkedHashMap<Pair<MessageId, DeviceId>, Entry>()
+
+    override suspend fun enqueue(effect: Effect.Broadcast) = effect.recipients.forEach {
+        rows.putIfAbsent(effect.messageId to it, Entry(it, effect.message))
     }
 
-    override suspend fun entries() = rows.values.toList()
-
-    override suspend fun setDeadline(messageId: MessageId, deadlineUtcMs: Long) = Unit
-
-    override suspend fun countAttempt(messageId: MessageId, recipient: DeviceId, atUtcMs: Long) = Unit
-
-    override suspend fun recordAck(messageId: MessageId, recipient: DeviceId, code: ResultCode) = Unit
-
-    override suspend fun remove(messageId: MessageId, recipient: DeviceId) {
-        rows.remove(messageId to recipient)
-    }
+    fun entries() = rows.values.toList()
 }
 
 class ProcessKilled : Exception()
@@ -102,7 +94,7 @@ class TestCore(directory: File, val clock: FakeClock) {
     val directBoot = DirectBootStorage(directory, Dispatchers.Unconfined)
     val alarms = FakeAlarms()
     var audio = FakeAudio()
-    val outbox = FakeOutbox()
+    val messages = FakeMessages()
     val notices = LinkedHashMap<String, Notice>()
     var failProjection = false
 
@@ -179,7 +171,7 @@ class TestCore(directory: File, val clock: FakeClock) {
             audio = audio,
             notices = { notices[it.id.value] = it.notice },
             watchdog = RingWatchdog(AlarmClockScheduler(alarms), audio) { clock.utcMs },
-            outbox = if (locked) null else outbox,
+            messages = if (locked) null else messages,
             utcNow = { clock.utcMs },
         )
         val limit = killBeforeEffect

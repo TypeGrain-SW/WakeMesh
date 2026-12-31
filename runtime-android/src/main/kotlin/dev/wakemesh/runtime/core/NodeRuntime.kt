@@ -7,7 +7,6 @@ import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.LockedEvent
 import dev.wakemesh.runtime.storage.LockedJournal
-import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
 import dev.wakemesh.runtime.storage.StoredState
@@ -28,7 +27,8 @@ internal class NodeRuntime(
     mode: StorageMode,
     val store: StateStore,
     val executor: EffectExecutor,
-    val outbox: Outbox?,
+    /** Only with the main database. */
+    val delivery: NodeDelivery?,
     /** Last state that is really on disk. */
     private var persisted: StoredState,
     /** State to go on with. It may already contain outcomes that the next commit has to save. */
@@ -53,6 +53,9 @@ internal class NodeRuntime(
     var projectionSaved = true
 
     val storageOk: Boolean get() = !damaged && !writeFailed && !journalStuck && projectionSaved && mode != StorageMode.DAMAGED
+
+    /** False while the memory knows more than the disk. */
+    val isSaved: Boolean get() = stored === persisted
 
     /** Null-like node before the first unlock without any plan: nothing is known about it. */
     val isUnknown: Boolean get() = mode == StorageMode.LOCKED && !hasPlan && !damaged

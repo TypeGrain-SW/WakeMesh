@@ -14,7 +14,6 @@ import dev.wakemesh.runtime.audio.AlarmAudio
 import dev.wakemesh.runtime.audio.AudioStart
 import dev.wakemesh.runtime.audio.SoundRequest
 import dev.wakemesh.runtime.receiver.WakeSource
-import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.PlanProjection
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
@@ -23,6 +22,11 @@ import dev.wakemesh.runtime.storage.StoredState
 /** Shows a problem to the user. A repeated call with the same effect ID must not add a second message. */
 fun interface NoticeSink {
     suspend fun post(notice: Effect.Notify)
+}
+
+/** Puts a message in the queue of the delivery. A repeated call with the same message ID changes nothing. */
+fun interface MessageSink {
+    suspend fun enqueue(effect: Effect.Broadcast)
 }
 
 fun interface SnapshotRequester {
@@ -43,7 +47,7 @@ interface EffectHost {
  * journal only through its result, so replaying [run] after a crash finishes the work without
  * repeating it. Use one instance for the locked and one for the unlocked mode.
  *
- * @param outbox null before the first unlock; messages then stay pending.
+ * @param messages null before the first unlock; messages then stay pending.
  */
 class EffectExecutor(
     private val store: StateStore,
@@ -52,7 +56,7 @@ class EffectExecutor(
     private val audio: AlarmAudio,
     private val notices: NoticeSink,
     private val watchdog: RingWatchdog,
-    private val outbox: Outbox? = null,
+    private val messages: MessageSink? = null,
     private val snapshots: SnapshotRequester? = null,
     private val utcNow: () -> Long,
 ) {
@@ -82,7 +86,7 @@ class EffectExecutor(
         is Effect.CancelTimer -> attempt { scheduler.cancel(effect.key) }
         is Effect.StartAudio -> startAudio(effect, source, host)
         is Effect.StopAudio -> attempt { audio.stop(effect.occurrenceId) }
-        is Effect.Broadcast -> outbox?.let { attempt { it.enqueue(effect, utcNow()) } }
+        is Effect.Broadcast -> messages?.let { attempt { it.enqueue(effect) } }
         is Effect.Notify -> attempt { notices.post(effect) }
         is Effect.RequestSnapshot -> snapshots?.let { attempt { it.request(effect) } }
     }

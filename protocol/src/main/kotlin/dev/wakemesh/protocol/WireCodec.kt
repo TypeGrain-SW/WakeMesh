@@ -1,5 +1,6 @@
 package dev.wakemesh.protocol
 
+import com.google.protobuf.ByteString
 import com.google.protobuf.InvalidProtocolBufferException
 import dev.wakemesh.protocol.v1.Envelope
 
@@ -66,6 +67,10 @@ class WireCodec(supportedCapabilities: Set<String> = emptySet()) {
             EncodeResult.Rejected(error.copy(messageId = header.messageId))
         }
     }
+
+    /** A payload that this node has stored itself, or null when it is damaged. [encode] checks the rules again. */
+    fun restore(kind: String, bytes: ByteArray): Payload? =
+        wireValueOrNull<Kind>(kind)?.let { known -> parseOrNull { Payload.parse(known, ByteString.copyFrom(bytes)) } }
 
     private fun tooLarge(messageId: String?) =
         WireError(WireErrorCode.TOO_LARGE, null, "envelope is over ${Wm1.MAX_ENVELOPE_BYTES} bytes", messageId)

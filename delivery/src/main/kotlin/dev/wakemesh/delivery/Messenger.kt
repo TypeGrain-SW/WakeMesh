@@ -54,6 +54,12 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         sync.request(peer, "link-up")
     }
 
+    /** Forgets what nobody can use any more. For the time without connections: otherwise every attempt looks itself. */
+    suspend fun sweep() {
+        val members = node.state.household.members
+        node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }.forEach { drop(it.key) }
+    }
+
     /** Stores the message for every recipient in one transaction, then sends. */
     suspend fun enqueue(effect: Effect.Broadcast, corr: String) {
         val now = node.utcMs
@@ -120,6 +126,12 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         reply(from, Payload.Error(ack(MessageId(id), AckResult.REJECTED, reason)), corr)
     }
 
+    /** The transport has proven the sender, but [reason] forbids to look at the content. */
+    fun onRefused(from: DeviceId, id: MessageId, kind: Kind, reason: AckReason, corr: String) {
+        node.trace("REFUSED", reason.name, corr) { listOf("kind" to kind, "from" to from) }
+        if (DeliveryPolicy.needsAck(kind)) reply(from, Payload.Ack(ack(id, AckResult.REJECTED, reason)), corr)
+    }
+
     /**
      * The transport has proven the sender and that the message is for this node and this group. Everything
      * else is checked here.
@@ -131,11 +143,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         node.trace("RECEIVE", "network", corr) { listOf("kind" to payload.kind, "from" to from) }
         val id = MessageId(envelope.messageId)
         val refusal = refusal(envelope)
-        if (refusal != null) {
-            node.trace("REFUSED", refusal.name, corr) { listOf("kind" to payload.kind, "from" to from) }
-            if (DeliveryPolicy.needsAck(payload.kind)) reply(from, Payload.Ack(ack(id, AckResult.REJECTED, refusal)), corr)
-            return
-        }
+        if (refusal != null) return onRefused(from, id, payload.kind, refusal, corr)
         val origin = Origin.Remote(from, id, envelope.membershipEpoch, envelope.sentUtcMs)
         when (payload) {
             is Payload.Ack -> onAck(origin, payload.message, corr)

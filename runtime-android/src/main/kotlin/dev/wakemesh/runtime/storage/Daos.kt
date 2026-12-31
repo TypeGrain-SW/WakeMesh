@@ -94,20 +94,8 @@ interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(rows: List<OutboxRow>)
 
-    @Query("SELECT * FROM outbox ORDER BY createdUtcMs, messageId, recipientId")
+    @Query("SELECT * FROM outbox ORDER BY position")
     suspend fun all(): List<OutboxRow>
-
-    @Query(
-        "UPDATE outbox SET attempts = attempts + 1, lastAttemptUtcMs = :atUtcMs " +
-            "WHERE messageId = :messageId AND recipientId = :recipientId",
-    )
-    suspend fun countAttempt(messageId: String, recipientId: String, atUtcMs: Long)
-
-    @Query("UPDATE outbox SET deadlineUtcMs = :deadlineUtcMs WHERE messageId = :messageId")
-    suspend fun setDeadline(messageId: String, deadlineUtcMs: Long)
-
-    @Query("UPDATE outbox SET lastAck = :code WHERE messageId = :messageId AND recipientId = :recipientId")
-    suspend fun setAck(messageId: String, recipientId: String, code: String)
 
     @Query("DELETE FROM outbox WHERE messageId = :messageId AND recipientId = :recipientId")
     suspend fun delete(messageId: String, recipientId: String)

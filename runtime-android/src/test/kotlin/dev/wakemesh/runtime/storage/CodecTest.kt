@@ -104,7 +104,6 @@ class CodecTest {
         put("occurrence", StateCodec.encode(occurrence) to { StateCodec.decodeOccurrence(it) })
         put("occurrence-dismissed", StateCodec.encode(dismissed) to { StateCodec.decodeOccurrence(it) })
         effects.forEachIndexed { i, effect -> put("effect-$i", EffectCodec.encode(effect) to { EffectCodec.decodeEffect(it) }) }
-        messages.forEachIndexed { i, message -> put("outbox-$i", EffectCodec.encode(message) to { EffectCodec.decodeOutbound(it) }) }
         put("journal", LockedJournal.encode(events) to { LockedJournal.decode(it) })
         put("plan", DirectBootPlan.encode(DirectBootPlan(B, 5, listOf(occurrence))) to { DirectBootPlan.decode(it) })
     }
@@ -116,7 +115,6 @@ class CodecTest {
             .forEach { assertEquals(it, StateCodec.decodeAlarm(StateCodec.encode(it))) }
         listOf(occurrence, dismissed).forEach { assertEquals(it, StateCodec.decodeOccurrence(StateCodec.encode(it))) }
         effects.forEach { assertEquals(it, EffectCodec.decodeEffect(EffectCodec.encode(it))) }
-        messages.forEach { assertEquals(it, EffectCodec.decodeOutbound(EffectCodec.encode(it))) }
         assertEquals(events, LockedJournal.decode(LockedJournal.encode(events)))
     }
 
@@ -137,7 +135,6 @@ class CodecTest {
             if (message !is Outbound.Upsert) return@map message
             Outbound.Upsert(message.spec.old(), message.stamps.map { it.copy(movedRevision = null) })
         }
-        oldMessages.forEachIndexed { i, message -> put("outbox-$i", message) }
         effects.forEachIndexed { i, effect ->
             put("effect-$i", if (effect is Effect.Broadcast) effect.copy(message = oldMessages[messages.indexOf(effect.message)]) else effect)
         }
