@@ -30,6 +30,8 @@ data class ScheduleSnapshot(
     val stations: List<Station>,
     val alarms: List<AlarmItem>,
     val issues: Set<ReadinessIssue> = emptySet(),
+    /** False on a station: editing there needs one more confirmation. */
+    val canEdit: Boolean = true,
 )
 
 /** [name] is null for this device: the UI names it in its own language. */

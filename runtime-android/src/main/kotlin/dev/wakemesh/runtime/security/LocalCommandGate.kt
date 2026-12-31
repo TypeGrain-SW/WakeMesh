@@ -80,14 +80,18 @@ class LocalCommandGate(private val sessions: SessionManager, private val ringTok
     private fun roleFor(command: LocalCommand, isOwner: Boolean): Role = when (command) {
         is LocalCommand.CurrentRing -> Role.PUBLIC
         is LocalCommand.StopOccurrence, is LocalCommand.SnoozeOccurrence -> Role.USER
-        // The shared schedule is edited on the owner's phone. On a station only ADMIN may edit, within the
-        // authorship rules of the Engine.
         is LocalCommand.UpsertAlarm, is LocalCommand.DeleteAlarm,
         is LocalCommand.SkipOccurrence, is LocalCommand.SetManualPresence,
-        -> if (isOwner) Role.USER else Role.ADMIN
+        -> scheduleRole(isOwner)
         is LocalCommand.Perform -> command.operation.role
     }
 }
+
+/**
+ * The shared schedule is edited on the owner's phone. On a station only ADMIN may edit, within the
+ * authorship rules of the Engine.
+ */
+internal fun scheduleRole(isOwner: Boolean): Role = if (isOwner) Role.USER else Role.ADMIN
 
 /** What a locked screen may learn about a refusal. */
 fun DenyReason.toPublicResult(): PublicActionResult = when (this) {

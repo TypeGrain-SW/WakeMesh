@@ -58,6 +58,7 @@ fun PrivateView.toParcel() = ScheduleParcel().also { parcel ->
     parcel.zoneId = zone.id
     parcel.issues = issues.map { it.name }.toTypedArray()
     parcel.alarms = alarms.map { it.toParcel() }.toTypedArray()
+    parcel.canEdit = canEdit
 }
 
 private fun AlarmView.toParcel() = AlarmViewParcel().also {

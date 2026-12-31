@@ -47,8 +47,9 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     @get:Rule
     val compose = createComposeRule()
 
-    private val station = List(16) { "A%03d".format(it) }
-    private val phone = List(16) { "B%03d".format(it) }
+    /** As in KeyFingerprint.groups: eight groups of eight digits. */
+    private val station = List(8) { "a%07x".format(it) }
+    private val phone = List(8) { "b%07x".format(it) }
     private val clicks = mutableListOf<String>()
     private var ui by mutableStateOf<PairingUi>(
         PairingUi.Comparing(
@@ -57,24 +58,25 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         ),
     )
     private val form = PairingForm()
+    private var inputs = 0
     private lateinit var texts: Map<Int, String>
 
     @Test
     fun keysAreWholeAndTheAnswersAreNotMixedUp() {
         show()
-        (station + phone).chunked(2).forEach { pair ->
-            val line = compose.onNodeWithText(pair.joinToString("  "), substring = true)
+        (station + phone).forEach { group ->
+            val line = compose.onNodeWithText(shown(group), substring = true)
             line.performScrollTo().assertIsDisplayed()
             val layout = mutableListOf<TextLayoutResult>()
             line.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { val _ = it(layout) }
-            assertEquals(pair.toString(), 1, layout.single().lineCount)
+            assertEquals(group, 1, layout.single().lineCount)
             // hasVisualOverflow compares with the offered width here, not with the glyphs.
             val text = layout.single()
-            assertTrue(pair.toString(), text.getLineRight(0) - text.getLineLeft(0) <= text.size.width)
-            assertFalse(pair.toString(), text.didOverflowHeight)
+            assertTrue(group, text.getLineRight(0) - text.getLineLeft(0) <= text.size.width)
+            assertFalse(group, text.didOverflowHeight)
         }
-        val first = compose.onNodeWithText(station[0], substring = true).getUnclippedBoundsInRoot()
-        val second = compose.onNodeWithText(station[2], substring = true).getUnclippedBoundsInRoot()
+        val first = compose.onNodeWithText(shown(station[0]), substring = true).getUnclippedBoundsInRoot()
+        val second = compose.onNodeWithText(shown(station[1]), substring = true).getUnclippedBoundsInRoot()
         assertTrue(first.top < second.top)
         click(R.string.pair_different)
         click(R.string.pair_same)
@@ -103,7 +105,11 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         compose.onAllNodes(hasSetTextAction())[0].performScrollTo().performTextInput("192.0.2.1")
         port.performScrollTo().performImeAction()
         assertEquals(listOf("join"), clicks)
+        // Each of them keeps the session alive.
+        assertEquals(2, inputs)
     }
+
+    private fun shown(group: String) = group.chunked(4).joinToString(" ")
 
     private fun click(text: Int) {
         val _ = compose.onNodeWithText(texts.getValue(text)).performScrollTo().assertIsDisplayed().performClick()
@@ -115,7 +121,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
             DeviceConfigurationOverride.Locales(LocaleList(language.tag)) then
             DeviceConfigurationOverride.LayoutDirection(language.direction)
         val actions = PairingActions(
-            onInvite = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
+            onInput = { inputs++ }, onInvite = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
             onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {

@@ -103,8 +103,10 @@
     <string name="auth_no_core">Нет связи со службой будильника</string>
     <string name="auth_retry">Повторить</string>
     <string name="devices_title">Устройства</string>
+    <string name="pair_not_yet">Пока это только связывает устройства. Будильники между ними ещё не передаются: ставьте их на каждом устройстве</string>
+    <string name="schedule_station">Это устройство — станция. Чтобы менять здесь будильники, подтвердите ещё раз, что это вы</string>
     <string name="pair_station_title">Это устройство — станция</string>
-    <string name="pair_station_text">Станция звонит дома, а будильниками управляет телефон. Оба устройства должны быть в одной локальной сети</string>
+    <string name="pair_station_text">Управлять ей будет телефон. Оба устройства должны быть в одной локальной сети</string>
     <string name="pair_station_button">Показать адрес</string>
     <string name="pair_phone_title">Добавить станцию к этому телефону</string>
     <string name="pair_phone_text">Откройте «Устройства» на станции, нажмите «Показать адрес» и введите его здесь</string>

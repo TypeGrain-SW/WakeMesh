@@ -86,6 +86,9 @@ enum class EditResult {
     SAVED,
     SESSION_ENDED,
 
+    /** This node is a station: the person has to confirm for ADMIN. */
+    ADMIN_REQUIRED,
+
     /** The alarm has changed since the edited revision. */
     CONFLICT,
 

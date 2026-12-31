@@ -1,0 +1,56 @@
+package dev.wakemesh.app.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.wakemesh.app.R
+import dev.wakemesh.app.ui.common.ClockTick
+import dev.wakemesh.app.ui.common.TimeStyle
+import dev.wakemesh.app.ui.common.WakeMeshTheme
+import dev.wakemesh.app.ui.fake.sampleSnapshot
+import dev.wakemesh.app.ui.schedule.AlarmListScreen
+import dev.wakemesh.app.ui.schedule.ListActions
+import dev.wakemesh.app.ui.schedule.ScheduleUi
+import java.time.ZoneId
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+/** A station shows its alarms, but changes them only after one more confirmation. */
+class StationListTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun text(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+
+    @Test
+    fun aStationOffersTheConfirmationInsteadOfEditing() {
+        val clicks = mutableListOf<String>()
+        var snapshot by mutableStateOf(sampleSnapshot().copy(canEdit = false))
+        val tick = ClockTick(1_798_700_400_000, TimeStyle(ZoneId.of("Asia/Jerusalem"), Locale.US, is24Hour = true))
+        val actions = ListActions(
+            onCreate = { clicks += "create" }, onEdit = { clicks += "edit" }, onSkip = { _, _, _ -> clicks += "skip" },
+            onFix = {}, onDevices = {}, onUnlockEditing = { clicks += "unlock" }, onClose = {},
+        )
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+
+        compose.onNodeWithText(text(R.string.schedule_station)).assertExists()
+        compose.onNodeWithText(text(R.string.schedule_add)).assertDoesNotExist()
+        // Devices, close and the confirmation. No alarm can be opened or skipped.
+        assertEquals(3, compose.onAllNodes(hasClickAction() and isEnabled()).fetchSemanticsNodes().size)
+        compose.onNodeWithText(text(R.string.pair_unlock)).performClick()
+        assertEquals(listOf("unlock"), clicks)
+
+        snapshot = snapshot.copy(canEdit = true)
+        compose.onNodeWithText(text(R.string.schedule_station)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.schedule_add)).performClick()
+        assertEquals(listOf("unlock", "create"), clicks)
+    }
+}

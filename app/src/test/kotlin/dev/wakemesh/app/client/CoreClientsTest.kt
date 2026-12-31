@@ -364,6 +364,7 @@ class CoreClientsTest {
         core.privateCallback.onSessionEnded("IDLE")
         core.privateCallback.onPairing("s1", PairingParcel().apply { stage = "IDLE" })
         assertNull(access.session.value)
+        assertEquals(PairingUi.Done, session.pairing.value)
     }
 
     @Test
@@ -378,6 +379,23 @@ class CoreClientsTest {
         eventually { "begin:true" in core.calls }
         assertEquals("begin:false", core.calls.first())
         assertEquals(PrivateArea.DEVICES, model.area.value)
+        visible.cancel()
+    }
+
+    @Test
+    fun `the alarms of a station are changed after a managing confirmation`() {
+        val model = AccessViewModel(access)
+        val visible = scope.launch { model.openWhenConfirmed() }
+        val first = checkNotNull(model.request.await { it != null })
+        model.onOutcome(first, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
+        model.ui.await { it == AccessUi.Open }
+        val session = checkNotNull(access.session.value)
+        core.privateCallback.onSchedule("s1", schedule().apply { canEdit = false })
+        assertEquals(false, checkNotNull(session.schedule.value).canEdit)
+        model.unlockEditing()
+        assertNull(access.session.value)
+        eventually { "begin:true" in core.calls }
+        assertEquals(PrivateArea.ALARMS, model.area.value)
         visible.cancel()
     }
 

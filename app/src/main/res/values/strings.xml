@@ -104,8 +104,10 @@
     <string name="auth_no_core">No connection to the alarm service</string>
     <string name="auth_retry">Try again</string>
     <string name="devices_title">Devices</string>
+    <string name="pair_not_yet">This only links the devices for now. Alarms are not sent between them yet: set them on each device</string>
+    <string name="schedule_station">This device is a station. To change alarms here, confirm once more that it is you</string>
     <string name="pair_station_title">This device is a station</string>
-    <string name="pair_station_text">A station rings at home. The phone manages its alarms. Both devices must be in the same local network</string>
+    <string name="pair_station_text">The phone will manage it. Both devices must be in the same local network</string>
     <string name="pair_station_button">Show address</string>
     <string name="pair_phone_title">Add a station to this phone</string>
     <string name="pair_phone_text">Open Devices on the station, tap “Show address” and enter it here</string>

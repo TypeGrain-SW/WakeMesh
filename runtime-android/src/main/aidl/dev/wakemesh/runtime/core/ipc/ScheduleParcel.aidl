@@ -7,4 +7,6 @@ parcelable ScheduleParcel {
     String zoneId;
     String[] issues;
     AlarmViewParcel[] alarms;
+    /** False when this session may only look. */
+    boolean canEdit;
 }

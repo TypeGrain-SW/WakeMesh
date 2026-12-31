@@ -24,6 +24,7 @@ import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.scheduling.EffectHost
 import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.security.Admission
+import dev.wakemesh.runtime.security.DenyReason
 import dev.wakemesh.runtime.security.Caller
 import dev.wakemesh.runtime.security.LocalCommand
 import dev.wakemesh.runtime.security.LocalCommandGate
@@ -217,6 +218,7 @@ class NodeCore(
         gate.admit(caller, sessionId, command, state, parts.settings.actionPolicy, messageId())
 
     private suspend fun apply(runtime: NodeRuntime, admission: Admission, command: LocalCommand): EditResult {
+        if (admission == Admission.Denied(DenyReason.ADMIN_REQUIRED)) return EditResult.ADMIN_REQUIRED
         if (admission !is Admission.Submit) return EditResult.SESSION_ENDED
         return try {
             val reply = reduce(runtime, admission.input, WakeSource.SYSTEM, mustPersist = true)

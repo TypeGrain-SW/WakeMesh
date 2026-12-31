@@ -66,7 +66,7 @@ private fun SnoozedPreview() = WakeMeshTheme {
 @StationPreviews
 @Composable
 private fun AlarmListPreview() = WakeMeshTheme {
-    Surface { AlarmListScreen(ScheduleUi.Alarms(sampleSnapshot()), previewTick(), ListActions({}, {}, { _, _, _ -> }, {}, {}, {})) }
+    Surface { AlarmListScreen(ScheduleUi.Alarms(sampleSnapshot()), previewTick(), ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})) }
 }
 
 @StationPreviews

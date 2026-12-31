@@ -7,6 +7,8 @@ import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.runtime.security.Role
+import dev.wakemesh.runtime.security.scheduleRole
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -32,16 +34,19 @@ data class PrivateView(
     val zone: ZoneId,
     val issues: Set<ReadinessIssue>,
     val alarms: List<AlarmView>,
+    /** False on a station until the person confirms again for ADMIN. */
+    val canEdit: Boolean,
 )
 
 internal object PrivateViewBuilder {
-    fun build(view: CoreView, zone: ZoneId, nowUtcMs: Long): PrivateView = PrivateView(
+    fun build(view: CoreView, zone: ZoneId, nowUtcMs: Long, role: Role): PrivateView = PrivateView(
         selfId = view.state.self.value,
         zone = zone,
         issues = issues(view),
         alarms = view.state.alarms.values
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
+        canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
     )
 
     private fun issues(view: CoreView): Set<ReadinessIssue> = buildSet {

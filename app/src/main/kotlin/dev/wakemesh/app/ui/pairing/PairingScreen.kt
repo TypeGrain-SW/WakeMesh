@@ -52,7 +52,7 @@ import dev.wakemesh.app.ui.schedule.ToggleRow
 import dev.wakemesh.runtime.pairing.PairingProblem
 import kotlinx.coroutines.delay
 
-private const val GROUPS_PER_LINE = 2
+private const val DIGITS_TOGETHER = 4
 private const val MAX_PORT = 65_535
 private const val SECOND_MS = 1_000L
 
@@ -69,6 +69,8 @@ class PairingForm {
 }
 
 class PairingActions(
+    /** Typing. The soft keyboard does not count as an activity of the user by itself. */
+    val onInput: () -> Unit,
     val onInvite: () -> Unit,
     val onJoin: () -> Unit,
     val onConfirm: () -> Unit,
@@ -107,6 +109,7 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
                     is PairingUi.Comparing -> Comparison(ui, actions)
                     PairingUi.Done -> {
                         Said(stringResource(R.string.pair_done))
+                        Text(stringResource(R.string.pair_not_yet))
                         Button(actions.onCancel) { Text(stringResource(R.string.dialog_ok)) }
                     }
                     is PairingUi.Failed -> Failure(ui.problem, actions)
@@ -122,6 +125,7 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
 
 @Composable
 private fun Start(form: PairingForm, actions: PairingActions) {
+    Text(stringResource(R.string.pair_not_yet))
     Section(R.string.pair_station_title) {
         Text(stringResource(R.string.pair_station_text))
         Button(actions.onInvite) { Text(stringResource(R.string.pair_station_button)) }
@@ -136,7 +140,10 @@ private fun Start(form: PairingForm, actions: PairingActions) {
         ToggleRow(stringResource(R.string.pair_control), form.canControlRing) { form.canControlRing = it }
         OutlinedTextField(
             value = form.address,
-            onValueChange = { form.address = it },
+            onValueChange = {
+                form.address = it
+                actions.onInput()
+            },
             label = { Text(stringResource(R.string.pair_address)) },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             singleLine = true,
@@ -144,7 +151,10 @@ private fun Start(form: PairingForm, actions: PairingActions) {
         )
         OutlinedTextField(
             value = form.port,
-            onValueChange = { form.port = it },
+            onValueChange = {
+                form.port = it
+                actions.onInput()
+            },
             label = { Text(stringResource(R.string.pair_port)) },
             isError = form.port.isNotBlank() && form.portNumber == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
@@ -217,7 +227,8 @@ private fun Comparison(ui: PairingUi.Comparing, actions: PairingActions) {
     }
 }
 
-private fun lines(groups: List<String>) = groups.chunked(GROUPS_PER_LINE) { it.joinToString("  ") }
+/** One group a line fits the narrowest screen with the largest font. */
+private fun lines(groups: List<String>) = groups.map { it.chunked(DIGITS_TOGETHER).joinToString(" ") }
 
 /** The same lines on both devices, whatever the language and the width are. */
 @Composable

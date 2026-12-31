@@ -63,7 +63,12 @@ class PrivateActivity : ComponentActivity() {
         setRecentsScreenshotEnabled(false)
         enableDarkEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val host = ScheduleHost(onFix = { SystemSettings.open(this, it) }, onDevices = model::openDevices, onSaving = ::askForNotifications)
+        val host = ScheduleHost(
+            onFix = { SystemSettings.open(this, it) },
+            onDevices = model::openDevices,
+            onUnlockEditing = model::unlockEditing,
+            onSaving = ::askForNotifications,
+        )
         setContent {
             WakeMeshTheme {
                 val ui by model.ui.collectAsStateWithLifecycle()
@@ -120,6 +125,7 @@ class PrivateActivity : ComponentActivity() {
     private fun pairingActions(session: PairingSession): PairingActions {
         val form = model.pairingForm
         return PairingActions(
+            onInput = model::touch,
             onInvite = { withNetwork(session::inviteByAddress) },
             onJoin = {
                 val port = form.portNumber

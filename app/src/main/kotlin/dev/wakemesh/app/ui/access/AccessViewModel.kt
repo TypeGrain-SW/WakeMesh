@@ -43,6 +43,9 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     private val mutableArea = MutableStateFlow(PrivateArea.ALARMS)
     val area: StateFlow<PrivateArea> = mutableArea.asStateFlow()
 
+    /** The alarms of a station are changed only by a managing session. */
+    private var editsStation = false
+
     private val mutableUi = MutableStateFlow<AccessUi>(AccessUi.Confirming)
     val ui: StateFlow<AccessUi> = mutableUi.asStateFlow()
 
@@ -62,7 +65,7 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     fun begin() {
         mutableUi.value = AccessUi.Confirming
         viewModelScope.launch {
-            when (val id = access.begin(manages = area.value == PrivateArea.DEVICES)) {
+            when (val id = access.begin(manages = editsStation || area.value == PrivateArea.DEVICES)) {
                 null -> mutableUi.value = AccessUi.Refused(AccessProblem.NO_CORE)
                 else -> mutableRequest.value = id
             }
@@ -72,6 +75,12 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     /** The group can be changed only after a new confirmation. It ends the current session. */
     fun openDevices() {
         mutableArea.value = PrivateArea.DEVICES
+        begin()
+    }
+
+    /** For a station. It ends the current session, like [openDevices]. */
+    fun unlockEditing() {
+        editsStation = true
         begin()
     }
 

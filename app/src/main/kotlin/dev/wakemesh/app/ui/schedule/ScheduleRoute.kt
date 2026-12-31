@@ -27,6 +27,8 @@ class ScheduleHost(
     val onFix: (ReadinessIssue) -> Unit = {},
     /** Devices of the group. */
     val onDevices: () -> Unit = {},
+    /** Asks for the person again, now with the right to edit on a station. */
+    val onUnlockEditing: () -> Unit = {},
     /** A save has been requested: the moment to ask for the permissions of an enabled alarm. */
     val onSaving: (AlarmDraft, ScheduleSnapshot) -> Unit = { _, _ -> },
 )
@@ -59,7 +61,15 @@ fun ScheduleRoute(
                     is ScheduleUi.Alarms -> AlarmListScreen(
                         ui = current,
                         tick = rememberClockTick(),
-                        actions = ListActions(holder::create, holder::edit, holder::setSkipped, host.onFix, host.onDevices, currentOnClosed),
+                        actions = ListActions(
+                            onCreate = holder::create,
+                            onEdit = holder::edit,
+                            onSkip = holder::setSkipped,
+                            onFix = host.onFix,
+                            onDevices = host.onDevices,
+                            onUnlockEditing = host.onUnlockEditing,
+                            onClose = currentOnClosed,
+                        ),
                     )
 
                     is ScheduleUi.Editing ->
