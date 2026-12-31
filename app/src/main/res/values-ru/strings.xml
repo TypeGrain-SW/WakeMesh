@@ -156,7 +156,7 @@
     <string name="pair_error_not_owner">Это устройство связано с другим телефоном и не может добавлять станции</string>
     <string name="pair_error_owns_group">Это устройство само управляет станциями и не может стать станцией</string>
     <string name="pair_error_storage">Не удалось сохранить или прочитать данные или ключи на этом или другом устройстве</string>
-    <string name="pair_error_connection">Соединение прервалось или не установлено. Проверьте адрес и что оба устройства в одной сети</string>
+    <string name="pair_error_connection">Соединение прервалось или не установлено. Проверьте, что оба устройства в одной сети, и попробуйте ещё раз</string>
     <string name="pair_error_used">К этой станции уже подключилось другое устройство. Начните на станции заново</string>
     <string name="pair_error_expired">Время вышло. Начните на станции заново</string>
     <string name="pair_error_declined">На другом устройстве отказались</string>

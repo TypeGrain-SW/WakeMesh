@@ -157,7 +157,7 @@
     <string name="pair_error_not_owner">This device belongs to another phone and cannot add stations</string>
     <string name="pair_error_owns_group">This device manages stations itself and cannot become one</string>
     <string name="pair_error_storage">The data or the keys of this or the other device could not be saved or read</string>
-    <string name="pair_error_connection">The connection was lost or could not be made. Check the address and that both devices are in the same network</string>
+    <string name="pair_error_connection">The connection was lost or could not be made. Check that both devices are in the same network and try again</string>
     <string name="pair_error_used">Another device has already connected to this station. Start again on the station</string>
     <string name="pair_error_expired">The time is over. Start again on the station</string>
     <string name="pair_error_declined">Refused on the other device</string>

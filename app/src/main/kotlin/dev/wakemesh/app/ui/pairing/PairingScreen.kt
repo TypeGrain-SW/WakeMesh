@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -105,7 +106,9 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
             else -> actions.onCancel()
         }
     }
-    Surface(Modifier.fillMaxSize()) {
+    // The owner looks from one device to the other and touches nothing. Every such state ends by itself in time.
+    val isWatched = isScanning || ui == PairingUi.Preparing || ui is PairingUi.Inviting || ui is PairingUi.Comparing
+    Surface(Modifier.fillMaxSize().then(if (isWatched) Modifier.keepScreenOn() else Modifier)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             val codeSize = maxHeight - ScreenPadding * 2
             Column(

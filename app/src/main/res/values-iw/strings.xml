@@ -156,7 +156,7 @@
     <string name="pair_error_not_owner">המכשיר הזה שייך לטלפון אחר ואינו יכול להוסיף תחנות</string>
     <string name="pair_error_owns_group">המכשיר הזה מנהל תחנות בעצמו ואינו יכול להפוך לתחנה</string>
     <string name="pair_error_storage">לא ניתן לשמור או לקרוא את הנתונים או המפתחות במכשיר הזה או במכשיר השני</string>
-    <string name="pair_error_connection">החיבור נותק או לא נוצר. בדקו את הכתובת ושני המכשירים באותה רשת</string>
+    <string name="pair_error_connection">החיבור נותק או לא נוצר. ודאו ששני המכשירים באותה רשת ונסו שוב</string>
     <string name="pair_error_used">מכשיר אחר כבר התחבר לתחנה הזו. התחילו מחדש בתחנה</string>
     <string name="pair_error_expired">הזמן נגמר. התחילו מחדש בתחנה</string>
     <string name="pair_error_declined">נדחה במכשיר השני</string>
