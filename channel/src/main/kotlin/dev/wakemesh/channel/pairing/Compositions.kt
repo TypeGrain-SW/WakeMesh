@@ -1,0 +1,74 @@
+package dev.wakemesh.channel.pairing
+
+import com.google.protobuf.ByteString
+import dev.wakemesh.channel.EcdsaP256Verifier
+import dev.wakemesh.channel.FrameSigner
+import dev.wakemesh.protocol.EncodeResult
+import dev.wakemesh.protocol.MemberRight
+import dev.wakemesh.protocol.DeviceRole
+import dev.wakemesh.protocol.MembershipResult
+import dev.wakemesh.protocol.MembershipTrust
+import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.protocol.WireError
+import dev.wakemesh.protocol.encodeMembershipDocument
+import dev.wakemesh.protocol.membershipSigningInput
+import dev.wakemesh.protocol.v1.Member
+import dev.wakemesh.protocol.v1.Membership
+import dev.wakemesh.protocol.v1.MembershipDocument
+
+/** Public half of a node. The keys come from its own store, or from the connection and the exchange. */
+data class NodeIdentity(
+    val deviceId: String,
+    val tlsKey: ByteString,
+    val signKey: ByteString,
+    val hpkeKey: ByteString,
+) {
+    fun asMember(role: DeviceRole, rights: Set<MemberRight> = emptySet()): Member = Member.newBuilder()
+        .setDeviceId(deviceId)
+        .setRole(role.name)
+        .addAllRights(rights.map { it.name }.sorted())
+        .setTlsKey(tlsKey)
+        .setSignKey(signKey)
+        .setHpkeKey(hpkeKey)
+        .build()
+}
+
+/** The composition would break WM/1, for example it is full or two members share a key. */
+class CompositionException(val error: WireError) : Exception(error.toString())
+
+/** The phone as the only author of compositions (R2). */
+class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner) {
+    /**
+     * A new group with one station. [epoch] must be larger than every epoch this node has used before.
+     *
+     * @throws CompositionException
+     * @throws java.security.GeneralSecurityException when the key store does not sign
+     */
+    fun found(groupId: String, epoch: Long, station: Member): VerifiedMembership =
+        sign(groupId, epoch, listOf(self.asMember(DeviceRole.PHONE), station))
+
+    /** The next composition. A station with the same `deviceId` is replaced, for example after its reset. */
+    fun add(current: VerifiedMembership, station: Member): VerifiedMembership {
+        val document = current.document
+        require(document.ownerId == self.deviceId && station.deviceId != self.deviceId) { "not our composition" }
+        val others = document.membersList.filter { it.deviceId != station.deviceId }
+        return sign(document.groupId, document.epoch + 1, others + station)
+    }
+
+    private fun sign(groupId: String, epoch: Long, members: List<Member>): VerifiedMembership {
+        val document = MembershipDocument.newBuilder()
+            .setGroupId(groupId).setEpoch(epoch).setOwnerId(self.deviceId).addAllMembers(members).build()
+        val bytes = when (val encoded = encodeMembershipDocument(document)) {
+            is EncodeResult.Encoded -> ByteString.copyFrom(encoded.bytes)
+            is EncodeResult.Rejected -> throw CompositionException(encoded.error)
+        }
+        val signature = ByteString.copyFrom(signer.sign(membershipSigningInput(bytes)))
+        val message = Membership.newBuilder().setDocument(bytes).setSignature(signature).build()
+        // Everything that leaves the phone goes through the same check as at the receiver.
+        val trust = MembershipTrust(groupId, self.deviceId, self.signKey)
+        return when (val result = VerifiedMembership.verify(message, trust, EcdsaP256Verifier)) {
+            is MembershipResult.Verified -> result.membership
+            is MembershipResult.Rejected -> throw CompositionException(result.error)
+        }
+    }
+}

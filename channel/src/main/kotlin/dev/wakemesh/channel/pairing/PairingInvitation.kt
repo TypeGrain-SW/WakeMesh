@@ -1,4 +1,4 @@
-package dev.wakemesh.runtime.security
+package dev.wakemesh.channel.pairing
 
 /** Why an invitation can no longer be used. */
 enum class InvitationEnd { EXPIRED, CANCELLED, COMPLETED }

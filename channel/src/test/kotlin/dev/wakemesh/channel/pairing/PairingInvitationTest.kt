@@ -1,4 +1,4 @@
-package dev.wakemesh.runtime.security
+package dev.wakemesh.channel.pairing
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
