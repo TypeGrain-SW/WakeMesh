@@ -33,7 +33,7 @@ class StationListTest {
     @Test
     fun aStationOffersTheConfirmationInsteadOfEditing() {
         val clicks = mutableListOf<String>()
-        var snapshot by mutableStateOf(sampleSnapshot().copy(canEdit = false))
+        var snapshot by mutableStateOf(sampleSnapshot().copy(canEdit = false, issues = emptySet()))
         val tick = ClockTick(1_798_700_400_000, TimeStyle(ZoneId.of("Asia/Jerusalem"), Locale.US, is24Hour = true))
         val actions = ListActions(
             onCreate = { clicks += "create" }, onEdit = { clicks += "edit" }, onSkip = { _, _, _ -> clicks += "skip" },
