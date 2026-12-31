@@ -38,6 +38,9 @@ class ExpectedPlan(private val self: DeviceId) {
          * acts from its first label (ADR-002), so they start no ring of their own, but a move opens them.
          */
         val late: Map<LocalDate, Long> = emptyMap(),
+
+        /** Last day that the known dates cover. The node plans the later ones itself, day by day. */
+        val covered: LocalDate = LocalDate.MIN,
     ) {
         val policy: UnknownPolicy get() = spec?.unknownPolicy ?: UnknownPolicy.RING
 
@@ -59,6 +62,9 @@ class ExpectedPlan(private val self: DeviceId) {
     private val snoozes = HashMap<OccurrenceId, Snoozed>()
     private val presence = HashMap<PresenceSource, PresenceReport>()
 
+    /** Local midnight is always at a full quarter of an hour, so the days are compared only that often. */
+    private var checkedQuarter = -1L
+
     fun plan(input: Input.UpsertAlarm, utcMs: Long, now: Long) {
         val spec = input.spec
         val known = alarms[spec.alarmId]
@@ -74,7 +80,7 @@ class ExpectedPlan(private val self: DeviceId) {
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
         val authored = (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs
         val moved = if (input.origin is Origin.Local) movedByAuthor(spec, known, utcMs) else spec.movedRevision
-        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, authored, moved)
+        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, authored, moved, covered = lastDay(spec, authored))
         correctAuthorClock(utcMs)
         rebuild(spec.alarmId, utcMs, now)
     }
@@ -290,6 +296,23 @@ class ExpectedPlan(private val self: DeviceId) {
     private fun labels(spec: AlarmSpec, known: Alarm?, utcMs: Long): List<OccurrenceStamp> = calendar(spec, utcMs)
         .map { (date, base) -> OccurrenceStamp(date, base, known?.skips?.get(date)?.second == true, known?.skips?.get(date)?.first) }
 
+    /** With every new local day the horizon grows by the stored rule, without a message from the author. */
+    fun extend(utcMs: Long, now: Long) {
+        val quarter = utcMs / QUARTER_MS
+        if (quarter == checkedQuarter) return
+        checkedQuarter = quarter
+        for ((id, alarm) in alarms.toMap()) {
+            val spec = alarm.spec?.takeIf { it.enabled } ?: continue
+            val last = lastDay(spec, utcMs)
+            if (last <= alarm.covered) continue
+            alarms[id] = alarm.copy(bases = calendar(spec, utcMs).filterKeys { it > alarm.covered } + alarm.bases, covered = last)
+            rebuild(id, utcMs, now)
+        }
+    }
+
+    private fun lastDay(spec: AlarmSpec, utcMs: Long): LocalDate =
+        Instant.ofEpochMilli(utcMs).atZone(spec.zoneId).toLocalDate().plusDays(HORIZON_DAYS - 1)
+
     /** Start times of the next [HORIZON_DAYS] local days. */
     private fun calendar(spec: AlarmSpec, utcMs: Long): Map<LocalDate, Long> {
         val today = Instant.ofEpochMilli(utcMs).atZone(spec.zoneId).toLocalDate()
@@ -312,6 +335,7 @@ class ExpectedPlan(private val self: DeviceId) {
         /** A smaller lead of the author's clock is usual and changes nothing (ADR-002). */
         private const val AUTHOR_AHEAD_MS = 10 * 60_000L
         private const val HORIZON_DAYS = 14L
+        private const val QUARTER_MS = 15 * 60_000L
         private const val WINDOW_MS = 2 * 60 * 60_000L
         private const val AUTO_PRESENCE_MS = 12 * 60 * 60_000L
 

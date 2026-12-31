@@ -79,6 +79,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         val utc = node.clock.utcMs
         val now = world.loop.now
         val plan = plan(node)
+        plan.extend(utc, now)
         plan.reopen(node.clock.bootId, utc, now)
         plan.openMoved(utc, now)
         for (ring in plan.rings.values) {

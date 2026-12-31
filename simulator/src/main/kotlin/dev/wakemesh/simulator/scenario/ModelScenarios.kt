@@ -14,6 +14,17 @@ import dev.wakemesh.simulator.scenario.Step.*
 object ModelScenarios {
     private const val PLAN = "2026-12-30T22:00:00"
 
+    /** Longer than the 14 days of the first labels and the 30 days of the kept outcomes. */
+    private val longPlan = Scenario(
+        "long-plan", "R1, T16", evening(), "2027-02-05T09:00:00",
+        steps = steps {
+            at(PLAN, SetAlarm(42, "07:00", weekdays = (1..7).toList()))
+            at("2027-02-01T12:00:00", Isolate(B, true))
+            at("2027-02-02T12:00:00", Isolate(B, false))
+            at("2027-02-03T07:05:10", ExpectRings(B, "2027-02-03", listOf("2027-02-03T07:00:00")), ExpectRings(O, "2027-02-03", listOf("2027-02-03T07:05:00")))
+        },
+    )
+
     private val falseRingStopped = Scenario(
         "false-ring-stopped", "R2 after a wrong clock", evening(), "${TODAY}T06:00:00",
         steps = steps {
@@ -48,5 +59,5 @@ object ModelScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(falseRingStopped, awayOnly, silentWhenUnknown)
+    val all: List<Scenario> = listOf(longPlan, falseRingStopped, awayOnly, silentWhenUnknown)
 }

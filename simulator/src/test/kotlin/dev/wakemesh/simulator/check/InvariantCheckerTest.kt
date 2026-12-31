@@ -2,6 +2,7 @@ package dev.wakemesh.simulator.check
 
 import dev.wakemesh.domain.engine.Engine
 import dev.wakemesh.domain.engine.WakeEngine
+import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.PresenceRule.ALWAYS
@@ -18,6 +19,7 @@ import dev.wakemesh.domain.model.UnknownPolicy
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.scenario.AcceptanceScenarios
 import dev.wakemesh.simulator.scenario.ScenarioRunner
+import dev.wakemesh.simulator.scenario.at
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -56,5 +58,16 @@ class InvariantCheckerTest {
             val found = violations(scenario, deafToPresence)
             assertTrue(found.any { it.rule == "R6" && it.node == "B" && "must be silent" in it.text }, "$scenario: $found")
         }
+    }
+
+    @Test
+    fun `a missing ring after the first horizon is noticed`() {
+        val silentLater = brokenEngine { state, input, now ->
+            val transition = engine.reduce(state, input, now)
+            val broken = state.self == Station.B.id && now.utcMs > at("2027-01-20T00:00:00")
+            if (broken) transition.copy(effects = transition.effects.filter { it !is Effect.StartAudio }) else transition
+        }
+        val found = violations("long-plan", silentLater)
+        assertTrue(found.any { it.rule == "R1" && it.node == "B" && "2027-01-20" in it.text }, found.toString())
     }
 }
