@@ -87,7 +87,7 @@ sealed interface Input {
     /** ACK of a local Stop or Snooze. */
     data class PeerAck(val origin: Origin.Remote, val inReplyTo: MessageId, val code: ResultCode) : Input
 
-    /** Presence of the owner. An older or equal [seq] is ignored. */
+    /** Presence of the owner. An older or equal [seq] of the same source is ignored. */
     data class PresenceUpdate(
         val origin: Origin,
         val seq: Long,

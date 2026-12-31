@@ -56,7 +56,8 @@ data class PresenceReport(val status: PresenceStatus, val observedUtcMs: Long, v
 
 /** Observations about the owner. [localContact] is a trusted home contact seen by this node. */
 data class PresenceState(
-    val lastSeq: Long = 0,
+    val manualSeq: Long = 0,
+    val automaticSeq: Long = 0,
     val manual: PresenceReport? = null,
     val automatic: PresenceReport? = null,
     val localContact: PresenceReport? = null,

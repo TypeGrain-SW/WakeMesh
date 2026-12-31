@@ -88,4 +88,6 @@ sealed interface Outbound {
 
     /** The player accepted the start. This does not prove audible sound (R5). */
     data class Triggered(val occurrenceId: OccurrenceId, val planRevision: Long, val round: Int) : Outbound
+
+    data class Presence(val seq: Long, val source: PresenceSource, val report: PresenceReport) : Outbound
 }
