@@ -9,7 +9,7 @@ data class ToneStep(val frequencyHz: Double, val durationMs: Int)
 /** Synthesizes our own sounds, so no third-party audio is needed. The output is bit-exact everywhere. */
 object ToneSynth {
     const val SAMPLE_RATE = 22_050
-    private const val AMPLITUDE = 0.6
+    private const val AMPLITUDE = 0.95
     private const val EDGE_SAMPLES = 220
     private const val WAV_HEADER_BYTES = 44
     private const val BYTES_PER_SAMPLE = 2

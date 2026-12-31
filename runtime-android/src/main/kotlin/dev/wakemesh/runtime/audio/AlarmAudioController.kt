@@ -38,6 +38,7 @@ class AlarmAudioController(
     private val queue: RingQueue,
     private val service: PlaybackService,
     private val focus: AlarmFocus,
+    private val volume: RingVolume,
     private val events: AudioEvents,
     private val scope: CoroutineScope,
     private val thread: CoroutineDispatcher,
@@ -110,6 +111,8 @@ class AlarmAudioController(
         ticker = scope.launch(thread) {
             while (!queue.isEmpty) {
                 queue.tick()
+                // During a call the ring stays quiet.
+                if (!queue.isEmpty && queue.focusGain == 1f) volume.onRinging(queue.ringingForMs)
                 publish()
                 delay(TICK_MS)
             }
@@ -129,6 +132,7 @@ class AlarmAudioController(
         ticker?.cancel()
         ticker = null
         focus.abandon()
+        volume.onSilence()
         queue.focusGain = 1f
     }
 

@@ -22,7 +22,7 @@ class ToneSynthTest {
         listOf(ToneSynth.DEFAULT_MOTIF, ToneSynth.FALLBACK_BEEP).forEach { steps ->
             val samples = ToneSynth.samples(steps)
             val peak = samples.maxOf { abs(it.toInt()) }
-            assertTrue(peak in 15_000..25_000)
+            assertTrue(peak in 28_000..32_000)
             assertEquals(0, samples.first().toInt())
             assertEquals(0, samples.last().toInt())
         }
@@ -35,5 +35,8 @@ class ToneSynthTest {
         assertEquals(gains.sorted(), gains)
         assertTrue(gains.first() > 0f)
         assertEquals(1f, gains.last())
+        val levels = (0L..60_000 step 500).map { ramp.deviceLevelAt(it, initial = 1, max = 15) }
+        assertEquals(levels.sorted(), levels)
+        assertEquals(15, levels.last())
     }
 }
