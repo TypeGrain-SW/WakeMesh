@@ -24,6 +24,7 @@ data class SkipMark(val revision: Long, val skipped: Boolean)
  *
  * @property effectiveFromUtcMs dates with an earlier base time are not created.
  * @property materializedOn date in the alarm zone when the horizon was last extended.
+ * @property moves [movedRevision] of the dates where it is not [AlarmSpec.movedRevision].
  */
 data class AlarmRecord(
     val alarmId: AlarmId,
@@ -38,6 +39,7 @@ data class AlarmRecord(
     val authoredUtcMs: Long = 0,
     /** Highest generation of removed occurrences, so that a recreated one never repeats a version. */
     val lastGeneration: Long = 0,
+    val moves: Map<LocalDate, Long> = emptyMap(),
 ) {
     val deleted: Boolean get() = spec == null
 
@@ -45,6 +47,12 @@ data class AlarmRecord(
     val latestRevision: Long get() = maxOf(revision, skips.values.maxOfOrNull { it.revision } ?: 0)
 
     fun isSkipped(date: LocalDate): Boolean = skips[date]?.skipped == true
+
+    /**
+     * Last revision that moved [date] to a later time. An unknown one counts as moved by the last move of the alarm:
+     * an old Stop is refused then, and an extra ring is better than a missed one (R4).
+     */
+    fun movedRevision(date: LocalDate): Long = moves[date] ?: spec?.movedRevision ?: 0
 }
 
 data class InboxKey(val senderId: DeviceId, val messageId: MessageId)

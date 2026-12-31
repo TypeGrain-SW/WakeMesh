@@ -104,6 +104,12 @@ object GoldenFixtures {
                 planHeader(11, P, B, T0711),
                 Payload.AlarmUpsert(movedUpsert()),
             ),
+            valid(
+                "12-upsert-date-not-moved",
+                "Plan 44: revision 43 moved all dates but the first one, so a Stop of revision 42 ends the ring of that date",
+                planHeader(12, P, B, T0711),
+                Payload.AlarmUpsert(movedByDateUpsert()),
+            ),
         )
     }
 
@@ -199,6 +205,13 @@ object GoldenFixtures {
                 WireErrorCode.INVALID_FIELD,
                 "spec.moved_revision",
             ),
+            invalid(
+                "40-date-moved-after-plan",
+                "A date cannot be moved after the last move of the alarm",
+                rawEnvelope(planHeader(40, P, B, T0711), Payload.AlarmUpsert(movedByDateUpsert(firstMoved = 44))),
+                WireErrorCode.INVALID_FIELD,
+                "occurrences[0].moved_revision",
+            ),
         )
     }
 
@@ -268,6 +281,7 @@ object GoldenFixtures {
                 put("baseUtcMs", it.baseUtcMs)
                 put("skipped", it.skipped)
                 if (it.hasSkipRevision()) put("skipRevision", it.skipRevision)
+                if (it.hasMovedRevision()) put("movedRevision", it.movedRevision)
             }
         },
     )

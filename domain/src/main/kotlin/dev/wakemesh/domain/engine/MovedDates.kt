@@ -9,20 +9,26 @@ import java.time.LocalDate
 
 /*
  * A date that has already started may be moved to a later time of the same day. The author marks such an edit
- * with AlarmSpec.movedRevision, so every node decides in the same way, whatever it has seen before.
+ * with the movedRevision of the alarm and of its dates, so every node decides in the same way, whatever it has
+ * seen before.
  */
 
-/** Only the author compares the times: other nodes may have missed the previous revision. */
-internal fun Reduction.withMovedRevision(spec: AlarmSpec, known: AlarmSpec?): AlarmSpec {
-    if (known == null) return spec.copy(movedRevision = 0)
-    val moved = spec.revision > known.revision && isMovedLater(known, spec)
-    return spec.copy(movedRevision = if (moved) spec.revision else minOf(known.movedRevision, spec.revision))
-}
+/** The plan with its mark and the marks of the dates that differ from it, see [AlarmRecord.moves]. */
+internal class MovedPlan(val spec: AlarmSpec, val moves: Map<LocalDate, Long>)
 
-private fun Reduction.isMovedLater(known: AlarmSpec, spec: AlarmSpec): Boolean {
+/** Only the author compares the times: other nodes may have missed the previous revision. */
+internal fun Reduction.withMoves(spec: AlarmSpec, existing: AlarmRecord?): MovedPlan {
+    val known = existing?.spec ?: return MovedPlan(spec.copy(movedRevision = 0), emptyMap())
+    if (spec.revision <= known.revision) {
+        return MovedPlan(spec.copy(movedRevision = minOf(known.movedRevision, spec.revision)), existing.moves)
+    }
     val today = AlarmCalendar.localDate(now.utcMs, spec.zoneId)
     val dates = (-1L until Limits.HORIZON_DAYS).map { today.plusDays(it) } + listOfNotNull(spec.oneShotDate)
-    return dates.any { AlarmCalendar.baseUtcMs(spec, it) > AlarmCalendar.baseUtcMs(known, it) }
+    // A clock change can hide a move: 02:10 and 02:20 are both 03:00 when that hour is missing.
+    val later = dates.filter { AlarmCalendar.baseUtcMs(spec, it) > AlarmCalendar.baseUtcMs(known, it) }.toSet()
+    val last = if (later.isEmpty()) known.movedRevision else spec.revision
+    val marks = existing.moves + dates.associateWith { if (it in later) spec.revision else existing.movedRevision(it) }
+    return MovedPlan(spec.copy(movedRevision = last), marks.filterValues { it != last })
 }
 
 /**
@@ -32,7 +38,7 @@ private fun Reduction.isMovedLater(known: AlarmSpec, spec: AlarmSpec): Boolean {
 private fun Reduction.movedRing(old: Occurrence): Occurrence? {
     val record = state.alarms[old.id.alarmId] ?: return null
     val spec = record.spec ?: return null
-    if (spec.movedRevision <= maxOf(old.planRevision, old.dismissal?.planRevision ?: 0)) return null
+    if (record.movedRevision(old.id.date) <= maxOf(old.planRevision, old.dismissal?.planRevision ?: 0)) return null
     val base = plannedDates(record)[old.id.date] ?: labelled(record, spec, old.id.date) ?: return null
     return if (base > old.baseUtcMs) newOccurrence(record, spec, old.id.date, base, old) else null
 }
@@ -75,6 +81,7 @@ private fun Reduction.asMovedRing(old: Occurrence): Occurrence? =
 
 /** The author has moved the date to a later time and taken this node out of the targets: only the old ring is left here. */
 internal fun Reduction.isLeftOut(occurrence: Occurrence): Boolean {
-    val spec = state.alarms[occurrence.id.alarmId]?.spec ?: return false
-    return spec.movedRevision > occurrence.planRevision && spec.target(self) == null && localPlan(occurrence) != null
+    val record = state.alarms[occurrence.id.alarmId] ?: return false
+    val spec = record.spec ?: return false
+    return record.movedRevision(occurrence.id.date) > occurrence.planRevision && spec.target(self) == null && localPlan(occurrence) != null
 }

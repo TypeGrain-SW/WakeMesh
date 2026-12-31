@@ -14,7 +14,9 @@ import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -600,6 +602,68 @@ class MovedDateTest {
         val minutes = (author.clock.utcMs - at("2026-12-31T00:00:00")) / 60_000 + random.nextLong(1, 20)
         val time = java.time.LocalTime.of((minutes / 60).toInt(), (minutes % 60).toInt())
         return known.copy(revision = revision, localTime = time, privateLabel = label)
+    }
+
+    /** Both 02:10 and 02:20 are 03:00 in Berlin on 28.03.2027 (issue 47). */
+    private val spring = occ("2027-03-28")
+    private val gap = Instant.parse("2027-03-28T01:00:00Z").toEpochMilli()
+
+    private fun berlin(revision: Long, time: String) = workAlarm(revision, time = time).copy(zoneId = ZoneId.of("Europe/Berlin"))
+
+    /** Plan 42 at 02:10 and the [edits] of it, written on the evening before the clock change. */
+    private fun springPlans(vararg edits: AlarmSpec): List<Effect.Broadcast> {
+        val phone = TestNode(P, FakeClock(gap - 4 * 3_600_000))
+        (listOf(berlin(42, "02:10")) + edits).forEach { assertEquals(ResultCode.APPLIED, phone.edit(it).code) }
+        return phone.plans()
+    }
+
+    private fun TestNode.stopSpring(revision: Long): Reply =
+        apply(Input.RemoteStop(remote(peer, "stop-$revision", clock.utcMs), spring, revision, 0)).reply
+
+    @Test
+    fun `a Stop of the old plan ends a ring whose own time has not changed`() {
+        val station = TestNode(B, FakeClock(gap - 4 * 3_600_000))
+        springPlans(berlin(43, "02:20")).forEach { station.receive(it) }
+        assertEquals(43, station.state.alarms.getValue(spring.alarmId).spec?.movedRevision)
+        station.runTo(gap + 60_000)
+        assertEquals(Phase.RINGING, station.phase(spring))
+
+        // The sender has not received plan 43.
+        assertEquals(ResultCode.APPLIED, station.stopSpring(42).code)
+        assertEquals(Phase.DISMISSED, station.phase(spring))
+        assertTrue(station.playing.isEmpty())
+    }
+
+    @Test
+    fun `an old Stop does not end the ring when a move was missed on the way`() {
+        val station = TestNode(B, FakeClock(gap - 4 * 3_600_000))
+        // Plan 43 at 04:00 is lost. Plan 44 returns to the time that the station already knows.
+        val plans = springPlans(berlin(43, "04:00"), berlin(44, "02:20"))
+        listOf(plans.first(), plans.last()).forEach { station.receive(it) }
+        station.runTo(gap + 60_000)
+
+        assertEquals(ResultCode.STALE, station.stopSpring(42).code)
+        assertEquals(Phase.RINGING, station.phase(spring))
+        assertEquals(ResultCode.APPLIED, station.stopSpring(43).code)
+    }
+
+    @Test
+    fun `later edits repeat the mark of every date`() {
+        val label = springPlans(berlin(43, "02:20"), berlin(44, "02:20").copy(snoozeSec = 300)).last().message as Outbound.Upsert
+        assertEquals(43, label.spec.movedRevision)
+        assertEquals(listOf(0L), label.stamps.filter { it.date == spring.date }.map { it.movedRevision })
+        assertTrue(label.stamps.filter { it.date != spring.date }.all { it.movedRevision == null })
+    }
+
+    @Test
+    fun `a label without a mark counts as moved by the last move`() {
+        val station = TestNode(B, FakeClock(gap - 4 * 3_600_000))
+        val plan = springPlans(berlin(43, "02:20")).last()
+        val upsert = plan.message as Outbound.Upsert
+        station.receive(plan.copy(message = upsert.copy(stamps = upsert.stamps.map { it.copy(movedRevision = null) })))
+        station.runTo(gap + 60_000)
+        assertEquals(ResultCode.STALE, station.stopSpring(42).code)
+        assertEquals(Phase.RINGING, station.phase(spring))
     }
 
     /** Time without delivery; the player reports its limit. */

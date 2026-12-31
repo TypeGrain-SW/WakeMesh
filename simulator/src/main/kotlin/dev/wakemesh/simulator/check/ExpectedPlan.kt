@@ -30,8 +30,11 @@ class ExpectedPlan(private val self: DeviceId) {
         /** The author's clock when the plan was sent. */
         val authoredUtcMs: Long = 0,
 
-        /** Last revision that moved the alarm to a later time, 0 for none. */
+        /** Last revision that moved any date to a later time, 0 for none. */
         val moved: Long = 0,
+
+        /** The same for the dates where the author or its message says something else. */
+        val moves: Map<LocalDate, Long> = emptyMap(),
 
         /**
          * Dates before the first label, which the author has planned only after a correction of its clock. A plan
@@ -45,6 +48,8 @@ class ExpectedPlan(private val self: DeviceId) {
         val policy: UnknownPolicy get() = spec?.unknownPolicy ?: UnknownPolicy.RING
 
         fun base(date: LocalDate): Long? = bases[date] ?: late[date]
+
+        fun moved(date: LocalDate): Long = moves[date] ?: moved
     }
 
     /** A Stop belongs to the time that it has stopped: [revision] of the Stop and the start of the date then. */
@@ -79,21 +84,28 @@ class ExpectedPlan(private val self: DeviceId) {
         val newer = known?.skips.orEmpty().filter { (date, mark) -> mark.first > maxOf(spec.revision, own[date]?.first ?: 0) }
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
         val authored = (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs
-        val moved = if (input.origin is Origin.Local) movedByAuthor(spec, known, utcMs) else spec.movedRevision
-        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, authored, moved, covered = lastDay(spec, authored))
+        val moves = if (input.origin is Origin.Local) movedByAuthor(spec, known, utcMs) else received(input.stamps)
+        // A date gets the revision of its edit, so the largest one is the last move of the alarm.
+        val moved = if (input.origin is Origin.Local) maxOf(known?.moved ?: 0, moves.values.maxOrNull() ?: 0) else spec.movedRevision
+        alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, authored, moved, moves, covered = lastDay(spec, authored))
         correctAuthorClock(utcMs)
         rebuild(spec.alarmId, utcMs, now)
     }
 
-    /** ADR-002: the author counts the last revision with a later time and repeats it in the next ones. */
-    private fun movedByAuthor(spec: AlarmSpec, known: Alarm?, utcMs: Long): Long {
-        val previous = known?.spec ?: return 0
+    /** ADR-002: the author counts for every date the last revision with a later time and repeats it in the next ones. */
+    private fun movedByAuthor(spec: AlarmSpec, known: Alarm?, utcMs: Long): Map<LocalDate, Long> {
+        val previous = known?.spec ?: return emptyMap()
         val today = Instant.ofEpochMilli(utcMs).atZone(spec.zoneId).toLocalDate()
         val dates = (-1L until HORIZON_DAYS).map { today.plusDays(it) } + listOfNotNull(spec.oneShotDate)
-        return if (dates.any { start(spec, it) > start(previous, it) }) spec.revision else known.moved
+        return known.moves + dates.associateWith { if (start(spec, it) > start(previous, it)) spec.revision else known.moved(it) }
     }
 
-    fun movedRevision(alarmId: AlarmId): Long = alarms[alarmId]?.moved ?: 0
+    private fun received(stamps: List<OccurrenceStamp>): Map<LocalDate, Long> =
+        stamps.filter { it.movedRevision != null }.associate { it.date to checkNotNull(it.movedRevision) }
+
+    /** The last move of the alarm, or of one [date]. */
+    fun movedRevision(alarmId: AlarmId, date: LocalDate? = null): Long =
+        alarms[alarmId]?.let { if (date == null) it.moved else it.moved(date) } ?: 0
 
     /**
      * The same revision repeats the plan, but may bring a newer Skip or its cancellation, and the dates that the
@@ -104,13 +116,15 @@ class ExpectedPlan(private val self: DeviceId) {
         val revision = spec.revision
         val newer = marks(revision, stamps).filter { (date, mark) -> mark.first > (known.skips[date]?.first ?: 0) }
         val added = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } - known.bases.keys else emptyMap()
-        if (newer.isEmpty() && added.isEmpty()) return
+        val moves = known.moves + received(stamps)
+        if (newer.isEmpty() && added.isEmpty() && moves == known.moves) return
         val first = known.bases.values.minOrNull() ?: Long.MIN_VALUE
         val (late, planned) = added.entries.partition { it.value < first }
         alarms[known.spec.alarmId] = known.copy(
             skips = known.skips + newer,
             bases = known.bases + planned.associate { it.toPair() },
             late = known.late + late.associate { it.toPair() },
+            moves = moves,
         )
         rebuild(known.spec.alarmId, utcMs, now)
     }
@@ -203,7 +217,7 @@ class ExpectedPlan(private val self: DeviceId) {
             val date = ring.id.date
             if (wanted[date] == ring.baseUtcMs && ring.target == target) {
                 ring.revision = alarm.revision
-                ring.moved = alarm.moved
+                ring.moved = alarm.moved(date)
                 ring.unknownPolicy = alarm.policy
                 continue
             }
@@ -218,9 +232,10 @@ class ExpectedPlan(private val self: DeviceId) {
     }
 
     private fun newRing(alarm: Alarm, id: OccurrenceId, base: Long, target: AlarmTarget, now: Long): ExpectedRing {
-        val ring = ExpectedRing(id, base, target, now, alarm.revision, alarm.moved, alarm.policy)
-        ring.stopped = stops[id]?.let { it.revision >= alarm.moved || base <= it.baseUtcMs } == true
-        snoozes[id]?.takeIf { it.revision >= alarm.moved }?.let { ring.postpone(it.round, it.resumeUtcMs, it.sample, now) }
+        val moved = alarm.moved(id.date)
+        val ring = ExpectedRing(id, base, target, now, alarm.revision, moved, alarm.policy)
+        ring.stopped = stops[id]?.let { it.revision >= moved || base <= it.baseUtcMs } == true
+        snoozes[id]?.takeIf { it.revision >= moved }?.let { ring.postpone(it.round, it.resumeUtcMs, it.sample, now) }
         return ring
     }
 
@@ -236,7 +251,7 @@ class ExpectedPlan(private val self: DeviceId) {
         val alarm = alarms.getValue(old.id.alarmId)
         val base = alarm.base(old.id.date) ?: return false
         // A time that is out of the window by the clock here, right or wrong, opens nothing.
-        return alarm.moved > maxOf(old.revision, stops[old.id]?.revision ?: 0) && base > old.baseUtcMs && utcMs - base <= WINDOW_MS
+        return alarm.moved(old.id.date) > maxOf(old.revision, stops[old.id]?.revision ?: 0) && base > old.baseUtcMs && utcMs - base <= WINDOW_MS
     }
 
     /** The ring that starts when the sound of [id] ends; the current one when nothing sounds. */
@@ -244,7 +259,7 @@ class ExpectedPlan(private val self: DeviceId) {
 
     /** True when this node already waits for, or plays, a time later than the one that a Stop of [revision] is about. */
     fun isPast(id: OccurrenceId, revision: Long, utcMs: Long): Boolean =
-        rings[id]?.let { it.moved > revision || isReplaced(it, utcMs) } ?: (movedRevision(id.alarmId) > revision)
+        rings[id]?.let { it.moved > revision || isReplaced(it, utcMs) } ?: (movedRevision(id.alarmId, id.date) > revision)
 
     private fun isSkipped(id: OccurrenceId) = alarms.getValue(id.alarmId).skips[id.date]?.second == true
 
@@ -269,7 +284,7 @@ class ExpectedPlan(private val self: DeviceId) {
 
     private fun isLeftOut(ring: ExpectedRing): Boolean {
         val alarm = alarms.getValue(ring.id.alarmId)
-        return alarm.spec != null && alarm.spec.target(self) == null && alarm.moved > ring.revision
+        return alarm.spec != null && alarm.spec.target(self) == null && alarm.moved(ring.id.date) > ring.revision
     }
 
     private fun isStartedForAuthor(ring: ExpectedRing): Boolean {

@@ -114,7 +114,7 @@ private fun State.stampsOf(record: AlarmRecord, spec: AlarmSpec, nowUtcMs: Long)
     val (future, past) = (marked + planned + record.stamps).entries.sortedBy { it.key }.partition { it.value > nowUtcMs }
     return (future + past.reversed()).take(Limits.MAX_STAMPS).sortedBy { it.key }.map { (date, base) ->
         val mark = record.skips[date]
-        OccurrenceStamp(date, base, mark?.skipped == true, mark?.revision)
+        OccurrenceStamp(date, base, mark?.skipped == true, mark?.revision, record.moves[date])
     }
 }
 

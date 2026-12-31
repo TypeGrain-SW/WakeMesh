@@ -75,6 +75,11 @@ internal class AlarmValidator(private val supportedCapabilities: Set<String>) {
             ?: ensure(isScheduled(id.localDate, spec), "$field.occurrence_id", "is not in the schedule")
             ?: checkUtcMs(occurrence.baseUtcMs, "$field.base_utc_ms")
             ?: (if (occurrence.hasSkipRevision()) checkPositive(occurrence.skipRevision, "$field.skip_revision") else null)
+            ?: ensure(
+                !occurrence.hasMovedRevision() || occurrence.movedRevision in 0..spec.movedRevision,
+                "$field.moved_revision",
+                "is newer than the last move of the alarm",
+            )
             // Only a plausibility check: the author's UTC wins over a different local tzdata.
             ?: ensure(
                 occurrence.baseUtcMs - id.localDate.toEpochDay() * DAY_MS in BASE_TIME_SPREAD,

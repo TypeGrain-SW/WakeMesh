@@ -27,7 +27,7 @@ class LimitsTest {
         .addAllOccurrences(
             (0 until Wm1.MAX_OCCURRENCES).map {
                 Scenario.occurrence(LocalDate.parse("2026-12-31").plusDays(it.toLong()).toString(), Scenario.T0700 + it * 86_400_000L)
-                    .toBuilder().setSkipped(it % 2 == 1).setSkipRevision(Long.MAX_VALUE).build()
+                    .toBuilder().setSkipped(it % 2 == 1).setSkipRevision(Long.MAX_VALUE).setMovedRevision(Long.MAX_VALUE).build()
             },
         )
         .build()

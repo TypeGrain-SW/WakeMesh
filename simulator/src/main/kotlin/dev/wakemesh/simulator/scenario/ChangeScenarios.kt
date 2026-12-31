@@ -1,6 +1,7 @@
 package dev.wakemesh.simulator.scenario
 
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.protocol.Kind
 import dev.wakemesh.simulator.ClockError
 import dev.wakemesh.simulator.net.Station.B
 import dev.wakemesh.simulator.net.Station.O
@@ -91,5 +92,20 @@ object ChangeScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain, snoozeRepeated, movedAfterStop)
+    private val hiddenMove = Scenario(
+        "edit-hidden-by-dst", "R3", evening("2027-03-25T20:00:00"), "2027-03-26T12:00:00",
+        steps = steps {
+            at("2027-03-25T21:00:00", SetAlarm(1, "02:10", weekdays = listOf(5), officeOffsetSec = 0))
+            at("2027-03-25T21:01:00", Isolate(O, true))
+            // Both times fall into the missing hour, so the signal stays at 03:00. O does not get this edit.
+            at("2027-03-25T21:02:00", SetAlarm(2, "02:20", weekdays = listOf(5), officeOffsetSec = 0))
+            at("2027-03-26T00:00:10Z", Drop(Kind.ALARM_UPSERT, P, O, 10), Partition(O, B, false))
+            at("2027-03-26T00:01:00Z", Stop(O, "2027-03-26"))
+            at("2027-03-26T00:01:30Z", ExpectSound(B, false))
+            at("2027-03-26T00:03:00Z", Isolate(O, false))
+        },
+    )
+
+    val all: List<Scenario> =
+        listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain, snoozeRepeated, movedAfterStop, hiddenMove)
 }

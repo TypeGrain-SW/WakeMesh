@@ -119,6 +119,7 @@ internal fun toWire(spec: AlarmSpec, stamps: List<OccurrenceStamp>): AlarmUpsert
                 .setBaseUtcMs(it.baseUtcMs)
                 .setSkipped(it.skipped)
                 .apply { it.skipRevision?.let(::setSkipRevision) }
+                .apply { it.movedRevision?.let(::setMovedRevision) }
                 .build()
         },
     )
@@ -132,7 +133,8 @@ internal fun AlarmUpsert.toInput(origin: Origin.Remote): Input.UpsertAlarm = Inp
     spec.toDomain(),
     occurrencesList.map {
         val skipRevision = if (it.hasSkipRevision()) it.skipRevision else null
-        OccurrenceStamp(occurrenceId(it.occurrenceId).date, it.baseUtcMs, it.skipped, skipRevision)
+        val movedRevision = if (it.hasMovedRevision()) it.movedRevision else null
+        OccurrenceStamp(occurrenceId(it.occurrenceId).date, it.baseUtcMs, it.skipped, skipRevision, movedRevision)
     },
 )
 

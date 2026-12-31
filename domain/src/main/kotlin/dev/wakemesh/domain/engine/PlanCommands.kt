@@ -22,10 +22,11 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
     if (!mayWrite(input.origin, input.spec)) return rejected(Reason.FORBIDDEN)
     val existing = state.alarms[input.spec.alarmId]
     val local = input.origin is Origin.Local
-    val spec = if (local) withMovedRevision(input.spec, existing?.spec) else input.spec
+    val plan = if (local) withMoves(input.spec, existing) else MovedPlan(input.spec, movesOf(input.stamps))
+    val spec = plan.spec
     if (existing != null) refuseRevision(existing, input.origin, spec)?.let { return it }
 
-    val stamps = if (local && input.stamps.isEmpty()) authorStamps(spec, existing) else input.stamps
+    val stamps = if (local && input.stamps.isEmpty()) authorStamps(plan, existing) else input.stamps
     if (!areValid(spec, stamps)) return rejected(Reason.INVALID_PLAN)
     // A past one-shot would be accepted and never ring.
     if (local && spec.enabled && stamps.none { it.baseUtcMs > now.utcMs }) return rejected(Reason.INVALID_PLAN)
@@ -39,7 +40,7 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
             return conflict(input.origin, spec.revision)
         }
         val newer = marks.filter { (date, mark) -> mark.revision > (existing.skips[date]?.revision ?: 0) }
-        existing.copy(stamps = existing.stamps + labels, skips = existing.skips + newer)
+        existing.copy(stamps = existing.stamps + labels, skips = existing.skips + newer, moves = existing.moves + plan.moves)
     } else {
         AlarmRecord(
             alarmId = spec.alarmId,
@@ -51,6 +52,7 @@ internal fun Reduction.upsert(input: Input.UpsertAlarm): Reply {
             effectiveFromUtcMs = firstPlanned(stamps, authoredAt(input.origin)) ?: acceptedFrom(input.origin),
             authoredUtcMs = authoredAt(input.origin),
             lastGeneration = existing?.lastGeneration ?: 0,
+            moves = plan.moves,
         )
     }
     put(record)
@@ -148,7 +150,8 @@ private fun Reduction.conflict(origin: Origin, revision: Long): Reply {
  * Labels of the author: dates whose time is still ahead. A label does not revive a date that has rung, only a
  * move to a later time does. Every future skip is repeated: only an explicit command cancels it.
  */
-private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): List<OccurrenceStamp> {
+private fun Reduction.authorStamps(plan: MovedPlan, existing: AlarmRecord?): List<OccurrenceStamp> {
+    val spec = plan.spec
     val marks = existing?.skips.orEmpty()
     val skipped = { date: LocalDate -> marks[date]?.skipped == true }
     val planned = if (spec.enabled) {
@@ -169,14 +172,17 @@ private fun Reduction.authorStamps(spec: AlarmSpec, existing: AlarmRecord?): Lis
     val cancelled = otherCancelled.filter { it.baseUtcMs > now.utcMs && marks.getValue(it.date).revision > spec.revision }
     val extra = (future + cancelled + past.reversed()).take(Limits.MAX_STAMPS - planned.size)
     // WM/1 requires labels in date order.
-    return (planned + extra).sortedBy { it.date }
+    return (planned + extra).sortedBy { it.date }.map { it.copy(movedRevision = plan.moves[it.date]) }
 }
 
 private fun areValid(spec: AlarmSpec, stamps: List<OccurrenceStamp>): Boolean =
     stamps.distinctBy { it.date }.size == stamps.size && stamps.all {
-        AlarmCalendar.isScheduled(spec, it.date) &&
+        AlarmCalendar.isScheduled(spec, it.date) && (it.movedRevision ?: 0) <= spec.movedRevision &&
             abs(it.baseUtcMs - AlarmCalendar.baseUtcMs(spec, it.date)) <= Limits.MAX_STAMP_SHIFT_MS
     }
+
+private fun movesOf(stamps: List<OccurrenceStamp>): Map<LocalDate, Long> =
+    stamps.mapNotNull { stamp -> stamp.movedRevision?.let { stamp.date to it } }.toMap()
 
 /** Revision of every skip register that the labels carry. */
 private fun marksOf(planRevision: Long, stamps: List<OccurrenceStamp>): Map<LocalDate, SkipMark> =
