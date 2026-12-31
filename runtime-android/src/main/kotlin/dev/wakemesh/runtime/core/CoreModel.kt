@@ -36,12 +36,12 @@ fun interface StorageNotice {
     fun onStorage(isDamaged: Boolean)
 }
 
-/** Everything the core needs from the outside. */
 /** Keeps this process alive while there are peers. Called often and only after the sounds. Must not wait or throw. */
 fun interface LinkKeeper {
     fun keep(hasPeers: Boolean)
 }
 
+/** Everything the core needs from the outside. */
 class CoreParts(
     val isUnlocked: () -> Boolean,
     val directBoot: DirectBootStorage,
