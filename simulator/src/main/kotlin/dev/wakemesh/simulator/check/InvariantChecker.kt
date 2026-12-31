@@ -36,6 +36,9 @@ class InvariantChecker(private val world: World) : WorldObserver {
     /** Stops that a node has received and dropped for good as outdated. */
     private val droppedStops = HashSet<Pair<Station, OccurrenceId>>()
 
+    /** Stops of a ring that came too early under a fast clock: final only on that node (ADR-002). */
+    val falseStops = HashSet<OccurrenceId>()
+
     fun isStop(message: MessageId?) = message in stopMessages
 
     /** Snoozes made with a wrong clock: a snapshot has no send time, so a peer may refuse the end time. */
@@ -58,7 +61,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
     /** A broken rule for [id]: explained by a known defect of this ring on [holder], or a violation. */
     fun failRing(rule: String, node: SimNode, id: OccurrenceId, text: String, holder: SimNode = node) {
         val edited = plans.values.any { id in it.editedJustBeforeStart }
-        val defect = if (edited) KnownDefect.EDIT_JUST_BEFORE_START else plan(holder).rings[id]?.defect ?: return fail(rule, node, text)
+        val defect = if (edited) KnownDefect.EDIT_JUST_BEFORE_START else plan(holder).defectOf(id) ?: return fail(rule, node, text)
         hit(defect, rule, node, text)
     }
 
@@ -86,7 +89,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         val plan = plan(node)
         plan.reopen(node.clock.bootId, utc, now)
         for (ring in plan.rings.values) {
-            if (utc >= ring.triggerUtcMs) ring.reach(node.clock.bootId, utc)
+            if (utc >= ring.triggerUtcMs) ring.reach(node.clock.bootId, utc, now)
             val hadTime = now - maxOf(ring.since, node.stableSince) > REACTION_MS
             if (ring.isPending && utc - ring.triggerUtcMs > REACTION_MS) {
                 if (hadTime && !ring.optional) {
@@ -116,6 +119,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 is Input.PresenceUpdate -> plan.presence(input.source, input.report, utc)
                 is Input.LocalStop -> {
                     userStops += input.occurrenceId
+                    if (plan.rings[input.occurrenceId]?.let { now < it.baseUtcMs - ExpectedPlan.TOLERANCE_MS } == true) falseStops += input.occurrenceId
                     stopMessages += input.origin.messageId
                     stop(node, input.occurrenceId, before, transition.state)
                 }
@@ -127,7 +131,11 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 }
                 is Input.RemoteSnooze -> plan.rings[input.occurrenceId]?.postpone(input.round, input.resumeUtcMs, node.clock.sample(), now)
                 is Input.PeerArmed -> receipt(node, input)
-                is Input.Reconcile -> plan.clockCorrected(node.clock.bootId, utc)
+                is Input.Reconcile -> {
+                    plan.clockCorrected(node.clock.bootId, utc)
+                    // After a reboot the ten minutes are counted by the clock, right or wrong.
+                    plan.rings.values.filter { it.isCutByReboot(node.clock.bootId) && utc - it.soundUtcMs >= RING_MS }.forEach { it.cut = false }
+                }
                 is Input.PeerAck -> confirmation(node, input, before, transition.state)
                 else -> Unit
             }
@@ -212,7 +220,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
             ring.soundedRound >= ring.round -> failRing("R3", node, id, "${name(id)} round ${ring.round} rings twice")
             ring.isFromEarlierBoot(node.clock.bootId, utc) -> Unit
             lag < -ExpectedPlan.TOLERANCE_MS -> failRing("R3", node, id, "${name(id)} rings ${-lag} ms before its time")
-            ring.isTooLate(node.clock.sample()) -> failRing("R3", node, id, "${name(id)} rings $lag ms late")
+            ring.isTooLate(node.clock.sample()) && !ring.wasReachedInTime(world.loop.now) -> failRing("R3", node, id, "${name(id)} rings $lag ms late")
             ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> failRing("R6", node, id, "${name(id)} rings at home although the owner is away")
         }
         if (!resumed) {

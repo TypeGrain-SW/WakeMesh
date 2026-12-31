@@ -58,5 +58,28 @@ object KnownDefectScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain)
+    private val unskipWithNewTime = Scenario(
+        "defect-unskip-with-new-time", "R1", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at("2026-12-30T22:00:00", SetAlarm(42, "07:00"))
+            at("2026-12-30T22:10:00", Skip(TODAY, 43, skip = true))
+            at("${TODAY}T07:02:00", SetAlarm(44, "07:20"), Skip(TODAY, 45, skip = false))
+            at("${TODAY}T07:20:30", ExpectRings(P, TODAY, listOf("${TODAY}T07:20:00")), ExpectRings(B, TODAY, listOf("${TODAY}T07:20:00")))
+        },
+    )
+
+    private val snoozeRepeated = Scenario(
+        "defect-snooze-repeated", "R3", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at("2026-12-30T22:00:00", SetAlarm(42, "07:00"))
+            at("${TODAY}T07:05:10", Isolate(P, true))
+            at("${TODAY}T07:05:20", Snooze(O, TODAY, 60))
+            // P learns of the Snooze from a snapshot of B, while its own sound goes on until 07:10.
+            at("${TODAY}T07:06:40", Partition(P, B, false))
+            at("${TODAY}T07:12:00", Partition(P, O, false))
+            at("${TODAY}T07:13:00", ExpectRings(P, TODAY, listOf("${TODAY}T07:00:00")))
+        },
+    )
+
+    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip, unskipWithNewTime, plannedAgain, snoozeRepeated)
 }

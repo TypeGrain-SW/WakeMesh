@@ -13,8 +13,8 @@ enum class KnownDefect {
     EDIT_AFTER_START,
 
     /**
-     * A lost cancellation of a Skip that arrives with a repeated plan after T changes nothing: the
-     * node stays silent although its own ring or the next round is still ahead.
+     * A skipped date is frozen once its old T has passed. A cancellation of the Skip after that is
+     * applied, but the node stays silent, even when the plan already has a later time for today.
      */
     LATE_UNSKIP,
 
@@ -24,4 +24,7 @@ enum class KnownDefect {
      * rings there, while other nodes keep the date as finished.
      */
     DATE_PLANNED_AGAIN,
+
+    /** A Snooze known from a snapshot arrives itself after the ring limit: the finished round rings again. */
+    SNOOZE_REPEATED,
 }

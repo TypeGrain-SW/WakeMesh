@@ -35,7 +35,7 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             val known = world.nodes.mapNotNull { (station, node) -> node.state.occurrences[id]?.let { station to it } }
             for ((station, occurrence) in known) {
                 val dismissed = occurrence.phase == Phase.DISMISSED
-                if (dismissed != id in checker.stops) {
+                if (dismissed != id in checker.stops && (dismissed || id !in checker.falseStops)) {
                     val text = if (dismissed) "is DISMISSED, but nobody pressed Stop" else "is ${occurrence.phase} after Stop on another node"
                     checker.failOutcome("R3", world.node(station), id, "${world.alias(id)} $text")
                 }
@@ -56,7 +56,7 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             if (waiting.isNotEmpty()) checker.fail("R4", node, "undelivered after the network returned: ${waiting.map { it.payload.kind }}")
             for (occurrence in node.state.occurrences.values) {
                 val unconfirmed = occurrence.delivery?.unconfirmed.orEmpty()
-                if (occurrence.phase == Phase.DISMISSED && unconfirmed.isNotEmpty()) {
+                if (occurrence.phase == Phase.DISMISSED && unconfirmed.isNotEmpty() && occurrence.id !in checker.falseStops) {
                     for (peer in unconfirmed.mapNotNull(Station::of)) {
                         // A peer without this date in its plan refuses the Stop for good. The warning
                         // then stays: it is needless, but it hides no risk.

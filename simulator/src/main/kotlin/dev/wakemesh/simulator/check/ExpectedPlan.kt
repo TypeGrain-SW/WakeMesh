@@ -57,14 +57,16 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     private var reachedBoot: String? = null
     private var reachedRound = -1
     private var reachedUtcMs = 0L
+    private var reachedAt = 0L
 
     /** Defect of the domain that explains why this ring is missing, see [KnownDefect]. */
     var defect: KnownDefect? = null
 
-    fun reach(bootId: String, utcMs: Long) {
+    fun reach(bootId: String, utcMs: Long, now: Long) {
         if (reachedRound == round) return
         reachedRound = round
         reachedUtcMs = utcMs
+        reachedAt = now
         reachedBoot = bootId
     }
 
@@ -81,6 +83,10 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
         reachedRound = -1
     }
 
+    /** The node decided to ring in time, then a crash and a clock change came before the sound. */
+    fun wasReachedInTime(now: Long) =
+        reachedRound == round && reachedUtcMs - triggerUtcMs <= LATE_MS && now - reachedAt <= LATE_MS
+
     val triggerUtcMs: Long get() = (if (round == 0) baseUtcMs else resumeUtcMs) + target.offsetSec * 1000L
 
     val isPending: Boolean get() = !stopped && !suppressed && doneRound < round
@@ -89,6 +95,7 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
 
     /** Ignores a snooze that is not newer than the known one. */
     fun postpone(newRound: Int, resume: Long, sample: TimeSample, now: Long) {
+        if (newRound == round && resume == resumeUtcMs && round > 0 && doneRound == round && !sounding) defect = KnownDefect.SNOOZE_REPEATED
         if (newRound < round || newRound == round && resume <= resumeUtcMs) return
         snoozedAt = sample
         optional = false
@@ -137,6 +144,9 @@ class ExpectedPlan(private val self: DeviceId) {
 
     /** Dates that an edit took out of the plan here, and those that a later edit brought back. */
     private val removed = HashSet<OccurrenceId>()
+
+    /** Earliest start that each date had while it was skipped here. */
+    private val skippedStart = HashMap<OccurrenceId, Long>()
     val plannedAgain = HashSet<OccurrenceId>()
 
     /** Own edits that hit [KnownDefect.EDIT_JUST_BEFORE_START]: this date is now different on every node. */
@@ -155,6 +165,8 @@ class ExpectedPlan(private val self: DeviceId) {
         val kept = if (input.origin is Origin.Local) known?.skips.orEmpty().filterValues { it.second } else emptyMap()
         val own = kept + marks(spec.revision, stamps)
         val newer = known?.skips.orEmpty().filter { (date, mark) -> mark.first > maxOf(spec.revision, own[date]?.first ?: 0) }
+        known?.bases.orEmpty().keys.filter { date -> stamps.none { it.date == date } }.forEach { removed += OccurrenceId(spec.alarmId, it) }
+        stamps.map { OccurrenceId(spec.alarmId, it.date) }.filterTo(plannedAgain) { it in removed }
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
         alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs)
         val nearStart = rings.values.filter {
@@ -171,9 +183,7 @@ class ExpectedPlan(private val self: DeviceId) {
         val newer = marks(revision, stamps).filter { (date, mark) -> mark.first > (known.skips[date]?.first ?: 0) }
         if (newer.isEmpty()) return
         alarms[known.spec.alarmId] = known.copy(skips = known.skips + newer)
-        // Dates that were skipped here until now.
-        val restored = newer.filter { (date, mark) -> !mark.second && known.skips[date]?.second == true }.keys
-        rebuild(known.spec.alarmId, utcMs, now, restored)
+        rebuild(known.spec.alarmId, utcMs, now)
     }
 
     private fun marks(revision: Long, stamps: List<OccurrenceStamp>): Map<LocalDate, Pair<Long, Boolean>> = stamps
@@ -249,7 +259,7 @@ class ExpectedPlan(private val self: DeviceId) {
     }
 
     /** Started occurrences keep their own plan, the others follow the last accepted one. */
-    private fun rebuild(alarmId: AlarmId, utcMs: Long, now: Long, restored: Set<LocalDate> = emptySet()) {
+    private fun rebuild(alarmId: AlarmId, utcMs: Long, now: Long) {
         val alarm = alarms.getValue(alarmId)
         val target = alarm.spec?.target(self)
         val wanted = if (target == null) emptyMap() else alarm.bases.filterKeys { alarm.skips[it]?.second != true }
@@ -258,24 +268,30 @@ class ExpectedPlan(private val self: DeviceId) {
             val date = ring.id.date
             if (wanted[date] == ring.baseUtcMs && ring.target == target) continue
             // An edit after the start of a date does not cancel it on a node with a slower clock.
-            val startedForAuthor = alarm.spec?.enabled == true && date !in alarm.bases &&
-                alarm.skips[date]?.second != true && ring.baseUtcMs <= alarm.authoredUtcMs
-            if (date !in alarm.bases) removed += ring.id
-            if (startedForAuthor) {
-                ring.defect = KnownDefect.EDIT_AFTER_START
-                continue
-            }
-            rings -= ring.id
+            if (!isStartedForAuthor(ring)) rings -= ring.id
+        }
+        for ((date, base) in alarm.bases) {
+            if (alarm.skips[date]?.second == true) skippedStart.merge(OccurrenceId(alarmId, date), base, ::minOf)
         }
         for ((date, base) in wanted) {
             val id = OccurrenceId(alarmId, date)
-            if (id in removed) plannedAgain += id
             if (id in rings || target == null) continue
             rings[id] = ExpectedRing(id, base, target, now).also {
                 it.stopped = id in stopped
-                if (date in restored && base <= utcMs) it.defect = KnownDefect.LATE_UNSKIP
+                if ((skippedStart[id] ?: Long.MAX_VALUE) <= utcMs) it.defect = KnownDefect.LATE_UNSKIP
             }
         }
+    }
+
+    private fun isStartedForAuthor(ring: ExpectedRing): Boolean {
+        val alarm = alarms.getValue(ring.id.alarmId)
+        val date = ring.id.date
+        return alarm.spec?.enabled == true && date !in alarm.bases && alarm.skips[date]?.second != true &&
+            ring.baseUtcMs <= alarm.authoredUtcMs
+    }
+
+    fun defectOf(id: OccurrenceId): KnownDefect? = rings[id]?.let {
+        it.defect ?: KnownDefect.EDIT_AFTER_START.takeIf { _ -> isStartedForAuthor(it) }
     }
 
     fun stop(id: OccurrenceId) {
