@@ -1,0 +1,241 @@
+package dev.wakemesh.simulator.check
+
+import dev.wakemesh.domain.model.ArmState
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.ResultCode
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.Transition
+import dev.wakemesh.domain.model.TriggerKey
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.simulator.World
+import dev.wakemesh.simulator.net.Station
+import dev.wakemesh.simulator.node.SimNode
+import java.time.Instant
+
+data class Violation(val rule: String, val timeUtcMs: Long, val node: String, val text: String) {
+    override fun toString() = "$rule at ${Instant.ofEpochMilli(timeUtcMs)} on $node: $text"
+}
+
+/**
+ * Rules R1-R7 of RFC section 2 as far as they apply without hardware. The facts come from the
+ * virtual timers, players and frames, the expectations from [ExpectedPlan].
+ */
+class InvariantChecker(private val world: World) : WorldObserver {
+    private val found = ArrayList<Violation>()
+    private val plans = Station.entries.associateWith { ExpectedPlan(it.id) }
+    private val everRang = HashSet<Pair<Station, OccurrenceId>>()
+
+    /** Occurrences the user has stopped somewhere. */
+    private val userStops = HashSet<OccurrenceId>()
+    private val stopMessages = HashSet<MessageId>()
+
+    val violations: List<Violation> get() = found
+    val stops: Set<OccurrenceId> get() = userStops
+
+    /** Every real start of a sound with its true time, resumed sounds excluded. */
+    val ringLog = ArrayList<Triple<Station, OccurrenceId, Long>>()
+
+    fun fail(rule: String, node: SimNode, text: String) {
+        node.trace("VIOLATION", rule, "-") { listOf("text" to text) }
+        if (found.size < MAX_VIOLATIONS) found += Violation(rule, world.loop.now, node.station.name, text)
+    }
+
+    override fun problem(node: SimNode, text: String) = fail("SIM", node, text)
+
+    override fun beforeInput(node: SimNode) = sweep(node)
+
+    override fun afterEvent() = world.nodes.values.forEach { if (it.running) sweep(it) }
+
+    /** Finds rings that did not happen. Time in which the device was off is not held against it. */
+    private fun sweep(node: SimNode) {
+        val utc = node.clock.utcMs
+        val now = world.loop.now
+        val plan = plan(node)
+        plan.reopen(utc, now)
+        for (ring in plan.rings.values) {
+            val hadTime = now - maxOf(ring.since, node.stableSince) > REACTION_MS
+            if (ring.isPending && utc - ring.triggerUtcMs > REACTION_MS) {
+                if (hadTime) {
+                    fail("R1", node, "${name(ring.id)} round ${ring.round} did not ring at ${Instant.ofEpochMilli(ring.triggerUtcMs)}")
+                }
+                if (hadTime || ring.isTooLate(node.clock.sample())) ring.doneRound = ring.round
+            }
+            if (ring.cut && !ring.stopped && hadTime) {
+                ring.cut = false
+                if (utc - ring.soundUtcMs < RING_MS - LIMIT_MARGIN_MS && ring.doneRound == ring.round) {
+                    fail("R1", node, "${name(ring.id)} was cut by a process loss and did not resume")
+                }
+            }
+        }
+    }
+
+    override fun reduced(node: SimNode, input: Input, before: State, transition: Transition) {
+        val applied = transition.reply.code == ResultCode.APPLIED
+        val plan = plan(node)
+        val utc = node.clock.utcMs
+        val now = world.loop.now
+        if (applied) {
+            when (input) {
+                is Input.UpsertAlarm -> plan.plan(input, utc, now)
+                is Input.DeleteAlarm -> plan.delete(input, utc, now)
+                is Input.SkipOccurrence -> plan.skip(input, utc, now)
+                is Input.PresenceUpdate -> plan.presence(input.source, input.report, utc)
+                is Input.LocalStop -> {
+                    userStops += input.occurrenceId
+                    stopMessages += input.origin.messageId
+                    stop(node, input.occurrenceId, before, transition.state)
+                }
+                is Input.RemoteStop -> stop(node, input.occurrenceId, before, transition.state)
+                is Input.LocalSnooze -> plan.rings[input.occurrenceId]?.let {
+                    val duration = input.durationSec ?: transition.state.occurrences.getValue(it.id).snoozeSec
+                    it.postpone(it.round + 1, utc + duration * 1000L, node.clock.sample(), now)
+                }
+                is Input.RemoteSnooze -> plan.rings[input.occurrenceId]?.postpone(input.round, input.resumeUtcMs, node.clock.sample(), now)
+                is Input.PeerArmed -> receipt(node, input)
+                is Input.PeerAck -> confirmation(node, input, before, transition.state)
+                else -> Unit
+            }
+        }
+        suppression(node, before, transition.state)
+    }
+
+    /** R3: a Stop ends one occurrence and leaves all the others as they were. */
+    private fun stop(node: SimNode, id: OccurrenceId, before: State, after: State) {
+        plan(node).rings[id]?.stopped = true
+        for ((other, was) in before.occurrences) {
+            if (other == id || was.phase in CLOSED) continue
+            val phase = after.occurrences[other]?.phase
+            if (phase == null || phase in CLOSED) fail("R3", node, "Stop of ${name(id)} changed ${name(other)} to $phase")
+        }
+    }
+
+    /** R2: a receipt is true only if that very timer was set on the sender. */
+    private fun receipt(node: SimNode, input: Input.PeerArmed) {
+        val sender = Station.of(input.origin.senderId) ?: return
+        val key = TriggerKey(sender.id, input.occurrenceId, input.planRevision, input.round)
+        if (!world.node(sender).scheduler.wasArmed(key, input.triggerUtcMs)) {
+            fail("R2", node, "$sender is shown ARMED for ${name(input.occurrenceId)}, but it has never set this timer")
+        }
+    }
+
+    /** R4: the warning about a possible extra ring disappears only when the peer has really stopped. */
+    private fun confirmation(node: SimNode, input: Input.PeerAck, before: State, after: State) {
+        if (input.inReplyTo !in stopMessages) return
+        val peer = Station.of(input.origin.senderId) ?: return
+        val changed = after.occurrences.values.filter { occurrence ->
+            val was = before.occurrences[occurrence.id]?.delivery?.unconfirmed.orEmpty()
+            occurrence.phase == Phase.DISMISSED && peer.id in was && peer.id !in occurrence.delivery?.unconfirmed.orEmpty()
+        }
+        for (occurrence in changed) {
+            val phase = world.node(peer).state.occurrences[occurrence.id]?.phase ?: continue
+            if (phase != Phase.DISMISSED) fail("R4", node, "Stop of ${name(occurrence.id)} is shown as confirmed by $peer, which is $phase")
+        }
+    }
+
+    /** R6: only valid data about the owner's exit may silence a target. */
+    private fun suppression(node: SimNode, before: State, after: State) {
+        if (before.occurrences === after.occurrences) return
+        for ((id, occurrence) in after.occurrences) {
+            if (occurrence.phase != Phase.SUPPRESSED || before.occurrences[id]?.phase == Phase.SUPPRESSED) continue
+            val plan = plan(node)
+            val ring = plan.rings[id] ?: continue
+            if (!ExpectedPlan.mustBeSilent(ring.target, plan.isAway(node.clock.utcMs))) {
+                fail("R6", node, "${name(id)} was silenced without a confirmed Away")
+            }
+            ring.suppressed = true
+        }
+    }
+
+    /** R1, R2 and R7 on the stored state. */
+    override fun committed(node: SimNode) {
+        for (occurrence in node.state.occurrences.values) {
+            val own = occurrence.targets[node.station.id] ?: continue
+            if (own.armState != ArmState.ARMED) continue
+            val key = TriggerKey(node.station.id, occurrence.id, occurrence.planRevision, occurrence.round)
+            if (node.scheduler.timers[key] != own.triggerUtcMs) fail("R2", node, "${name(occurrence.id)} is ARMED without a system timer")
+        }
+        if (node.station != Station.P && node.state.alarms.values.any { it.spec?.privateLabel != null }) {
+            fail("R7", node, "a private label is stored on a station")
+        }
+    }
+
+    override fun soundStarted(node: SimNode, id: OccurrenceId) {
+        everRang += node.station to id
+        val plan = plan(node)
+        val ring = plan.rings[id] ?: return fail("R3", node, "${name(id)} rings, but this node has no such plan")
+        val utc = node.clock.utcMs
+        val resumed = ring.cut
+        val lag = utc - ring.triggerUtcMs
+        when {
+            ring.stopped -> fail("R3", node, "${name(id)} rings after its Stop was applied here")
+            resumed -> Unit
+            ring.doneRound >= ring.round -> fail("R3", node, "${name(id)} round ${ring.round} rings twice")
+            lag < -ExpectedPlan.TOLERANCE_MS -> fail("R3", node, "${name(id)} rings ${-lag} ms before its time")
+            ring.isTooLate(node.clock.sample()) -> fail("R3", node, "${name(id)} rings $lag ms late")
+            ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> fail("R6", node, "${name(id)} rings at home although the owner is away")
+        }
+        if (!resumed) {
+            ring.soundUtcMs = utc
+            ringLog += Triple(node.station, id, world.loop.now)
+        }
+        ring.cut = false
+        ring.sounding = true
+        ring.doneRound = ring.round
+    }
+
+    /** R1: nothing but Stop, a newer Snooze or the ring limit may end a sound. */
+    override fun soundStopped(node: SimNode, id: OccurrenceId) {
+        val ring = plan(node).rings[id] ?: return
+        ring.sounding = false
+        val expired = node.clock.utcMs - ring.soundUtcMs >= RING_MS - LIMIT_MARGIN_MS || world.loop.now - node.stableSince < REACTION_MS
+        if (!ring.stopped && ring.doneRound == ring.round && !expired) fail("R1", node, "${name(id)} went silent without a reason")
+    }
+
+    override fun soundCut(node: SimNode, ids: Set<OccurrenceId>) = ids.forEach { id ->
+        plan(node).rings[id]?.let {
+            it.sounding = false
+            it.cut = true
+        }
+    }
+
+    /** R5: "triggered" is sent only after the player has started. R7: no private text on the wire. */
+    override fun frameSent(node: SimNode, payload: Payload, bytes: ByteArray) {
+        if (payload is Payload.AlarmTriggered) {
+            val id = OccurrenceId.parse(payload.message.occurrenceId)
+            if (id != null && node.station to id !in everRang) fail("R5", node, "reports a sound of ${name(id)} that never started")
+        }
+        if (contains(bytes, PRIVATE_LABEL_BYTES)) fail("R7", node, "a private label is in a ${payload.kind} frame")
+    }
+
+    /** No stored effect may be forgotten once everything is quiet. */
+    fun checkQuiet() = world.nodes.values.filter { it.running }.forEach { node ->
+        if (node.disk.image.journal.isNotEmpty()) fail("R1", node, "effects are left in the journal: ${node.disk.image.journal.keys}")
+    }
+
+    private fun plan(node: SimNode) = plans.getValue(node.station)
+
+    private fun name(id: OccurrenceId) = world.alias(id)
+
+    private fun contains(bytes: ByteArray, part: ByteArray): Boolean {
+        for (start in 0..bytes.size - part.size) {
+            if (bytes[start] == part[0] && part.indices.all { bytes[start + it] == part[it] }) return true
+        }
+        return false
+    }
+
+    companion object {
+        /** Synthetic private text; every simulated alarm carries it. */
+        const val PRIVATE_LABEL = "PRIVATE-LABEL-CANARY"
+        private val PRIVATE_LABEL_BYTES = PRIVATE_LABEL.toByteArray()
+        private const val MAX_VIOLATIONS = 20
+        private const val REACTION_MS = 2_000L
+        private const val RING_MS = 10 * 60_000L
+
+        /** The limit is monotonic, after a reboot it is wall time, and clocks may be set meanwhile. */
+        private const val LIMIT_MARGIN_MS = 120_000L
+        private val CLOSED = setOf(Phase.DISMISSED, Phase.SKIPPED, Phase.TIMED_OUT, Phase.MISSED, Phase.SUPPRESSED)
+    }
+}

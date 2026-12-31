@@ -1,0 +1,141 @@
+package dev.wakemesh.simulator.mapping
+
+import dev.wakemesh.domain.model.AlarmId
+import dev.wakemesh.domain.model.AlarmRecord
+import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Occurrence
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.OccurrenceStamp
+import dev.wakemesh.domain.model.Origin
+import dev.wakemesh.domain.model.Outbound
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.OutcomeState
+import dev.wakemesh.protocol.v1.AlarmRevision
+import dev.wakemesh.protocol.v1.OccurrenceOutcome
+import dev.wakemesh.protocol.v1.SnapshotRecord
+import dev.wakemesh.protocol.v1.SyncRequest
+import java.util.UUID
+
+/**
+ * Full state of the author [State.self]: own alarms, tombstones and shared outcomes.
+ *
+ * Losses: a Skip newer than the plan has no revision here, send [pendingSkips] as well. The author
+ * of a Stop or Snooze is replaced by the snapshot writer. Local outcomes (MISSED, TIMED_OUT,
+ * SUPPRESSED) do not concern other nodes and are left out.
+ */
+fun State.toSnapshotRecords(): List<SnapshotRecord> {
+    val own = alarms.values.filter { it.writerId == self }.map { record ->
+        val spec = record.spec
+        val builder = SnapshotRecord.newBuilder()
+        if (spec == null) {
+            builder.setDeletion(toWireDelete(record.alarmId, record.revision))
+        } else {
+            builder.setAlarm(toWire(spec, stampsOf(record)))
+        }
+        builder.build()
+    }
+    return own + occurrences.values.mapNotNull { it.toOutcome() }.map { SnapshotRecord.newBuilder().setOutcome(it).build() }
+}
+
+/** Skip registers of future dates that a snapshot cannot express, as ordinary messages with their own revision. */
+fun State.pendingSkips(nowUtcMs: Long): List<Outbound.Skip> = alarms.values.filter { it.writerId == self }.flatMap { record ->
+    record.skips.filterValues { it.revision > record.revision }
+        .map { (date, mark) -> Outbound.Skip(OccurrenceId(record.alarmId, date), mark.revision, mark.skipped) }
+        .filter { (occurrences[it.occurrenceId]?.baseUtcMs ?: 0) > nowUtcMs }
+}
+
+/**
+ * Records of a complete snapshot as inputs, plans first. Message IDs are derived from the snapshot,
+ * so a repeated page set is a duplicate and a new snapshot is not. A record missing from the
+ * snapshot deletes nothing.
+ */
+fun snapshotInputs(
+    state: State,
+    writer: DeviceId,
+    snapshotId: String,
+    sentUtcMs: Long,
+    epoch: Long,
+    records: List<SnapshotRecord>,
+): List<Input> {
+    fun origin(key: String) = Origin.Remote(
+        writer,
+        MessageId(UUID.nameUUIDFromBytes("snapshot|$snapshotId|$key".toByteArray()).toString()),
+        epoch,
+        sentUtcMs,
+    )
+    val plans = records.mapNotNull { record ->
+        when (record.recordCase) {
+            SnapshotRecord.RecordCase.ALARM -> record.alarm.toInput(origin(record.alarm.spec.alarmId))
+            SnapshotRecord.RecordCase.DELETION -> Input.DeleteAlarm(
+                origin(record.deletion.alarmId),
+                AlarmId(record.deletion.alarmId),
+                record.deletion.revision,
+            )
+            else -> null
+        }
+    }
+    val outcomes = records.filter { it.hasOutcome() }.mapNotNull { record ->
+        record.outcome.toInput(state, origin(record.outcome.occurrenceId))
+    }
+    return plans + outcomes
+}
+
+/** True when the writer of [outcomes] already knows the last local action on [occurrence]. */
+fun isCovered(occurrence: Occurrence, outcomes: List<OccurrenceOutcome>): Boolean {
+    val outcome = outcomes.firstOrNull { it.occurrenceId == occurrence.id.toString() } ?: return false
+    if (outcome.state == OutcomeState.DISMISSED.name) return true
+    val snooze = occurrence.snooze ?: return false
+    return occurrence.phase != Phase.DISMISSED && outcome.state == OutcomeState.SNOOZED.name &&
+        (outcome.round > snooze.round || outcome.round == snooze.round && outcome.resumeUtcMs >= snooze.resumeUtcMs)
+}
+
+fun State.toSyncRequest(): SyncRequest = SyncRequest.newBuilder()
+    .addAllRevisionVector(
+        alarms.values.map { AlarmRevision.newBuilder().setAlarmId(it.alarmId.value).setRevision(it.latestRevision).build() },
+    )
+    .addAllActiveIds(
+        occurrences.values.filter { it.phase == Phase.RINGING || it.phase == Phase.SNOOZED }.map { it.id.toString() },
+    )
+    .build()
+
+/** Labels of the plan plus dates planned later, when a wrong author clock was corrected. */
+private fun State.stampsOf(record: AlarmRecord): List<OccurrenceStamp> {
+    val planned = occurrences.values
+        .filter { it.id.alarmId == record.alarmId && it.planRevision == record.revision }
+        .associate { it.id.date to it.baseUtcMs }
+    return (planned + record.stamps).map { (date, base) ->
+        OccurrenceStamp(date, base, record.skips[date]?.let { it.skipped && it.revision <= record.revision } == true)
+    }
+}
+
+private fun Occurrence.toOutcome(): OccurrenceOutcome? {
+    val vector = snooze
+    val state = when {
+        phase == Phase.DISMISSED -> OutcomeState.DISMISSED
+        vector != null -> OutcomeState.SNOOZED
+        else -> return null
+    }
+    val builder = OccurrenceOutcome.newBuilder()
+        .setOccurrenceId(id.toString())
+        .setPlanRevision(planRevision)
+        .setRound(round)
+        .setState(state.name)
+    if (state == OutcomeState.SNOOZED && vector != null) builder.setResumeUtcMs(vector.resumeUtcMs)
+    return builder.build()
+}
+
+/** An equal snooze is not repeated: with another author it could restart a finished sound. */
+private fun OccurrenceOutcome.toInput(state: State, origin: Origin.Remote): Input? {
+    val id = occurrenceId(occurrenceId)
+    val known = state.occurrences[id]
+    if (this.state == OutcomeState.DISMISSED.name) {
+        return if (known?.phase == Phase.DISMISSED) null else Input.RemoteStop(origin, id, planRevision, round)
+    }
+    if (this.state != OutcomeState.SNOOZED.name) return null
+    val vector = known?.snooze
+    val newer = vector == null || round > vector.round || round == vector.round && resumeUtcMs > vector.resumeUtcMs
+    return if (newer) Input.RemoteSnooze(origin, id, planRevision, round, resumeUtcMs) else null
+}
