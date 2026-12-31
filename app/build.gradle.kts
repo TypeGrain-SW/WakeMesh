@@ -5,7 +5,9 @@ plugins {
 
 android {
     namespace = "dev.wakemesh.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     defaultConfig {
         applicationId = "dev.wakemesh.app"
         minSdk = 33
