@@ -48,7 +48,6 @@ import dev.wakemesh.app.ui.common.formatTime
 import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.common.orderedIsoDays
 import dev.wakemesh.app.ui.common.reportsUserActivity
-import dev.wakemesh.runtime.core.EditResult
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.format.TextStyle
@@ -57,7 +56,6 @@ import java.util.Locale
 class EditorActions(
     val onChange: ((AlarmDraft) -> AlarmDraft) -> Unit,
     val onSave: () -> Unit,
-    val onSaveAsNew: () -> Unit,
     val onDelete: () -> Unit,
     val onDeleteConfirmed: () -> Unit,
     val onClose: () -> Unit,
@@ -112,9 +110,6 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
             modifier = Modifier.fillMaxWidth(),
         )
         Problems(ui)
-        if (ui.saveError == EditResult.ALREADY_RANG) {
-            Button(actions.onSaveAsNew) { Text(stringResource(R.string.editor_save_as_new)) }
-        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(actions.onSave, enabled = !ui.isSaving) {
                 Text(stringResource(if (ui.isSaving) R.string.editor_saving else R.string.editor_save))

@@ -1,6 +1,5 @@
 package dev.wakemesh.runtime.core
 
-import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.AlarmTarget
@@ -66,26 +65,24 @@ internal object AlarmEdits {
         PreparedEdit.Refused(EditResult.INVALID)
     }
 
-    fun result(command: LocalCommand, reply: Reply, nowUtcMs: Long): EditResult = when (reply.code) {
+    fun result(command: LocalCommand, reply: Reply): EditResult = when (reply.code) {
         ResultCode.APPLIED -> EditResult.SAVED
         ResultCode.STALE -> EditResult.CONFLICT
-        ResultCode.REJECTED -> refusal(command, reply.reason, nowUtcMs)
+        ResultCode.REJECTED -> refusal(command, reply.reason)
         ResultCode.DUPLICATE, ResultCode.FAILED -> EditResult.FAILED
     }
 
-    private fun refusal(command: LocalCommand, reason: Reason?, nowUtcMs: Long): EditResult = when (reason) {
+    private fun refusal(command: LocalCommand, reason: Reason?): EditResult = when (reason) {
         Reason.SKIP_LIMIT -> EditResult.SKIP_LIMIT
         Reason.REVISION_CONFLICT, Reason.UNKNOWN_PLAN -> EditResult.CONFLICT
         Reason.INVALID_STATE -> if (command is LocalCommand.SkipOccurrence) EditResult.IN_PAST else EditResult.CONFLICT
-        Reason.INVALID_PLAN -> if (command is LocalCommand.UpsertAlarm) withoutDates(command.spec, nowUtcMs) else EditResult.INVALID
+        Reason.INVALID_PLAN -> if (command is LocalCommand.UpsertAlarm) withoutDates(command.spec) else EditResult.INVALID
         else -> EditResult.FAILED
     }
 
-    /** The engine refuses a plan without future dates. A future one-shot is refused only when its date has started. */
-    private fun withoutDates(spec: AlarmSpec, nowUtcMs: Long): EditResult {
-        val date = spec.oneShotDate ?: return EditResult.INVALID
-        return if (AlarmCalendar.baseUtcMs(spec, date) > nowUtcMs) EditResult.ALREADY_RANG else EditResult.IN_PAST
-    }
+    /** The engine refuses a plan without future dates. */
+    private fun withoutDates(spec: AlarmSpec): EditResult =
+        if (spec.oneShotDate == null) EditResult.INVALID else EditResult.IN_PAST
 
     private fun save(edit: AlarmEdit.Save, state: State, zone: ZoneId, newId: () -> String): PreparedEdit {
         val label = edit.label.trim()

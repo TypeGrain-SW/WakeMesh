@@ -74,5 +74,5 @@ private fun AlarmListPreview() = WakeMeshTheme {
 private fun EditorPreview() = WakeMeshTheme {
     val snapshot = sampleSnapshot()
     val ui = ScheduleUi.Editing(snapshot.alarms.first().draft, snapshot, emptySet(), false, null, null)
-    Surface { AlarmEditorScreen(ui, previewTick(), EditorActions({}, {}, {}, {}, {}, {}, {}, {})) }
+    Surface { AlarmEditorScreen(ui, previewTick(), EditorActions({}, {}, {}, {}, {}, {}, {})) }
 }

@@ -73,13 +73,13 @@ class ReviewRegressionTest {
     }
 
     @Test
-    fun `a one-shot alarm that has rung cannot be moved later the same day`() {
+    fun `a one-shot alarm that has rung cannot be moved to a time that is over`() {
         val phone = node(P)
         phone.plan(oneShot(42, "2026-12-31", "07:00"))
         phone.runTo(sevenToday)
         phone.apply(Input.LocalStop(local("stop"), today))
         phone.runTo(at("2026-12-31T07:30:00"))
-        assertEquals(ResultCode.REJECTED, phone.plan(oneShot(43, "2026-12-31", "09:00")).code)
+        assertEquals(Reason.INVALID_PLAN, phone.plan(oneShot(43, "2026-12-31", "07:20")).reason)
     }
 
     @Test
@@ -90,12 +90,12 @@ class ReviewRegressionTest {
         phone.plan()
         phone.runTo(sevenToday)
         phone.apply(Input.LocalStop(local("stop"), today))
-        phone.plan(workAlarm(43, time = "09:00").let { it.copy(targets = it.targets + AlarmTarget(kitchen)) })
+        phone.plan(workAlarm(43).let { it.copy(targets = it.targets + AlarmTarget(kitchen)) })
         val upsert = phone.lastUpsert()
         val added = node(kitchen, "2026-12-31T07:01:00", household)
         added.plan(upsert.spec, upsert.stamps)
         added.runTo(at("2027-01-03T10:00:00"))
-        assertEquals(listOf(occ("2027-01-03") to at("2027-01-03T09:00:00")), added.rings)
+        assertEquals(listOf(occ("2027-01-03") to at("2027-01-03T07:00:00")), added.rings)
     }
 
     @Test
@@ -423,7 +423,7 @@ class ReviewRegressionTest {
         phone.plan()
         phone.runTo(at("2026-12-31T07:01:00"))
         phone.apply(Input.LocalStop(local("stop"), today))
-        phone.plan(workAlarm(43, time = "09:00").let { it.copy(targets = it.targets + AlarmTarget(kitchen)) })
+        phone.plan(workAlarm(43).let { it.copy(targets = it.targets + AlarmTarget(kitchen)) })
         val upsert = phone.lastUpsert()
         val added = node(kitchen, "2026-12-31T07:00:50", household)
         added.plan(upsert.spec, upsert.stamps, sentUtcMs = phone.clock.utcMs)

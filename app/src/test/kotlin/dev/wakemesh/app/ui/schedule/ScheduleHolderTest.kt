@@ -146,17 +146,14 @@ class ScheduleHolderTest {
     }
 
     @Test
-    fun `an alarm that has already rung can be saved as a new one`() {
+    fun `a refused time keeps the draft of the same alarm`() {
         editValidDraft()
         holder.save()
-        session.answer.complete(EditResult.ALREADY_RANG)
-        await<ScheduleUi.Editing> { it.saveError == EditResult.ALREADY_RANG }
+        session.answer.complete(EditResult.IN_PAST)
 
-        holder.saveAsNew()
-        val copy = session.saved.last()
-        assertEquals(null, copy.alarmId)
-        assertEquals(null, copy.baseRevision)
-        assertEquals("Secret", copy.label)
+        val refused = await<ScheduleUi.Editing> { it.saveError == EditResult.IN_PAST }
+        assertEquals("alarm-1", refused.draft.alarmId)
+        assertEquals("Secret", refused.draft.label)
     }
 
     @Test

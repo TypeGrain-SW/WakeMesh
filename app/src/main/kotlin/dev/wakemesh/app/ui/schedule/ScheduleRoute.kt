@@ -76,10 +76,6 @@ private fun editorActions(holder: ScheduleHolder, host: ScheduleHost, ui: Schedu
             saving()
             holder.save()
         },
-        onSaveAsNew = {
-            saving()
-            holder.saveAsNew()
-        },
         onDelete = holder::askToDelete,
         onDeleteConfirmed = holder::delete,
         onClose = holder::close,

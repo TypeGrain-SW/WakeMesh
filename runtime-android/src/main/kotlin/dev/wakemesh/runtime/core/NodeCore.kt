@@ -179,7 +179,7 @@ class NodeCore(
         if (admission !is Admission.Submit) return EditResult.SESSION_ENDED
         return try {
             val reply = reduce(runtime, admission.input, WakeSource.SYSTEM, mustPersist = true)
-            AlarmEdits.result(command, reply, parts.now().utcMs)
+            AlarmEdits.result(command, reply)
         } catch (_: StorageException) {
             publish(runtime)
             EditResult.FAILED

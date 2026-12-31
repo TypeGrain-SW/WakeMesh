@@ -54,6 +54,8 @@ internal class Reduction(var state: State, val now: TimeSample) {
         emitted.add(effect.id)
     }
 
+    fun isEmitted(effect: Effect): Boolean = effect.id in emitted
+
     /** Removes superseded effects so that a replay cannot run them. */
     fun drop(predicate: (Effect) -> Boolean) {
         if (state.pendingEffects.values.none(predicate)) return

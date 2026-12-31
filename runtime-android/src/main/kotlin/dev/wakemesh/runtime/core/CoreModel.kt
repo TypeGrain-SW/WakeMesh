@@ -83,9 +83,6 @@ enum class EditResult {
     /** The alarm has changed since the edited revision. */
     CONFLICT,
 
-    /** The one-shot has already rung on this date. A later time needs a new alarm. */
-    ALREADY_RANG,
-
     /** The date and time are over. */
     IN_PAST,
     SKIP_LIMIT,

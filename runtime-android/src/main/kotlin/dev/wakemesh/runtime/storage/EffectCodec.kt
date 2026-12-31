@@ -12,7 +12,7 @@ import dev.wakemesh.domain.model.TriggerKey
 
 /** Payloads of the effect journal and of the Outbox. Versioned in the same way as [StateCodec]. */
 internal object EffectCodec {
-    const val VERSION = 1
+    const val VERSION = StateCodec.VERSION
 
     fun kindOf(effect: Effect): String = when (effect) {
         is Effect.ArmTimer -> "ARM_TIMER"
@@ -57,7 +57,7 @@ internal object EffectCodec {
         }
     }
 
-    fun decodeEffect(bytes: ByteArray): Effect = decode(bytes) {
+    fun decodeEffect(bytes: ByteArray): Effect = decodeVersioned(bytes) { format ->
         val kind = text()
         val id = EffectId(text())
         val version = EffectVersion(long(), int(), long())
@@ -66,7 +66,7 @@ internal object EffectCodec {
             "CANCEL_TIMER" -> Effect.CancelTimer(id, version, triggerKey())
             "START_AUDIO" -> Effect.StartAudio(id, version, occurrenceId(), text(), long())
             "STOP_AUDIO" -> Effect.StopAudio(id, version, occurrenceId())
-            "BROADCAST" -> Effect.Broadcast(id, version, MessageId(text()), list(::deviceId).toSet(), outbound())
+            "BROADCAST" -> Effect.Broadcast(id, version, MessageId(text()), list(::deviceId).toSet(), outbound(format))
             "NOTIFY" -> Effect.Notify(id, version, enum(), AlarmId(text()), optional(::occurrenceId))
             "REQUEST_SNAPSHOT" -> Effect.RequestSnapshot(id, version, deviceId())
             else -> throw CorruptDataException("Unknown effect kind")
@@ -75,12 +75,7 @@ internal object EffectCodec {
 
     fun encode(message: Outbound) = encodePayload(VERSION) { outbound(message) }
 
-    fun decodeOutbound(bytes: ByteArray): Outbound = decode(bytes) { outbound() }
-
-    private fun <T> decode(bytes: ByteArray, read: FieldReader.() -> T): T = decodePayload(bytes) { version ->
-        if (version != VERSION) unsupportedVersion(version)
-        read()
-    }
+    fun decodeOutbound(bytes: ByteArray): Outbound = decodeVersioned(bytes) { format -> outbound(format) }
 }
 
 private fun FieldWriter.triggerKey(key: TriggerKey) {
@@ -149,8 +144,8 @@ private fun FieldWriter.outbound(message: Outbound) = when (message) {
     }
 }
 
-private fun FieldReader.outbound(): Outbound = when (text()) {
-    "UPSERT" -> Outbound.Upsert(spec(), list { OccurrenceStamp(date(), long(), bool(), optional(::long)) })
+private fun FieldReader.outbound(format: Int): Outbound = when (text()) {
+    "UPSERT" -> Outbound.Upsert(spec(format), list { OccurrenceStamp(date(), long(), bool(), optional(::long)) })
     "DELETE" -> Outbound.Delete(AlarmId(text()), long())
     "SKIP" -> Outbound.Skip(occurrenceId(), long(), bool())
     "STOP" -> Outbound.Stop(occurrenceId(), long(), int())

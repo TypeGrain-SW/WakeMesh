@@ -139,12 +139,6 @@ class ScheduleHolder(
         run(current) { it.save(current.draft.normalized()) }
     }
 
-    /** A one-shot that has already rung cannot move to a later time, but the same values may become a new alarm. */
-    fun saveAsNew() {
-        updateEditor { if (it.isSaving) it else it.copy(draft = it.draft.copy(alarmId = null, baseRevision = null)) }
-        save()
-    }
-
     fun delete() {
         val current = currentEditor() ?: return
         val alarmId = current.draft.alarmId ?: return

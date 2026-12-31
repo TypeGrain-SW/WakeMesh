@@ -26,11 +26,14 @@ import java.time.ZoneId
 internal data class NodeHeader(val household: Household, val presence: PresenceState, val bootId: String?)
 
 /**
- * Payloads of the state tables. Version 1 is frozen by a golden test: change a format only by adding
- * a new version and keeping the old reader.
+ * Payloads of the state tables. Every version is frozen by a golden test: change a format only by adding
+ * a new version and keeping the old reader. A row of an older version stays readable and is written in the
+ * current one with its next change.
+ *
+ * Version 2 adds [AlarmSpec.movedRevision], [Occurrence.movedRevision] and [Dismissal.planRevision].
  */
 internal object StateCodec {
-    const val VERSION = 1
+    const val VERSION = 2
 
     fun encode(value: NodeHeader) = encodePayload(VERSION) {
         with(value.household) {
@@ -47,7 +50,7 @@ internal object StateCodec {
         optional(value.bootId, ::text)
     }
 
-    fun decodeHeader(bytes: ByteArray): NodeHeader = decode(bytes) {
+    fun decodeHeader(bytes: ByteArray): NodeHeader = decodeVersioned(bytes) {
         val household = Household(
             ownerId = deviceId(),
             membershipEpoch = long(),
@@ -78,12 +81,12 @@ internal object StateCodec {
         long(value.lastGeneration)
     }
 
-    fun decodeAlarm(bytes: ByteArray): AlarmRecord = decode(bytes) {
+    fun decodeAlarm(bytes: ByteArray): AlarmRecord = decodeVersioned(bytes) { version ->
         AlarmRecord(
             alarmId = AlarmId(text()),
             writerId = deviceId(),
             revision = long(),
-            spec = optional(::spec),
+            spec = optional { spec(version) },
             stamps = list { date() to long() }.toMap(),
             skips = list { date() to SkipMark(long(), bool()) }.toMap(),
             effectiveFromUtcMs = long(),
@@ -109,6 +112,7 @@ internal object StateCodec {
         optional(value.dismissal) {
             text(it.senderId.value)
             text(it.messageId.value)
+            long(it.planRevision)
         }
         optional(value.delivery) { delivery ->
             text(delivery.messageId.value)
@@ -116,12 +120,15 @@ internal object StateCodec {
         }
         optional(value.closedUtcMs, ::long)
         optional(value.snoozedAt, ::time)
+        long(value.movedRevision)
     }
 
-    fun decodeOccurrence(bytes: ByteArray): Occurrence = decode(bytes) {
+    fun decodeOccurrence(bytes: ByteArray): Occurrence = decodeVersioned(bytes) { version ->
+        val id = occurrenceId()
+        val planRevision = long()
         Occurrence(
-            id = occurrenceId(),
-            planRevision = long(),
+            id = id,
+            planRevision = planRevision,
             baseUtcMs = long(),
             firstBaseUtcMs = long(),
             snoozeSec = int(),
@@ -132,17 +139,24 @@ internal object StateCodec {
             snooze = optional(::snooze),
             ringing = optional { Ringing(time()) },
             armFailure = optional { enum() },
-            dismissal = optional { Dismissal(deviceId(), MessageId(text())) },
+            dismissal = optional {
+                Dismissal(deviceId(), MessageId(text()), if (version >= MOVED_DATES) long() else planRevision)
+            },
             delivery = optional { Delivery(MessageId(text()), list(::deviceId).toSet()) },
             closedUtcMs = optional(::long),
             snoozedAt = optional(::time),
+            movedRevision = if (version >= MOVED_DATES) long() else 0,
         )
     }
+}
 
-    private fun <T> decode(bytes: ByteArray, read: FieldReader.() -> T): T = decodePayload(bytes) { version ->
-        if (version != VERSION) unsupportedVersion(version)
-        read()
-    }
+/** First version with the revision of the last move to a later time. */
+private const val MOVED_DATES = 2
+
+/** For [StateCodec] and [EffectCodec], which share the format of the schedule and therefore the version. */
+internal fun <T> decodeVersioned(bytes: ByteArray, read: FieldReader.(version: Int) -> T): T = decodePayload(bytes) { version ->
+    if (version !in 1..StateCodec.VERSION) unsupportedVersion(version)
+    read(version)
 }
 
 internal fun FieldWriter.occurrenceId(id: OccurrenceId) {
@@ -197,9 +211,10 @@ internal fun FieldWriter.spec(value: AlarmSpec) {
     enum(value.unknownPolicy)
     int(value.snoozeSec)
     optional(value.privateLabel, ::text)
+    long(value.movedRevision)
 }
 
-internal fun FieldReader.spec() = AlarmSpec(
+internal fun FieldReader.spec(version: Int) = AlarmSpec(
     alarmId = AlarmId(text()),
     revision = long(),
     writerId = deviceId(),
@@ -212,6 +227,7 @@ internal fun FieldReader.spec() = AlarmSpec(
     unknownPolicy = enum(),
     snoozeSec = int(),
     privateLabel = optional(::text),
+    movedRevision = if (version >= MOVED_DATES) long() else 0,
 )
 
 private fun FieldWriter.targetPlan(value: TargetPlan) {

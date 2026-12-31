@@ -350,7 +350,7 @@ class NodeCoreTest {
     }
 
     @Test
-    fun `a one-shot that has rung today cannot be moved to a later time`() = onDevice {
+    fun `a one-shot that has rung today is saved with a later time and rings again`() = onDevice {
         val today = LocalDate.parse("2027-01-04")
         val once = daily(it).copy(weekdays = emptySet(), oneShotDate = today)
         assertEquals(EditResult.SAVED, it.save(once))
@@ -359,10 +359,38 @@ class NodeCoreTest {
         it.press(PublicAction.STOP)
 
         val later = once.copy(alarmId = id, baseRevision = 1, time = LocalTime.of(9, 0))
-        assertEquals(EditResult.ALREADY_RANG, it.save(later))
         assertEquals(EditResult.IN_PAST, it.save(later.copy(time = LocalTime.of(6, 30))))
-        assertEquals(EditResult.SAVED, it.save(later.copy(alarmId = null, baseRevision = 0)))
-        assertEquals(at("2027-01-04T09:00"), it.alarms.timers.values.min())
+        assertEquals(EditResult.SAVED, it.save(later))
+        assertEquals(at("2027-01-04T09:00"), it.alarms.timers.values.single())
+        assertEquals(at("2027-01-04T09:00"), it.nextTimer)
+
+        it.restartProcess()
+        it.advanceTo("2027-01-04T09:00")
+        assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
+        assertEquals(PublicActionResult.APPLIED, it.press(PublicAction.STOP))
+        val renamed = later.copy(baseRevision = 2, label = "Other name")
+        assertEquals(EditResult.IN_PAST, it.save(renamed))
+        assertTrue(it.playing.isEmpty() && it.alarms.timers.isEmpty())
+    }
+
+    @Test
+    fun `a stop before the unlock ends the moved ring too`() = onDevice {
+        val today = LocalDate.parse("2027-01-04")
+        it.save(daily(it).copy(weekdays = emptySet(), oneShotDate = today))
+        val id = it.onlyAlarm().alarmId.value
+        it.advanceTo("2027-01-04T07:00")
+        it.press(PublicAction.STOP)
+        it.save(daily(it, "09:00", id, base = 1).copy(weekdays = emptySet(), oneShotDate = today))
+
+        it.boot()
+        it.advanceTo("2027-01-04T09:00")
+        assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
+        it.press(PublicAction.STOP)
+        it.unlocked = true
+        it.core.onUserUnlocked()
+        assertEquals(Phase.DISMISSED, it.phase(it.occurrence("2027-01-04")))
+        it.advanceTo("2027-01-04T10:00")
+        assertTrue(it.playing.isEmpty())
     }
 
     @Test

@@ -58,8 +58,14 @@ data class SnoozeVector(
 /** Start of the current local sound; the limit is measured monotonically within [started].bootId. */
 data class Ringing(val started: TimeSample)
 
-/** Who stopped the occurrence. */
-data class Dismissal(val senderId: DeviceId, val messageId: MessageId)
+/**
+ * Who stopped the occurrence. [planRevision] tells which time was stopped: a plan that later moved the date to
+ * a later time is not covered. The smallest of concurrent Stops is kept, the newest revision first.
+ */
+data class Dismissal(val senderId: DeviceId, val messageId: MessageId, val planRevision: Long) : Comparable<Dismissal> {
+    override fun compareTo(other: Dismissal): Int =
+        compareValuesBy(this, other, { -it.planRevision }, { it.senderId.value }, { it.messageId.value })
+}
 
 /** Last local Stop or Snooze. [unconfirmed] nodes may still ring by the old plan (R4). */
 data class Delivery(val messageId: MessageId, val unconfirmed: Set<DeviceId>)
@@ -67,7 +73,8 @@ data class Delivery(val messageId: MessageId, val unconfirmed: Set<DeviceId>)
 /**
  * One occurrence as this node sees it.
  *
- * @property firstBaseUtcMs earliest base time known for this date over all plan revisions.
+ * @property movedRevision [AlarmSpec.movedRevision] of the plan: actions of older revisions are about another ring.
+ * @property firstBaseUtcMs earliest base time known for this date since [movedRevision].
  * @property tzMismatch the author's UTC label differs from local tzdata.
  * @property generation grows with every change of the local plan; effects carry the expected value.
  */
@@ -89,6 +96,7 @@ data class Occurrence(
     val closedUtcMs: Long? = null,
     /** When this node accepted the current snooze; measures it across wall clock changes. */
     val snoozedAt: TimeSample? = null,
+    val movedRevision: Long = 0,
 ) {
     init {
         require((phase == Phase.RINGING) == (ringing != null)) { "ringing is set only in RINGING" }
