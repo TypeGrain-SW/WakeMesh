@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Process
 import dev.wakemesh.app.DebugPlayback
 import dev.wakemesh.app.WakeMeshApp
+import dev.wakemesh.runtime.audio.PlaybackOutput
 import dev.wakemesh.runtime.audio.PlaybackPhase
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.CoreProcess
@@ -47,8 +48,8 @@ class DebugCommandReceiver : BroadcastReceiver() {
                     }
                     STATE -> state(context, process)
                     NOTICE, NOTICE_OFF -> notice(context, intent.action == NOTICE)
-                    SILENT, AUDIBLE -> {
-                        DebugPlayback.setAudible(context, intent.action == AUDIBLE)
+                    in OUTPUTS -> {
+                        DebugPlayback.set(context, OUTPUTS.getValue(intent.action.orEmpty()))
                         mustRestart = true
                         state(context, process)
                     }
@@ -81,7 +82,11 @@ class DebugCommandReceiver : BroadcastReceiver() {
     private suspend fun state(context: Context, process: CoreProcess): String {
         process.core.refresh()
         val shown = process.core.publicState.value?.station
-        val sound = if (DebugPlayback.isAudible(context)) "AUDIBLE" else "SILENT"
+        val sound = when (DebugPlayback.output(context)) {
+            PlaybackOutput.AUDIBLE -> "AUDIBLE"
+            PlaybackOutput.SILENT_RAMP -> "RAMP"
+            PlaybackOutput.SILENT_TEST -> "SILENT"
+        }
         // A requested or failed player is not a sound, so it is counted apart.
         val (playing, other) = process.audio.state.value.phases.values.partition { it == PlaybackPhase.PLAYING }
         return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound playing=${playing.size} other=${other.size}"
@@ -153,8 +158,11 @@ class DebugCommandReceiver : BroadcastReceiver() {
         const val NOTICE = "$PREFIX.NOTICE"
         const val NOTICE_OFF = "$PREFIX.NOTICE_OFF"
         const val NOTICE_CHANNEL = "debug"
-        const val SILENT = "$PREFIX.SILENT"
-        const val AUDIBLE = "$PREFIX.AUDIBLE"
+        val OUTPUTS = mapOf(
+            "$PREFIX.SILENT" to PlaybackOutput.SILENT_TEST,
+            "$PREFIX.RAMP" to PlaybackOutput.SILENT_RAMP,
+            "$PREFIX.AUDIBLE" to PlaybackOutput.AUDIBLE,
+        )
         const val LIMIT_MS = 8_000L
         const val LEAD = "lead_sec"
         const val MIN_LEAD_SEC = 15L

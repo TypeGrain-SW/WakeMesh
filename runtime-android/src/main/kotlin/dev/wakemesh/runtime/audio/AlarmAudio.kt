@@ -73,5 +73,12 @@ data class PlaybackState(
     val usesFallbackTone: Boolean = false,
 )
 
-/** SILENT_TEST sets the gain of our own player to zero and leaves the volume of the device alone. */
-enum class PlaybackOutput(val gain: Float) { AUDIBLE(1f), SILENT_TEST(0f) }
+/**
+ * SILENT_TEST and SILENT_RAMP set the gain of our own player to zero. The first also leaves the volume of the device
+ * and the audio focus alone, the second uses both like a real ring: the system may refuse them in the background.
+ */
+enum class PlaybackOutput(val gain: Float, val controlsDevice: Boolean) {
+    AUDIBLE(1f, true),
+    SILENT_TEST(0f, false),
+    SILENT_RAMP(0f, true),
+}
