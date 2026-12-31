@@ -9,8 +9,10 @@ import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.ClientHub
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ForeignCallerException
+import dev.wakemesh.runtime.core.PairingCommand
 import dev.wakemesh.runtime.core.PrivateEvents
 import dev.wakemesh.runtime.core.PrivateView
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.storage.StorageException
@@ -41,6 +43,9 @@ class CoreBinder(private val hub: ClientHub) : ICore.Stub() {
         val events = object : PrivateEvents {
             override fun onSchedule(sessionId: String, view: PrivateView) =
                 closer.closeOnFailure { callback.onSchedule(sessionId, view.toParcel()) }
+
+            override fun onPairing(sessionId: String, state: PairingState) =
+                closer.closeOnFailure { callback.onPairing(sessionId, state.toParcel()) }
 
             override fun onSessionEnded(reason: EndReason) = closer.closeOnFailure { callback.onSessionEnded(reason.name) }
         }
@@ -86,7 +91,7 @@ private class PublicChannel(private val client: ClientHub.PublicClient) : IPubli
 }
 
 private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPrivateChannel.Stub() {
-    override fun beginAuth(): String? = client.beginAuth(Binder.getCallingUid())
+    override fun beginAuth(manages: Boolean): String? = client.beginAuth(Binder.getCallingUid(), manages)
 
     override fun finishAuth(requestId: String?, method: String?): String? {
         val known = AuthMethod.entries.find { it.name == method }
@@ -116,6 +121,46 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
             null
         }
         return edit(sessionId, if (alarmId == null || day == null) null else AlarmEdit.Skip(alarmId, day, skip))
+    }
+
+    override fun pairInvite(sessionId: String?, withCode: Boolean): Boolean =
+        pair(sessionId, PairingCommand.Invite(withCode))
+
+    override fun pairByCode(sessionId: String?, code: String?, role: String?, rights: Array<String?>?): Boolean {
+        val command = PairingCommand.JoinByCode(
+            code = code ?: return false,
+            role = stationRole(role) ?: return false,
+            rights = memberRights(rights) ?: return false,
+        )
+        return pair(sessionId, command)
+    }
+
+    override fun pairByAddress(
+        sessionId: String?,
+        address: String?,
+        port: Int,
+        role: String?,
+        rights: Array<String?>?,
+    ): Boolean {
+        val command = PairingCommand.JoinByAddress(
+            address = address ?: return false,
+            port = port,
+            role = stationRole(role) ?: return false,
+            rights = memberRights(rights) ?: return false,
+        )
+        return pair(sessionId, command)
+    }
+
+    override fun pairConfirm(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Confirm)
+
+    override fun pairDecline(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Decline)
+
+    override fun pairCancel(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Cancel)
+
+    private fun pair(sessionId: String?, command: PairingCommand): Boolean {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return false
+        return blocking(false) { client.pair(uid, sessionId, command) }
     }
 
     private fun edit(sessionId: String?, edit: AlarmEdit?): String {

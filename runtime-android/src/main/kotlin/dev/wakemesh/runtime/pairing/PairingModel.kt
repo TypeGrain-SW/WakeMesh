@@ -10,6 +10,7 @@ import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.security.NodeKeys
 import java.net.InetAddress
+import java.net.Socket
 
 /** What the pairing screen shows. */
 sealed interface PairingState {
@@ -52,6 +53,9 @@ sealed interface PairingState {
 }
 
 enum class PairingProblem {
+    /** The owner has not allowed the application to use the local network. */
+    NO_PERMISSION,
+
     /** No address in a local network. */
     NO_NETWORK,
 
@@ -108,7 +112,17 @@ interface PairingHost {
      */
     fun keys(mayReplace: Boolean): NodeKeys
 
-    /** Address in the local network, or null. */
+    /** Whether the system lets the application use the local network. */
+    val mayUseNetwork: Boolean
+
+    /**
+     * Makes [socket] use the local network that leads to [target]. Blocks.
+     *
+     * @throws java.io.IOException
+     */
+    fun bindToLocalNetwork(socket: Socket, target: InetAddress)
+
+    /** Address in the local network, or null. Blocks. */
     fun localAddress(): InetAddress?
 
     fun monotonicMs(): Long

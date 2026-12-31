@@ -13,6 +13,9 @@ import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
 import dev.wakemesh.runtime.scheduling.FakeAlarms
 import dev.wakemesh.runtime.scheduling.FakeAudio
 import dev.wakemesh.runtime.scheduling.FakeOutbox
+import dev.wakemesh.runtime.pairing.LoopbackHost
+import dev.wakemesh.runtime.pairing.PairingManager
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
@@ -29,6 +32,7 @@ import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -134,6 +138,7 @@ class CoreDevice(
                 facts = { facts },
                 storageNotice = { storageNotices += it },
             ),
+            createPairing = { PairingManager(LoopbackHost(it, clock = { test.testScheduler.currentTime }), process, UnconfinedTestDispatcher(test.testScheduler)) },
         )
     }
 
@@ -186,21 +191,28 @@ class CoreDevice(
 }
 
 /** Private screen: confirmed session and everything it has received. */
-class PrivateUi(private val device: CoreDevice, private val uid: Int = OWN_UID) : PrivateEvents {
+class PrivateUi(private val device: CoreDevice, private val uid: Int = OWN_UID, private val manages: Boolean = false) : PrivateEvents {
     val views = mutableListOf<PrivateView>()
+    val pairing = CopyOnWriteArrayList<PairingState>()
     val ended = mutableListOf<EndReason>()
     val client = device.hub.openPrivate(uid, this)
     val sessionId: String = signIn()
 
     fun signIn(): String {
-        val request = checkNotNull(client.beginAuth(uid))
+        val request = checkNotNull(client.beginAuth(uid, manages))
         return checkNotNull(client.finishAuth(uid, request, AuthMethod.DEVICE_CREDENTIAL))
     }
+
+    suspend fun pair(command: PairingCommand) = client.pair(uid, sessionId, command)
 
     suspend fun edit(edit: AlarmEdit) = client.edit(uid, sessionId, edit)
 
     override fun onSchedule(sessionId: String, view: PrivateView) {
         views += view
+    }
+
+    override fun onPairing(sessionId: String, state: PairingState) {
+        pairing += state
     }
 
     override fun onSessionEnded(reason: EndReason) {

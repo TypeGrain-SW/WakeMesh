@@ -74,7 +74,7 @@ class CoreBinderTest {
     }
 
     private fun IPrivateChannel.signIn(): String =
-        checkNotNull(finishAuth(checkNotNull(beginAuth()), "DEVICE_CREDENTIAL"))
+        checkNotNull(finishAuth(checkNotNull(beginAuth(false)), "DEVICE_CREDENTIAL"))
 
     @Test
     fun `the caller is taken from Binder and a foreign one is refused`() = onDevice(ownUid = 10_123) { _, binder ->
@@ -123,8 +123,8 @@ class CoreBinderTest {
         assertEquals("INVALID", private.save(session, null))
         assertEquals("INVALID", private.skip(session, "alarm", "tomorrow", true))
         assertNull(private.finishAuth("unknown", "DEVICE_CREDENTIAL"))
-        assertNull(private.finishAuth(checkNotNull(private.beginAuth()), "TRUST_ME"))
-        assertNull(private.finishAuth(checkNotNull(private.beginAuth()), "BIOMETRIC_WEAK"))
+        assertNull(private.finishAuth(checkNotNull(private.beginAuth(false)), "TRUST_ME"))
+        assertNull(private.finishAuth(checkNotNull(private.beginAuth(false)), "BIOMETRIC_WEAK"))
     }
 
     @Test

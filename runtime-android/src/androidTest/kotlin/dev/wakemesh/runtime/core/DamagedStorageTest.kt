@@ -12,6 +12,7 @@ import dev.wakemesh.runtime.audio.SoundRequest
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.AlarmClockPort
 import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.SecureTokenSource
@@ -106,6 +107,7 @@ class DamagedStorageTest {
                 zone = ZoneId::systemDefault,
                 facts = { PlatformFacts(exactAlarms = allowed) },
             ),
+            createPairing = { error("not a part of this test") },
         )
     }
 
@@ -117,6 +119,8 @@ class DamagedStorageTest {
                 override fun onSchedule(sessionId: String, view: PrivateView) {
                     first.complete(view)
                 }
+
+                override fun onPairing(sessionId: String, state: PairingState) = Unit
 
                 override fun onSessionEnded(reason: EndReason) = Unit
             },

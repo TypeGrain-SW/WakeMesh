@@ -1,7 +1,5 @@
 package dev.wakemesh.runtime.pairing
 
-import com.google.protobuf.ByteString
-import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.TlsIdentity
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
@@ -11,13 +9,10 @@ import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.core.NodeGroup
-import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.StorageException
 import java.net.InetAddress
-import java.security.KeyPairGenerator
-import java.security.Signature
-import java.security.spec.ECGenParameterSpec
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -54,17 +49,12 @@ class PairingManagerTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private inner class Node(tls: TlsIdentity, io: CoroutineDispatcher = Dispatchers.IO) : PairingHost {
-        private val sign = KeyPairGenerator.getInstance("EC")
-            .apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-        private val keys = NodeKeys(
-            tls = tls,
-            signKey = ByteString.copyFrom(sign.public.encoded),
-            signer = { message -> beforeSigning(); Signature.getInstance("SHA256withECDSA").run { initSign(sign.private); update(message); sign() } },
-            hpke = HpkeKeys.generate(),
-        )
+        private val keys = testKeys(tls) { beforeSigning() }
         override val model = "SM-X130"
         @Volatile
         var node = NodeGroup(UUID.randomUUID().toString(), 1, null)
+        @Volatile
+        var isAllowed = true
         @Volatile
         var isDiskFull = false
         @Volatile
@@ -82,7 +72,9 @@ class PairingManagerTest {
         }
 
         override fun keys(mayReplace: Boolean) = keys
+        override val mayUseNetwork get() = isAllowed
         override fun localAddress() = address
+        override fun bindToLocalNetwork(socket: Socket, target: InetAddress) = Unit
         override fun monotonicMs() = clock.get()
         override fun utcMs() = clock.get()
         override fun newId() = UUID.randomUUID().toString()
@@ -296,6 +288,14 @@ class PairingManagerTest {
         station.manager.invite(withCode = true)
         assertEquals(PairingProblem.NO_NETWORK, station.problem())
         station.address = InetAddress.getLoopbackAddress()
+        station.isAllowed = false
+        station.manager.invite(withCode = true)
+        assertEquals(PairingProblem.NO_PERMISSION, station.problem())
+        station.isAllowed = true
+        phone.isAllowed = false
+        phone.manager.join("127.0.0.1", 80, DeviceRole.BEDROOM, emptySet())
+        assertEquals(PairingProblem.NO_PERMISSION, phone.problem())
+        phone.isAllowed = true
         pair()
         phone.manager.invite(withCode = true)
         assertEquals(PairingProblem.OWNS_GROUP, phone.problem())

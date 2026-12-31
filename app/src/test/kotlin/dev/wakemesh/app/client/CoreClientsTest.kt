@@ -79,7 +79,7 @@ private class FakeCore : ICore.Default(), CoreSource {
     override fun openPrivate(callback: IPrivateCallback): IPrivateChannel {
         privateCallback = callback
         return object : IPrivateChannel.Default() {
-            override fun beginAuth() = "request"
+            override fun beginAuth(manages: Boolean) = "request"
 
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
