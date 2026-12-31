@@ -23,6 +23,9 @@ class ToneSynthTest {
             val samples = ToneSynth.samples(steps)
             val peak = samples.maxOf { abs(it.toInt()) }
             assertTrue(peak in 28_000..32_000)
+            // Peak and volume say little: the pure tone of the first versions had both and was quiet.
+            val loud = samples.count { abs(it.toInt()) > 16_000 } * 100 / samples.size
+            assertTrue(loud >= 35, "$loud %")
             assertEquals(0, samples.first().toInt())
             assertEquals(0, samples.last().toInt())
         }
