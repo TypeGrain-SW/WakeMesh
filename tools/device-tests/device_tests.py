@@ -36,6 +36,8 @@ SHOWN_AGAIN_SEC = 12
 REOPENED_AGAIN_SEC = 40
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
+# The ring reaches the full volume in 40 s.
+RAMP_LIMIT_SEC = 55
 
 
 def find_adb() -> str:
@@ -63,6 +65,7 @@ class Device:
         self.serial = serial
         self.started = time.monotonic()
         self.failed: list[str] = []
+        self.refused: set[str] = set()
 
     def is_connected(self) -> bool:
         return self.run("get-state", timeout=10)[1].strip() == b"device"
@@ -105,12 +108,15 @@ class Device:
         before = self.state()
         if "readiness=NOTHING_PLANNED" not in before or IDLE not in before:
             sys.exit(f"Another alarm is planned or rings, finish it first: {before}")
-        if "sound=SILENT" in before:
-            return
-        self.command("SILENT")
+        if "sound=SILENT" not in before:
+            self.output("SILENT")
+        self.refused = self.refused_audio()
+
+    def output(self, name: str) -> None:
+        self.command(name)
         time.sleep(2)
-        if "sound=SILENT" not in self.state():
-            sys.exit("The silent mode is not confirmed")
+        if f"sound={name}" not in self.state():
+            sys.exit(f"The mode {name} is not confirmed")
 
     def notice(self, is_shown: bool) -> None:
         """Another notification of the app: Android groups the ring with it and may silence both."""
@@ -135,6 +141,20 @@ class Device:
             time.sleep(1)
         self.check(name, self.ring_service_is_on(), f"device time {self.clock()}")
         self.check("the player plays", self.wait_state("mode=RINGING", 5) and self.wait_state(PLAYING, 10), self.state())
+        refused = self.refused_audio() - self.refused
+        self.check("the system does not mute the ring", not refused, "; ".join(sorted(refused)))
+
+    def refused_audio(self) -> set[str]:
+        """Android 17 mutes a player in the background without an error. "Would be" only tells about later rules."""
+        lines = re.findall(r"[^\n]*AudioHardening[^\n]*" + re.escape(PACKAGE) + r"[^\n]*", self.sh("dumpsys audio"))
+        return {line.strip() for line in lines if "would be" not in line}
+
+    def alarm_volume(self) -> tuple[int, int]:
+        """The present and the largest alarm volume."""
+        found = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", self.sh("cmd media_session volume --stream 4 --get"))
+        if not found:
+            sys.exit("The alarm volume is unknown")
+        return int(found[1]), int(found[2])
 
     def clock(self) -> str:
         return self.sh("date +%T").strip()
@@ -219,6 +239,34 @@ def ring(device: Device) -> None:
     snooze_and_stop_on_keyguard(device)
 
 
+def ramp(device: Device) -> None:
+    """T18: a ring in the background raises the alarm volume to the maximum and gives it back. Nothing is heard."""
+    device.prepare()
+    before, largest = device.alarm_volume()
+    if before == largest:
+        sys.exit("The alarm volume is at the maximum already: nothing can grow")
+    device.output("RAMP")
+    try:
+        device.ring_soon(20)
+        device.key(KEY_HOME)
+        device.key(KEY_SLEEP)
+        device.expect_ring("rings")
+        started = time.monotonic()
+        levels = [device.alarm_volume()[0]]
+        while levels[-1] < largest and time.monotonic() - started < RAMP_LIMIT_SEC:
+            time.sleep(1)
+            levels.append(device.alarm_volume()[0])
+        grows = levels[-1] == largest and levels == sorted(levels)
+        device.check("the volume grows to the maximum", grows, f"{levels} in {time.monotonic() - started:.0f} s")
+        refused = device.refused_audio() - device.refused
+        device.check("the system refuses neither the volume nor the focus", not refused, "; ".join(sorted(refused)))
+        device.wait_ring_screen()
+        device.press("Stop", IDLE)
+        device.check("the volume is back", device.alarm_volume()[0] == before, device.alarm_volume())
+    finally:
+        device.output("SILENT")
+
+
 def lock(device: Device) -> None:
     """T11: the ring screen comes back to the lock screen after Home and Back. Leaves the screen locked."""
     device.prepare()
@@ -275,20 +323,17 @@ def reboot(device: Device) -> None:
 
 
 def permissions(device: Device) -> None:
-    """T07: revoked exact alarms, then Force Stop. The screen must be unlocked."""
+    """T07: exact alarms cannot be revoked, then Force Stop. The screen must be unlocked."""
     device.prepare()
     device.ring_soon(75)
     device.check("armed", device.timers() >= 1 and "readiness=READY" in device.state())
     try:
         device.sh(f"appops set {PACKAGE} SCHEDULE_EXACT_ALARM deny")
         time.sleep(3)
-        device.check("revoked: not ready", "readiness=NOT_READY" in device.state(), f"timers {device.timers()}")
-        device.open_app()
-        device.check("revoked: the clock says it", any("not ready" in text for text in device.texts()))
+        # USE_EXACT_ALARM has no switch in the settings.
+        device.check("a revocation changes nothing", device.timers() >= 1 and "readiness=READY" in device.state())
     finally:
-        device.sh(f"appops set {PACKAGE} SCHEDULE_EXACT_ALARM allow")
-    time.sleep(3)
-    device.check("allowed: armed again", device.timers() >= 1 and "readiness=READY" in device.state())
+        device.sh(f"appops set {PACKAGE} SCHEDULE_EXACT_ALARM default")
     device.sh(f"am force-stop {PACKAGE}")
     time.sleep(2)
     device.check("force stop: nothing runs", not device.pid(PACKAGE) and not device.pid(CORE), f"timers {device.timers()}")
@@ -680,7 +725,7 @@ def state(device: Device) -> None:
 def main() -> int:
     every = (
         state, ring, lock, reboot, permissions, processes, dark, unlocked, service, moved, private, foreign, rotation,
-        talkback,
+        talkback, ramp,
     )
     checks = {check.__name__: check for check in every}
     parser = argparse.ArgumentParser(description=__doc__)

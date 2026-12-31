@@ -44,8 +44,8 @@ object AlarmAudioFactory {
         return AlarmAudioController(
             queue = RingQueue(AndroidPlayerFactory(context), events, output, monotonicNow = SystemClock::elapsedRealtime),
             service = SystemPlaybackService(context),
-            focus = if (output == PlaybackOutput.AUDIBLE) SystemAlarmFocus(context) else NoFocus,
-            volume = if (output == PlaybackOutput.AUDIBLE) raised else UntouchedVolume,
+            focus = if (output.controlsDevice) SystemAlarmFocus(context) else NoFocus,
+            volume = if (output.controlsDevice) raised else UntouchedVolume,
             events = events,
             scope = scope,
             thread = Dispatchers.Main.immediate,

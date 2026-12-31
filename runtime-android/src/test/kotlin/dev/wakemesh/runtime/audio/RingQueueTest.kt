@@ -210,11 +210,13 @@ class RingQueueTest {
         queue.run(200)
         assertEquals(0.25f, players.live.single().volume)
 
-        val silent = queue(PlaybackOutput.SILENT_TEST)
-        silent.add(request(second))
-        silent.run(40_000)
-        assertEquals(0f, players.created.last().volume)
-        assertEquals(PlaybackPhase.PLAYING, silent.phaseOf(second))
+        listOf(PlaybackOutput.SILENT_TEST, PlaybackOutput.SILENT_RAMP).forEach { output ->
+            val silent = queue(output)
+            silent.add(request(second))
+            silent.run(40_000)
+            assertEquals(0f, players.created.last().volume)
+            assertEquals(PlaybackPhase.PLAYING, silent.phaseOf(second))
+        }
     }
 }
 

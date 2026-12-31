@@ -9,17 +9,19 @@ import java.io.File
  * switch is a file in device-protected storage, so that it also works before the first unlock.
  */
 internal object DebugPlayback {
-    private fun marker(context: Context) =
-        File(context.createDeviceProtectedStorageContext().filesDir, "debug-audible")
+    private fun marker(context: Context, output: PlaybackOutput) =
+        File(context.createDeviceProtectedStorageContext().filesDir, "debug-${output.name.lowercase()}")
 
-    fun isAudible(context: Context): Boolean = marker(context).exists()
+    fun output(context: Context): PlaybackOutput =
+        SWITCHED.firstOrNull { marker(context, it).exists() } ?: PlaybackOutput.SILENT_TEST
 
     /** Takes effect in the next core process. */
-    fun setAudible(context: Context, audible: Boolean) {
-        val file = marker(context)
-        if (audible) file.createNewFile() else file.delete()
+    fun set(context: Context, output: PlaybackOutput) = SWITCHED.forEach {
+        val file = marker(context, it)
+        val _ = if (it == output) file.createNewFile() else file.delete()
     }
+
+    private val SWITCHED = listOf(PlaybackOutput.SILENT_RAMP, PlaybackOutput.AUDIBLE)
 }
 
-internal fun playbackOutput(context: Context): PlaybackOutput =
-    if (DebugPlayback.isAudible(context)) PlaybackOutput.AUDIBLE else PlaybackOutput.SILENT_TEST
+internal fun playbackOutput(context: Context): PlaybackOutput = DebugPlayback.output(context)
