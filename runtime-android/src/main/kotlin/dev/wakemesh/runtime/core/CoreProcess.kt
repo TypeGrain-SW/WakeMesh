@@ -121,6 +121,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             followRing(
                 token = token,
                 hasSound = hasSound,
+                mayVanish = platform::isOtherAppInFront,
                 show = { manager.notify(ringNotification.notificationId, ringNotification.create(context)) },
                 // Does nothing while the service still shows it; the service removes it with itself.
                 hide = { manager.cancel(ringNotification.notificationId) },

@@ -16,7 +16,7 @@ CORE = PACKAGE + ":core"
 RECEIVER = f"{PACKAGE}/dev.wakemesh.app.debug.DebugCommandReceiver"
 MAIN = f"{PACKAGE}/dev.wakemesh.app.MainActivity"
 PRIVATE = f"{PACKAGE}/dev.wakemesh.app.PrivateActivity"
-KEY_HOME, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 66, 187, 223, 224
+KEY_HOME, KEY_SHIFT, KEY_ENTER, KEY_RECENTS, KEY_SLEEP, KEY_WAKE = 3, 59, 66, 187, 223, 224
 PRIVATE_TEXTS = {"Alarms", "No alarms yet", "Add alarm"}
 # The debug command rounds the time up to a whole minute.
 ROUNDING_SEC = 60
@@ -27,6 +27,8 @@ FLAG_SECURE = 0x2000
 CORE_DEATHS = 5
 # The watchdog period is 15 s, the rest is the start of the process and the polling.
 RETURN_LIMIT_SEC = 20
+# The app shows the notification again every 8 s.
+SHOWN_AGAIN_SEC = 12
 PLAYING = "playing=1 other=0"
 IDLE = "playing=0 other=0"
 
@@ -140,6 +142,11 @@ class Device:
 
     def texts(self) -> list[str]:
         return re.findall(r'(?:text|content-desc)="([^"]+)"', self.screen())
+
+    def offers(self, *words: str) -> bool:
+        """The button of the snooze also tells its length."""
+        texts = self.texts()
+        return all(any(text.startswith(word) for text in texts) for word in words)
 
     def tap(self, word: str) -> bool:
         bounds = r'[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"'
@@ -276,6 +283,61 @@ def processes(device: Device) -> None:
     device.press("Stop", IDLE)
 
 
+def unlocked(device: Device) -> None:
+    """The ring notification over the launcher stays within reach and opens Stop and Snooze. The screen must be unlocked."""
+    device.prepare()
+    device.key(KEY_WAKE)
+    device.key(KEY_HOME)
+    device.check("the screen is unlocked", not device.is_locked())
+    device.ring_soon(15)
+    device.expect_ring("rings")
+    other_in_front = not device.is_locked() and PACKAGE not in device.focus()
+    device.check("still unlocked, another app in front", other_in_front, device.focus())
+    if not device.offers("Stop", "Snooze"):
+        # One UI takes the small notification away after about 5 s, so it must come back by itself.
+        time.sleep(10)
+        # It is not in the dump of the active window, so the touches go to its place.
+        bar = re.search(r"StatusBar\}:.*?frame=\[0,0\]\[(\d+),(\d+)\]", device.sh("dumpsys window windows"), re.S)
+        device.check("the status bar is found", bar is not None)
+        end = time.monotonic() + SHOWN_AGAIN_SEC
+        while bar and "RingActivity" not in device.focus() and time.monotonic() < end:
+            device.sh(f"input tap {int(bar[1]) // 2} {int(bar[2]) * 2}")
+            time.sleep(1)
+    shown = device.offers("Stop", "Snooze")
+    device.check("Stop and Snooze by a touch on the notification", shown, device.focus())
+    if not shown:
+        device.open_app()
+    device.press("Stop", IDLE)
+    device.key(KEY_HOME)
+
+
+def service(device: Device) -> None:
+    """A refused startForeground must not lose the ring: it is repeated until the system allows it."""
+    device.prepare()
+    try:
+        device.sh(f"appops set {PACKAGE} START_FOREGROUND deny")
+        denied = "deny" in device.sh(f"appops get {PACKAGE} START_FOREGROUND")
+        device.check("the foreground service is denied", denied)
+        device.ring_soon(15)
+        # STATE may start a dead core, but here only the refusal is watched, not the wake-up.
+        device.check("the ring goes on without a sound", device.wait_state("mode=RINGING", RING_LIMIT_SEC), device.clock())
+        core = device.pid(CORE)
+        time.sleep(RETURN_LIMIT_SEC)
+        state = device.state()
+        device.check("still ringing after a repetition", "mode=RINGING" in state and "playing=0" in state, state)
+        device.check("the core has not crashed", bool(core) and device.pid(CORE) == core)
+        device.check("no foreground service", not device.ring_service_is_on())
+    finally:
+        restore = f"appops set {PACKAGE} START_FOREGROUND default"
+        if not device.run("shell", restore, timeout=20)[0]:
+            device.log("NOT RESTORED, later rings are silent. Run: adb shell", restore)
+    allowed = time.monotonic()
+    device.check("allowed: the player plays", device.wait_state(PLAYING, RETURN_LIMIT_SEC), f"{time.monotonic() - allowed:.1f} s")
+    device.check("allowed: the service is on", device.ring_service_is_on())
+    device.open_app()
+    device.press("Stop", IDLE)
+
+
 def moved(device: Device) -> None:
     """An alarm that was stopped and then moved to a later time rings again. The screen must be unlocked."""
     device.prepare()
@@ -304,6 +366,7 @@ def private(device: Device) -> None:
         device.key(KEY_ENTER)
         time.sleep(3)
 
+    device.prepare()
     device.open_app()
     device.check("asks for a confirmation", device.tap("Unlock") and not is_open(), device.focus())
     device.check("not exported", "Permission Denial" in device.sh(f"am start -n {PRIVATE} 2>&1"))
@@ -326,6 +389,19 @@ def private(device: Device) -> None:
         time.sleep(1)
     closed = "MainActivity" in device.focus()
     device.check("closes when idle", closed, f"{time.monotonic() - idle:.0f} s")
+    device.ring_soon(20)
+    device.check("asks before the ring", device.tap("Unlock") and not is_open())
+    confirm()
+    device.check("open before the ring", is_open())
+    end = time.monotonic() + RING_LIMIT_SEC
+    while not device.ring_service_is_on() and time.monotonic() < end:
+        device.key(KEY_SHIFT)
+        time.sleep(1)
+    time.sleep(2)
+    in_front = "PrivateActivity" in device.focus()
+    device.check("the ring covers the private screen", in_front and device.offers("Stop", "Snooze") and not is_open(), device.focus())
+    device.press("Stop", IDLE)
+    device.check("the private screen is back", is_open())
     device.key(KEY_HOME)
 
 
@@ -335,7 +411,7 @@ def state(device: Device) -> None:
 
 
 def main() -> int:
-    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, moved, private)}
+    checks = {check.__name__: check for check in (state, ring, reboot, permissions, processes, unlocked, service, moved, private)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=checks)
     parser.add_argument("-s", "--serial", required=True, help="adb serial of the chosen test device")

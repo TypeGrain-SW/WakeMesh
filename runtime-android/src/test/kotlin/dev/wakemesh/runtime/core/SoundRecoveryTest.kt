@@ -154,6 +154,43 @@ class SoundRecoveryTest {
     }
 
     @Test
+    fun `two rings at once both come back after the service is lost`() = onDevice {
+        it.save(daily(it, "07:01"))
+        val sound = Sound(this, it)
+        it.audio = sound.controller
+        it.advanceTo("2027-01-04T07:00")
+        sound.controller.onServiceForeground()
+        it.advanceTo("2027-01-04T07:01")
+        advanceTimeBy(1_000)
+        val both = listOf(PlaybackPhase.PLAYING, PlaybackPhase.QUEUED)
+        assertEquals(both, sound.phases)
+        val rings = it.state.occurrences.values.filter { ring -> ring.phase == Phase.RINGING }.map { ring -> ring.id }.toSet()
+        assertEquals(2, rings.size)
+
+        it.clock.advanceTo(at("2027-01-04T07:02"))
+        sound.controller.onServiceDestroyed()
+        advanceTimeBy(1_000)
+        assertTrue(sound.phases.isEmpty())
+        it.advanceTo("2027-01-04T07:02:30")
+        sound.controller.onServiceForeground()
+        advanceTimeBy(1_000)
+
+        assertEquals(both, sound.phases)
+        assertEquals(rings, sound.controller.state.value.phases.keys)
+        assertTrue(rings.all { id -> it.phase(id) == Phase.RINGING })
+        val first = checkNotNull(sound.controller.state.value.current)
+        repeat(2) { _ -> pressStop(it) }
+        advanceTimeBy(1_000)
+        assertTrue(sound.phases.isEmpty(), "$first and the other one are stopped")
+        assertTrue(rings.all { id -> it.phase(id) == Phase.DISMISSED })
+    }
+
+    private suspend fun pressStop(device: CoreDevice) {
+        val token = checkNotNull(device.public.station.ringing).token
+        device.hub.openPublic(OWN_UID) {}.act(OWN_UID, token, PublicAction.STOP)
+    }
+
+    @Test
     fun `a service refused after its start is started again`() = onDevice {
         val sound = Sound(this, it)
         it.audio = sound.controller
@@ -231,11 +268,29 @@ class SoundRecoveryTest {
     }
 
     @Test
+    fun `the ring notification is shown again while another app is in front`() = runTest(UnconfinedTestDispatcher()) {
+        val token = MutableStateFlow<String?>("ring")
+        var otherApp = true
+        val shown = mutableListOf<Long>()
+        backgroundScope.launch { followRing(token, MutableStateFlow(true), { otherApp }, { shown += currentTime }, {}) }
+        advanceTimeBy(2 * SHOW_AGAIN_MS + 1)
+        assertEquals(listOf(0, SHOW_AGAIN_MS, 2 * SHOW_AGAIN_MS), shown)
+
+        otherApp = false
+        advanceTimeBy(5 * SHOW_AGAIN_MS)
+        assertEquals(3, shown.size, "the ring screen or the lock screen has its own buttons")
+        otherApp = true
+        token.value = null
+        advanceTimeBy(5 * SHOW_AGAIN_MS)
+        assertEquals(3, shown.size, "nothing comes back after a Stop")
+    }
+
+    @Test
     fun `the ring notification stays without a sound and goes with the ring`() = runTest(UnconfinedTestDispatcher()) {
         val token = MutableStateFlow<String?>(null)
         val sound = MutableStateFlow(false)
         val calls = mutableListOf<String>()
-        backgroundScope.launch { followRing(token, sound, { calls += "show" }, { calls += "hide" }) }
+        backgroundScope.launch { followRing(token, sound, { false }, { calls += "show" }, { calls += "hide" }) }
         calls.clear()
 
         token.value = "ring"

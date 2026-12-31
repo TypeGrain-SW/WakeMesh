@@ -285,6 +285,32 @@ class NodeCoreTest {
     }
 
     @Test
+    fun `a database that returns during an emergency ring neither cuts nor doubles it`() = onDevice {
+        it.save(daily(it))
+        val uri = it.alarms.timers.minByOrNull { timer -> timer.value }!!.key
+        val ring = it.occurrence("2027-01-04")
+        it.store.unreadable = true
+        File(directory, "plan").writeBytes(byteArrayOf(1))
+        File(directory, "plan.bak").delete()
+        it.restartProcess()
+        it.clock.advanceTo(at("2027-01-04T07:00"))
+        it.fire(uri)
+        assertEquals(setOf(ring), it.playing)
+
+        it.store.unreadable = false
+        it.core.reconcilePeriodically()
+        assertEquals(setOf(ring), it.playing)
+        assertEquals(1, (it.audio as FakeAudio).starts.size)
+        assertEquals(Phase.RINGING, it.phase(ring))
+        assertEquals(PublicReadiness.READY, it.public.station.readiness)
+        assertEquals(PublicActionResult.APPLIED, it.press(PublicAction.STOP))
+        assertTrue(it.playing.isEmpty())
+
+        it.advanceTo("2027-01-05T07:00")
+        assertEquals(setOf(it.occurrence("2027-01-05")), it.playing, "the schedule goes on")
+    }
+
+    @Test
     fun `a full disk refuses edits but neither the ring nor the stop`() = onDevice {
         it.save(daily(it))
         it.memory.failWrites = true
