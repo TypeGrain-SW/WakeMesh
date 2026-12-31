@@ -2,9 +2,10 @@ package dev.wakemesh.channel
 
 import com.google.crypto.tink.KeysetHandle
 import com.google.protobuf.ByteString
+import dev.wakemesh.protocol.AckReason
 import dev.wakemesh.protocol.EncodeResult
-import dev.wakemesh.protocol.EpochCheck
-import dev.wakemesh.protocol.Freshness
+import dev.wakemesh.protocol.Kind
+import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.protocol.WireErrorCode
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -40,11 +41,10 @@ class SecureFrameTest {
 
     @Test
     fun `the recipient reads the message of a member`() {
-        val opened = assertInstanceOf(OpenResult.Opened::class.java, open(frame))
-        assertEquals(delete, opened.message.payload)
-        assertEquals(bedroom.id, opened.message.envelope.senderId)
-        assertEquals(EpochCheck.CURRENT, opened.epoch)
-        assertEquals(Freshness.FRESH, opened.freshness)
+        val accepted = assertInstanceOf(OpenResult.Accepted::class.java, open(frame))
+        assertEquals(delete, accepted.message.payload)
+        assertEquals(bedroom.id, accepted.message.envelope.senderId)
+        assertFalse(accepted.senderAhead)
     }
 
     @Test
@@ -86,6 +86,14 @@ class SecureFrameTest {
         repeat(20_000) {
             val size = random.nextInt(frame.size)
             refusal(open(frame.copyOf(size) + random.nextBytes(random.nextInt(1, 200))))
+        }
+        // A member may sign anything, so decryption and decoding must survive it too.
+        val header = FrameHeader(GROUP, bedroom.id, office.id, 2)
+        repeat(1_000) {
+            val sealed = random.nextBytes(random.nextInt(SecureFrame.HPKE_OVERHEAD_BYTES + 1, 400))
+            val signed = writeFrame(header, bedroom.signer.sign(header.context() + sealed), sealed)
+            assertEquals(FrameRefusal.DECRYPTION, refusal(open(signed)).refusal)
+            assertEquals(FrameRefusal.CONTENT, refusal(open(forged(plaintext = random.nextBytes(random.nextInt(1, 200))))).refusal)
         }
     }
 
@@ -149,19 +157,41 @@ class SecureFrameTest {
         )
     }
 
+    private fun refused(reason: AckReason) =
+        OpenResult.Refused(bedroom.id, envelope().messageId, Kind.ALARM_DELETE, reason)
+
     @Test
     fun `another epoch only allows the exchange of compositions`() {
         val current = composition(epoch = 3)
-        val action = assertInstanceOf(OpenResult.Opened::class.java, open(frame, members = current))
-        assertEquals(EpochCheck.WRONG_EPOCH, action.epoch)
-        val greeting = assertInstanceOf(OpenResult.Opened::class.java, open(seal(payload = hello).frame(), members = current))
-        assertEquals(EpochCheck.EXCHANGE_ONLY, greeting.epoch)
+        assertEquals(refused(AckReason.WRONG_EPOCH), open(frame, members = current))
+        val greeting = open(seal(payload = hello).frame(), members = current)
+        assertEquals(hello, assertInstanceOf(OpenResult.ExchangeOnly::class.java, greeting).message.payload)
     }
 
     @Test
-    fun `an expired message is reported as expired`() {
-        val opened = assertInstanceOf(OpenResult.Opened::class.java, open(frame, now = NOW + 60_000))
-        assertEquals(Freshness.EXPIRED, opened.freshness)
+    fun `an expired message is not handed over`() {
+        assertEquals(refused(AckReason.EXPIRED), open(frame, now = NOW + 60_000))
+        val greeting = seal(payload = hello).frame()
+        val late = assertInstanceOf(
+            OpenResult.Refused::class.java,
+            open(greeting, members = composition(epoch = 3), now = NOW + 60_000),
+        )
+        assertEquals(AckReason.EXPIRED, late.reason)
+    }
+
+    @Test
+    fun `a sender clock that is ahead only gives a warning`() {
+        assertTrue(assertInstanceOf(OpenResult.Accepted::class.java, open(frame, now = NOW - 5_001)).senderAhead)
+    }
+
+    /** ADR-003: until a member has confirmed the epoch with the new key, it only knows the previous one. */
+    @Test
+    fun `a composition with a new key arrives in a frame signed with the previous key`() {
+        val replaced = phone.member().toBuilder().setSignKey(ByteString.copyFrom(ecKeyPair().public.encoded)).build()
+        val next = composition(epoch = 3, members = listOf(replaced, bedroom.member(), office.member()))
+        val sent = seal(phone, envelope(phone.id, epoch = 3), Payload.Membership(next.message), next)
+        val message = assertInstanceOf(OpenResult.ExchangeOnly::class.java, open(sent.frame())).message
+        assertEquals(Payload.Membership(next.message), message.payload)
     }
 
     @Test
@@ -194,9 +224,9 @@ class SecureFrameTest {
         val rotated = HpkeKeys(both)
         assertEquals(next.publicKey, rotated.publicKey)
         val opener = FrameOpener(office.id, rotated, WireCodec())
-        assertInstanceOf(OpenResult.Opened::class.java, opener.open(frame, composition(), NOW))
+        assertInstanceOf(OpenResult.Accepted::class.java, opener.open(frame, composition(), NOW))
         val members = composition(members = listOf(phone.member(), bedroom.member(), office.member(next.publicKey)))
-        assertInstanceOf(OpenResult.Opened::class.java, opener.open(seal(members = members).frame(), members, NOW))
+        assertInstanceOf(OpenResult.Accepted::class.java, opener.open(seal(members = members).frame(), members, NOW))
     }
 
     @Test
@@ -223,6 +253,10 @@ class SecureFrameTest {
             val sealer = FrameSealer(bedroom.id, { throw fault }, WireCodec())
             assertEquals(SealResult.Rejected(SealRefusal.SIGNING), sealer.seal(envelope(), delete, composition()))
         }
+        for (size in listOf(0, 256)) {
+            val sealer = FrameSealer(bedroom.id, { ByteArray(size) }, WireCodec())
+            assertEquals(SealResult.Rejected(SealRefusal.SIGNING), sealer.seal(envelope(), delete, composition()))
+        }
     }
 
     @Test
@@ -240,7 +274,7 @@ class SecureFrameTest {
     @Test
     fun `keys and content are not printed`() {
         assertEquals("HpkeKeys(size=1)", office.hpke.toString())
-        assertEquals("Opened(kind=ALARM_DELETE, epoch=CURRENT, freshness=FRESH)", open(frame).toString())
+        assertEquals("Accepted(message=Decoded(kind=ALARM_DELETE, messageId=${envelope().messageId}), senderAhead=false)", open(frame).toString())
     }
 
     @Test

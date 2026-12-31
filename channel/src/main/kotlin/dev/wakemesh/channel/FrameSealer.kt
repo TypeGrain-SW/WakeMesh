@@ -59,7 +59,7 @@ class FrameSealer(private val selfId: String, private val signer: FrameSigner, p
 
     // The Android Keystore reports its own faults with the unchecked ProviderException.
     private fun sign(message: ByteArray): ByteArray? = try {
-        signer.sign(message)
+        signer.sign(message).takeIf { it.size in 1..SecureFrame.MAX_SIGNATURE_BYTES }
     } catch (_: GeneralSecurityException) {
         null
     } catch (_: ProviderException) {

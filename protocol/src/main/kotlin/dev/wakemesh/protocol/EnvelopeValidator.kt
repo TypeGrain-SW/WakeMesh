@@ -15,4 +15,9 @@ internal fun validateEnvelope(envelope: Envelope): WireError? =
         ?: checkUtcMs(envelope.sentUtcMs, "sent_utc_ms")
         ?: checkUtcMs(envelope.expiresUtcMs, "expires_utc_ms")
         ?: ensure(envelope.expiresUtcMs > envelope.sentUtcMs, "expires_utc_ms", "must be after sent_utc_ms")
+        ?: ensure(
+            envelope.expiresUtcMs - envelope.sentUtcMs <= Wm1.MAX_LIFETIME_MS,
+            "expires_utc_ms",
+            "is too long after sent_utc_ms",
+        )
         ?: ensure(envelope.kind.isNotEmpty(), "kind", "is missing")

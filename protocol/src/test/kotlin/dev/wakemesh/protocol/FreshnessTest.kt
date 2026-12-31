@@ -23,4 +23,12 @@ class FreshnessTest {
     fun `late delivery is fresh until the deadline`() {
         assertEquals(Freshness.FRESH, checkFreshness(envelope, envelope.sentUtcMs + 3_600_000))
     }
+
+    @Test
+    fun `the longest lifetime is accepted`() {
+        val sent = Samples.header.sentUtcMs
+        val header = Samples.header.copy(expiresUtcMs = sent + Wm1.MAX_LIFETIME_MS)
+        val codec = WireCodec()
+        for (payload in Samples.payloads) assertEquals(payload, codec.accepted(codec.encoded(payload, header)).payload)
+    }
 }

@@ -42,7 +42,10 @@ data class WireError(
 
 sealed interface DecodeResult {
     /** Unknown optional fields stay in [envelope] and [payload] and survive re-serialization. */
-    data class Decoded(val envelope: Envelope, val payload: Payload) : DecodeResult
+    data class Decoded(val envelope: Envelope, val payload: Payload) : DecodeResult {
+        /** The content may name an alarm, so it stays out of the logs. */
+        override fun toString(): String = "Decoded(kind=${payload.kind}, messageId=${envelope.messageId})"
+    }
 
     data class Rejected(val error: WireError) : DecodeResult
 }

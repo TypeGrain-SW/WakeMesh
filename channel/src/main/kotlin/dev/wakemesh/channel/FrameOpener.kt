@@ -1,9 +1,11 @@
 package dev.wakemesh.channel
 
 import com.google.protobuf.ByteString
+import dev.wakemesh.protocol.AckReason
 import dev.wakemesh.protocol.DecodeResult
 import dev.wakemesh.protocol.EpochCheck
 import dev.wakemesh.protocol.Freshness
+import dev.wakemesh.protocol.Kind
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.protocol.WireError
@@ -35,20 +37,22 @@ enum class FrameRefusal {
     HEADER_MISMATCH,
 }
 
+/** The sender of every result except [Rejected] without a `senderId` is proven by its signature. */
 sealed interface OpenResult {
     /**
-     * The sender is proven by its signature. The caller must still obey [epoch] and [freshness], the
-     * replay check belongs to the Inbox and the rights to the engine.
+     * Ready for the Inbox, which stops replays, and then for the engine, which checks the rights.
+     * [senderAhead] only asks for a warning about the clocks (RFC section 6).
      */
-    data class Opened(
-        val message: DecodeResult.Decoded,
-        val epoch: EpochCheck,
-        val freshness: Freshness,
-    ) : OpenResult {
-        /** The content may name an alarm, so it stays out of the logs. */
-        override fun toString(): String =
-            "Opened(kind=${message.payload.kind}, epoch=$epoch, freshness=$freshness)"
-    }
+    data class Accepted(val message: DecodeResult.Decoded, val senderAhead: Boolean) : OpenResult
+
+    /** The epochs differ. Use it to bring the compositions together and for nothing else, see [EpochCheck.EXCHANGE_ONLY]. */
+    data class ExchangeOnly(val message: DecodeResult.Decoded) : OpenResult
+
+    /**
+     * Do not apply. Answer [messageId] with [reason], and with our own MEMBERSHIP when it is
+     * [AckReason.WRONG_EPOCH].
+     */
+    data class Refused(val senderId: String, val messageId: String, val kind: Kind, val reason: AckReason) : OpenResult
 
     /**
      * Never answer this frame unless [senderId] is present: until the signature is checked anyone could
@@ -93,11 +97,21 @@ class FrameOpener(private val selfId: String, private val keys: HpkeKeys, privat
         if (!header.matches(message.envelope)) {
             return OpenResult.Rejected(FrameRefusal.HEADER_MISMATCH, sender.deviceId)
         }
-        return OpenResult.Opened(
-            message,
-            checkEpoch(message, document.epoch),
-            checkFreshness(message.envelope, nowUtcMs),
-        )
+        return judge(message, document.epoch, nowUtcMs)
+    }
+
+    private fun judge(message: DecodeResult.Decoded, currentEpoch: Long, nowUtcMs: Long): OpenResult {
+        fun refused(reason: AckReason) =
+            OpenResult.Refused(message.envelope.senderId, message.envelope.messageId, message.payload.kind, reason)
+
+        val epoch = checkEpoch(message, currentEpoch)
+        val freshness = checkFreshness(message.envelope, nowUtcMs)
+        return when {
+            epoch == EpochCheck.WRONG_EPOCH -> refused(AckReason.WRONG_EPOCH)
+            freshness == Freshness.EXPIRED -> refused(AckReason.EXPIRED)
+            epoch == EpochCheck.EXCHANGE_ONLY -> OpenResult.ExchangeOnly(message)
+            else -> OpenResult.Accepted(message, senderAhead = freshness == Freshness.CLOCK_SKEW)
+        }
     }
 
     private fun isSigned(frame: ParsedFrame, context: ByteArray, key: ByteString): Boolean = try {
