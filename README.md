@@ -1,6 +1,14 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./WakeMesh-Brand/github/readme-dark.png">
+  <img src="./WakeMesh-Brand/github/readme-light.png" width="100%" alt="WakeMesh — One alarm. Every room.">
+</picture>
+
 # WakeMesh
 
-Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Правила: [AGENTS.md](AGENTS.md).
+[![CI](https://github.com/TypeGrain-SW/WakeMesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TypeGrain-SW/WakeMesh/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-00796E)](LICENSE)
+
+Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Планы: [этапы](https://github.com/TypeGrain-SW/WakeMesh/milestones) и [задачи](https://github.com/TypeGrain-SW/WakeMesh/issues). Участие: [CONTRIBUTING.md](CONTRIBUTING.md), правила: [AGENTS.md](AGENTS.md), уязвимости: [SECURITY.md](SECURITY.md).
 
 ## Сборка
 
@@ -26,6 +34,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. Инструментальны
 | `runtime-android` | Хранение, планировщик, звук, Core |
 | `app` | Интерфейс и итоговый манифест |
 | `tools/device-audit` | Опрос стенда в режиме чтения |
+| `tools/device-tests` | Беззвучные испытания на устройстве |
 
 ## Лицензия
 

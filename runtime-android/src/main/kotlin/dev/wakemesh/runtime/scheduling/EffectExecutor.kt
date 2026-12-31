@@ -1,13 +1,19 @@
 package dev.wakemesh.runtime.scheduling
 
 import dev.wakemesh.domain.engine.Scheduler
+import dev.wakemesh.domain.model.AlarmTarget
 import dev.wakemesh.domain.model.ArmFailure
 import dev.wakemesh.domain.model.ArmResult
+import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.EffectResult
+import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.LocalPlan
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TriggerKey
 import dev.wakemesh.domain.model.TriggerPurpose
 import dev.wakemesh.runtime.audio.AlarmAudio
@@ -97,17 +103,30 @@ class EffectExecutor(
         when (audio.start(SoundRequest.of(effect), source)) {
             AudioStart.PLAYING -> EffectResult.Done
             AudioStart.ACCEPTED -> null
-            AudioStart.FAILED -> EffectResult.Failed
+            AudioStart.FAILED -> {
+                armCheck(host.current.state.self, effect.occurrenceId, effect.version, RETRY_DELAY_MS)
+                EffectResult.Failed
+            }
+            // The effect stays pending; the CHECK timer replays it where the service may start.
             AudioStart.NEEDS_EXACT_ALARM -> {
-                // The effect stays pending; the CHECK timer replays it where the service may start.
-                val self = host.current.state.self
-                val key = TriggerKey(
-                    self, effect.occurrenceId, effect.version.planRevision, effect.version.round, TriggerPurpose.CHECK,
-                )
-                val result = scheduler.arm(LocalPlan(key, utcNow() + RELAUNCH_DELAY_MS, effect.soundProfile))
+                val result = armCheck(host.current.state.self, effect.occurrenceId, effect.version, RELAUNCH_DELAY_MS)
                 if (result is ArmResult.Armed) null else EffectResult.Failed
             }
         }
+
+    /**
+     * Plans one more start for every ring that the player does not have, for example after the loss of its
+     * service. The CHECK timer reconciles: it starts the sound again, or closes the ring at its limit. So
+     * the repetition ends with the ring.
+     */
+    suspend fun retrySilentRings(state: State) = state.occurrences.values
+        .filter { it.phase == Phase.RINGING && !audio.holds(it.id) }
+        .forEach { armCheck(state.self, it.id, it.version, RETRY_DELAY_MS) }
+
+    private suspend fun armCheck(self: DeviceId, id: OccurrenceId, version: EffectVersion, delayMs: Long): ArmResult {
+        val key = TriggerKey(self, id, version.planRevision, version.round, TriggerPurpose.CHECK)
+        return scheduler.arm(LocalPlan(key, utcNow() + delayMs, AlarmTarget.DEFAULT_SOUND))
+    }
 
     private suspend fun updatePlan(host: EffectHost): Boolean = try {
         projection.update(host.current, utcNow())
@@ -133,5 +152,8 @@ class EffectExecutor(
 
     companion object {
         const val RELAUNCH_DELAY_MS = 1_000L
+
+        /** Pause between two attempts to start a refused or lost playback service. */
+        const val RETRY_DELAY_MS = 15_000L
     }
 }

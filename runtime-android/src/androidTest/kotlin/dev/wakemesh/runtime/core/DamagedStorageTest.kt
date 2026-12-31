@@ -83,6 +83,8 @@ class DamagedStorageTest {
             override suspend fun start(request: SoundRequest, source: WakeSource) = AudioStart.PLAYING
 
             override suspend fun stop(occurrenceId: OccurrenceId) = Unit
+
+            override suspend fun holds(occurrenceId: OccurrenceId) = true
         }
         return ClientHub(
             ownUid = UID,
@@ -150,6 +152,24 @@ class DamagedStorageTest {
         assertEquals(EditResult.FAILED, addDaily(damaged))
         assertEquals(armed, timers)
         assertArrayEquals(garbage, file.readBytes())
+    }
+
+    /** The same Room instance must open the file again. */
+    @Test
+    fun aRepairedDatabaseReturnsWithoutARestart(): Unit = runBlocking {
+        assertEquals(EditResult.SAVED, addDaily(start()))
+        stop()
+        val file = context.getDatabasePath(NAME)
+        val good = file.readBytes()
+        file.writeBytes(ByteArray(4_096) { 7 })
+        val hub = start()
+        hub.core.refresh()
+        assertEquals(PublicReadiness.NOT_READY, readiness(hub))
+
+        file.writeBytes(good)
+        hub.core.reconcilePeriodically()
+        assertEquals(PublicReadiness.READY, readiness(hub))
+        assertEquals(EditResult.SAVED, addDaily(hub))
     }
 
     @Test

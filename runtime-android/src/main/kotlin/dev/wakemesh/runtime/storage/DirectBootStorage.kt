@@ -2,9 +2,15 @@ package dev.wakemesh.runtime.storage
 
 import android.content.Context
 import dev.wakemesh.domain.model.EffectId
+import dev.wakemesh.domain.model.InboxEntry
+import dev.wakemesh.domain.model.InboxKey
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Reply
+import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TriggerKey
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,20 +50,35 @@ class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = D
     fun lockedStore(): StateStore = LockedStateStore()
 
     /**
-     * Moves the events of the locked period into the main store. Call it after the first unlock and
-     * on every start, before any input is handled; then reduce `Reconcile`. Repeating it after a
-     * crash is safe.
+     * [state] of the main store with the events of the locked period and then the [unsaved] ones, which
+     * only the memory knew. Nothing is written: commit the result, then call [forgetJournal]. Use it after
+     * the first unlock and on every start, before any input is handled; then reduce `Reconcile`.
+     *
+     * The state remembers in its Inbox how much of the journal it contains. Repeating the merge is
+     * therefore safe even when the journal has outlived later outcomes.
      */
-    suspend fun absorb(main: StateStore, stored: StoredState, nowUtcMs: Long): StoredState {
+    suspend fun merge(state: State, nowUtcMs: Long, unsaved: List<LockedEvent> = emptyList()): State {
         val events = (readJournal() as? FileContent.Valid)?.value.orEmpty()
-        if (events.isEmpty()) return stored
-        val merged = LockedMerge.merge(stored.state, events)
-        val result = if (merged == stored.state) stored else main.commit(stored, merged)
-        // The plan must know the outcome before the journal forgets it.
-        update(result, nowUtcMs)
-        withContext(io) { journal.delete() }
-        return result
+        val known = (events.size downTo 1).firstOrNull { marker(state, events.take(it)) in state.inbox } ?: 0
+        val merged = LockedMerge.merge(state, events.drop(known) + unsaved)
+        if (known == events.size) return merged
+        val entry = InboxEntry(Reply(ResultCode.APPLIED), nowUtcMs)
+        return merged.copy(inbox = merged.inbox + (marker(state, events) to entry))
     }
+
+    /** Call it only when [saved], which contains the merged journal, is on disk. */
+    suspend fun forgetJournal(saved: StoredState, nowUtcMs: Long) {
+        // An unreadable journal stays for diagnostics.
+        val events = (readJournal() as? FileContent.Valid)?.value ?: return
+        // The merge may have failed to read what is readable now. Such a journal waits for the next start.
+        if (events.isNotEmpty() && marker(saved.state, events) !in saved.state.inbox) return
+        // The plan must know the outcome before the journal forgets it.
+        update(saved, nowUtcMs)
+        withContext(io) { journal.delete() }
+    }
+
+    private fun marker(state: State, events: List<LockedEvent>) =
+        InboxKey(state.self, MessageId("journal-${UUID.nameUUIDFromBytes(LockedJournal.encode(events))}"))
 
     /** State for [EmergencyPlan]; a Stop that is still readable in the journal keeps the node silent. */
     suspend fun emergencyState(key: TriggerKey, nowUtcMs: Long): StoredState {

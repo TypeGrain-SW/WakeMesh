@@ -6,6 +6,7 @@
     <string name="public_core_disconnected">No connection to the alarm service. Alarm status is unknown</string>
     <string name="public_ready">Alarm is ready</string>
     <string name="public_not_ready">Alarm is not ready. Unlock to check</string>
+    <string name="public_nothing_planned">No alarms ahead</string>
     <string name="public_readiness_unknown">Alarm status is unknown</string>
     <string name="public_next_alarm">Next alarm: %1$s</string>
     <string name="public_battery">Battery %1$s</string>

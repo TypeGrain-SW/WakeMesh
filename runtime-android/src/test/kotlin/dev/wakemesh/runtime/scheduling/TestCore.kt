@@ -70,6 +70,8 @@ class FakeAudio : AlarmAudio {
     override suspend fun stop(occurrenceId: OccurrenceId) {
         playing -= occurrenceId
     }
+
+    override suspend fun holds(occurrenceId: OccurrenceId) = occurrenceId in playing
 }
 
 class FakeOutbox : Outbox {
@@ -157,9 +159,16 @@ class TestCore(directory: File, val clock: FakeClock) {
     }
 
     private suspend fun load(store: StateStore, input: Input): StoredState = when (val result = store.load()) {
-        is LoadResult.Loaded -> if (locked) result.stored else directBoot.absorb(main, result.stored, clock.utcMs)
+        is LoadResult.Loaded -> if (locked) result.stored else absorb(result.stored)
         LoadResult.Empty -> error("not set up")
         is LoadResult.Unreadable -> directBoot.emergencyState((input as Input.TimerFired).key, clock.utcMs)
+    }
+
+    private suspend fun absorb(base: StoredState): StoredState {
+        val merged = directBoot.merge(base.state, clock.utcMs)
+        val saved = if (merged == base.state) base else main.commit(base, merged)
+        directBoot.forgetJournal(saved, clock.utcMs)
+        return saved
     }
 
     private suspend fun execute(effects: List<Effect>, store: StateStore, source: WakeSource) {

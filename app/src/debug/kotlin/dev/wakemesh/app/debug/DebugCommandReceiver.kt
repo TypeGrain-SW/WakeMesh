@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Process
 import dev.wakemesh.app.DebugPlayback
 import dev.wakemesh.app.WakeMeshApp
+import dev.wakemesh.runtime.audio.PlaybackPhase
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.CoreProcess
 import dev.wakemesh.runtime.core.PrivateEvents
@@ -32,7 +33,7 @@ class DebugCommandReceiver : BroadcastReceiver() {
             var mustRestart = false
             try {
                 val answer = when (intent.action) {
-                    RING_SOON -> withTimeoutOrNull(LIMIT_MS) { ringSoon(process) } ?: "TIMEOUT"
+                    RING_SOON -> withTimeoutOrNull(LIMIT_MS) { ringSoon(process, intent.getLongExtra(LEAD, MIN_LEAD_SEC)) } ?: "TIMEOUT"
                     STATE -> state(context, process)
                     SILENT, AUDIBLE -> {
                         DebugPlayback.setAudible(context, intent.action == AUDIBLE)
@@ -56,12 +57,13 @@ class DebugCommandReceiver : BroadcastReceiver() {
         process.core.refresh()
         val shown = process.core.publicState.value?.station
         val sound = if (DebugPlayback.isAudible(context)) "AUDIBLE" else "SILENT"
-        return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound " +
-            "playing=${process.audio.state.value.phases.size}"
+        // A requested or failed player is not a sound, so it is counted apart.
+        val (playing, other) = process.audio.state.value.phases.values.partition { it == PlaybackPhase.PLAYING }
+        return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound playing=${playing.size} other=${other.size}"
     }
 
-    /** One-shot at the next whole minute that is at least [MIN_LEAD_SEC] away. */
-    private suspend fun ringSoon(process: CoreProcess): String {
+    /** One-shot at the next whole minute that is at least [leadSec] away: `--el lead_sec 240`. */
+    private suspend fun ringSoon(process: CoreProcess, leadSec: Long): String {
         val first = CompletableDeferred<PrivateView>()
         val uid = Process.myUid()
         val client = process.hub.openPrivate(
@@ -76,14 +78,14 @@ class DebugCommandReceiver : BroadcastReceiver() {
         )
         return try {
             val session = client.beginAuth(uid)?.let { client.finishAuth(uid, it, AuthMethod.DEVICE_CREDENTIAL) }
-            if (session == null) "NO_SESSION" else client.edit(uid, session, oneShot(first.await())).name
+            if (session == null) "NO_SESSION" else client.edit(uid, session, oneShot(first.await(), leadSec)).name
         } finally {
             client.close()
         }
     }
 
-    private fun oneShot(view: PrivateView): AlarmEdit.Save {
-        val time = Instant.now().plusSeconds(MIN_LEAD_SEC + 60).atZone(view.zone).truncatedTo(ChronoUnit.MINUTES)
+    private fun oneShot(view: PrivateView, leadSec: Long): AlarmEdit.Save {
+        val time = Instant.now().plusSeconds(leadSec.coerceIn(MIN_LEAD_SEC, MAX_LEAD_SEC) + 60).atZone(view.zone).truncatedTo(ChronoUnit.MINUTES)
         return AlarmEdit.Save(
             alarmId = null,
             baseRevision = 0,
@@ -105,6 +107,8 @@ class DebugCommandReceiver : BroadcastReceiver() {
         const val SILENT = "$PREFIX.SILENT"
         const val AUDIBLE = "$PREFIX.AUDIBLE"
         const val LIMIT_MS = 8_000L
+        const val LEAD = "lead_sec"
         const val MIN_LEAD_SEC = 15L
+        const val MAX_LEAD_SEC = 3_600L
     }
 }

@@ -4,6 +4,7 @@ import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.EffectResult
 import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
@@ -93,11 +94,17 @@ class NodeCore(
         }
     }
 
-    override suspend fun submit(input: Input, source: WakeSource) = guarded("input") {
+    override suspend fun submit(input: Input, source: WakeSource) = submit(input, source, retries = false)
+
+    private suspend fun submit(input: Input, source: WakeSource, retries: Boolean) = guarded("input") {
         serial {
-            val runtime = runtime(source)
+            val runtime = runtime(source, retries)
             if (input is Input.TimerFired) runtime.adoptTimer(input.key, parts.directBoot, parts.now().utcMs)
             reduce(runtime, input, source)
+            // Late results come only from the player. A lost service forgets its sounds, whatever it said before.
+            if (input is Input.EffectCompleted && input.result == EffectResult.Failed) {
+                runtime.executor.retrySilentRings(runtime.stored.state)
+            }
             if (input == PERIODIC) workOutbox(runtime)
         }
     }
@@ -107,15 +114,16 @@ class NodeCore(
 
     /**
      * Repeats refused timers and forgets old outcomes. The clock may still be wrong right after a boot,
-     * and forgotten outcomes would ring again, so nothing is forgotten then.
+     * and forgotten outcomes would ring again, so nothing is forgotten then. A main storage that could
+     * not be read gets one more attempt.
      */
     suspend fun reconcilePeriodically() {
         val isEarly = parts.now().monotonicMs < SETTLED_CLOCK_MS
-        submit(if (isEarly) Input.Reconcile(ReconcileReason.TIME_SET) else PERIODIC, WakeSource.SYSTEM)
+        submit(if (isEarly) Input.Reconcile(ReconcileReason.TIME_SET) else PERIODIC, WakeSource.SYSTEM, retries = true)
     }
 
-    /** Power, permissions or the visible screen have changed. A returned permission re-arms the plans. */
-    suspend fun refresh() = guarded("refresh") { serial { refresh(runtime(WakeSource.SYSTEM)) } }
+    /** A screen was opened or permissions have changed. Re-arms the plans and tries an unreadable storage again. */
+    suspend fun refresh() = guarded("refresh") { serial { refresh(runtime(WakeSource.SYSTEM, retries = true)) } }
 
     /**
      * For events that the process itself receives at its start. They must not open the node: that is left
@@ -193,38 +201,62 @@ class NodeCore(
         parts.log("Storage failure on $what: ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
     }
 
-    /** Opened node of the current storage mode. A new one is reconciled before its first input. */
-    private suspend fun runtime(source: WakeSource): NodeRuntime {
-        val current = node
-        if (current != null && !(current.mode == StorageMode.LOCKED && parts.isUnlocked())) return current
-        val opened = open()
-        node = opened
-        reduce(opened, Input.Reconcile(ReconcileReason.PROCESS_RESTART), source)
-        return opened
+    /**
+     * Opened node of the current storage mode. A new one is reconciled before its first input.
+     *
+     * @param retries looks again at a main storage that could not be read before.
+     */
+    private suspend fun runtime(source: WakeSource, retries: Boolean = false): NodeRuntime {
+        val current = node ?: return enter(open(null), source)
+        val next = when (current.mode) {
+            StorageMode.FULL -> null
+            StorageMode.LOCKED -> if (parts.isUnlocked()) open(current) else null
+            StorageMode.DAMAGED -> if (retries) openFull(current) else null
+        }
+        return if (next == null) current else enter(next, source)
     }
 
-    private suspend fun open(): NodeRuntime {
+    private suspend fun enter(next: NodeRuntime, source: WakeSource): NodeRuntime {
+        val wasRinging = node?.ringing().orEmpty()
+        node = next
+        if (next.mode != StorageMode.LOCKED) parts.storageNotice.onStorage(isDamaged = next.mode == StorageMode.DAMAGED)
+        reduce(next, Input.Reconcile(ReconcileReason.PROCESS_RESTART), source)
+        // The main storage may know an outcome that the plan copy did not: nobody else would end that sound.
+        (wasRinging - next.ringing()).forEach { parts.audio.stop(it) }
+        return next
+    }
+
+    private fun NodeRuntime.ringing(): Set<OccurrenceId> =
+        stored.state.occurrences.values.filter { it.phase == Phase.RINGING }.map { it.id }.toSet()
+
+    private suspend fun open(previous: NodeRuntime?): NodeRuntime {
         if (!parts.isUnlocked()) return openProjection(StorageMode.LOCKED)
+        openFull(previous)?.let { return it }
+        parts.log("The main storage is unreadable; working from the Direct Boot plan")
+        return previous?.apply { becomeDamaged() } ?: openProjection(StorageMode.DAMAGED)
+    }
+
+    /** Null when the main storage is unreadable or lost. */
+    private suspend fun openFull(previous: NodeRuntime?): NodeRuntime? {
         val stored = when (val result = main.store.load()) {
-            is LoadResult.Loaded -> return full(main, result.stored)
+            is LoadResult.Loaded -> result.stored
             // A plan copy without a database means that the database is lost, not that the node is new.
             LoadResult.Empty -> if (parts.directBoot.readPlan() == FileContent.Missing) main.store.create(newNode()) else null
             is LoadResult.Unreadable -> null
-        }
-        if (stored != null) return full(main, stored)
-        parts.log("The main storage is unreadable; working from the Direct Boot plan")
-        return openProjection(StorageMode.DAMAGED)
-    }
-
-    private suspend fun full(main: MainStorage, stored: StoredState): NodeRuntime {
-        val (state, damaged) = try {
-            parts.directBoot.absorb(main.store, stored, parts.now().utcMs) to false
-        } catch (_: StorageException) {
-            // The journal stays for the next start. A part of the merge may already be committed.
-            ((main.store.load() as? LoadResult.Loaded)?.stored ?: stored) to true
-        }
-        val executor = executor(main.store, parts.directBoot, main)
-        return NodeRuntime(StorageMode.FULL, main.store, executor, main.outbox, state, hasPlan = true, damaged = damaged)
+        } ?: return null
+        // Nothing is written here: the reconciliation that follows saves the merge, now or when the disk allows it.
+        val merged = parts.directBoot.merge(stored.state, parts.now().utcMs, previous?.unsaved().orEmpty())
+        return NodeRuntime(
+            mode = StorageMode.FULL,
+            store = main.store,
+            executor = executor(main.store, parts.directBoot, main),
+            outbox = main.outbox,
+            persisted = stored,
+            current = merged,
+            hasPlan = true,
+            damaged = false,
+            forgetJournal = { parts.directBoot.forgetJournal(it, parts.now().utcMs) },
+        )
     }
 
     private suspend fun openProjection(mode: StorageMode): NodeRuntime {
@@ -232,8 +264,16 @@ class NodeCore(
         val result = store.load()
         val loaded = result as? LoadResult.Loaded
         val stored = loaded?.stored ?: StoredState(emptyNode(UNKNOWN_DEVICE), 0)
-        val damaged = result is LoadResult.Unreadable || loaded?.damage != null
-        return NodeRuntime(mode, store, executor(store, LockedProjection, null), null, stored, loaded != null, damaged)
+        return NodeRuntime(
+            mode = mode,
+            store = store,
+            executor = executor(store, LockedProjection, null),
+            outbox = null,
+            persisted = stored,
+            current = stored.state,
+            hasPlan = loaded != null,
+            damaged = result is LoadResult.Unreadable || loaded?.damage != null,
+        )
     }
 
     private fun executor(store: StateStore, projection: PlanProjection, main: MainStorage?) = EffectExecutor(

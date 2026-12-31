@@ -51,6 +51,8 @@ class DyingAudio : AlarmAudio {
     override suspend fun start(request: SoundRequest, source: WakeSource): AudioStart = error("process killed")
 
     override suspend fun stop(occurrenceId: OccurrenceId) = Unit
+
+    override suspend fun holds(occurrenceId: OccurrenceId) = false
 }
 
 /** One device: files, timers and the clock survive a process; [hub] is the process. */
@@ -73,6 +75,17 @@ class CoreDevice(
     var facts = PlatformFacts()
     var unlocked = true
     var mainOpened = 0
+    val storageNotices = mutableListOf<Boolean>()
+    private val directory = directory
+
+    /** Refuses every write of the database and of the Direct Boot files; reading goes on. */
+    var diskFull = false
+        set(value) {
+            field = value
+            memory.failWrites = value
+            // A directory in place of the temporary file makes its creation fail.
+            listOf("plan.tmp", "journal.tmp").map { File(directory, it) }.forEach { if (value) it.mkdirs() else it.delete() }
+        }
     private var ids = 0
     private lateinit var process: CoroutineScope
     lateinit var hub: ClientHub
@@ -111,12 +124,15 @@ class CoreDevice(
                     }
 
                     override suspend fun stop(occurrenceId: OccurrenceId) = audio.stop(occurrenceId)
+
+                    override suspend fun holds(occurrenceId: OccurrenceId) = audio.holds(occurrenceId)
                 },
                 notices = { notices += it.notice },
                 now = clock::now,
                 newId = { "id-${++ids}" },
                 zone = { ZONE },
                 facts = { facts },
+                storageNotice = { storageNotices += it },
             ),
         )
     }

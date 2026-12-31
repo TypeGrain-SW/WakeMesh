@@ -4,6 +4,8 @@ import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TriggerKey
 import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.LockedEvent
+import dev.wakemesh.runtime.storage.LockedJournal
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
@@ -22,26 +24,34 @@ internal enum class StorageMode {
 
 /** Opened storage with the state of the node. Used only by the serial handler. */
 internal class NodeRuntime(
-    val mode: StorageMode,
+    mode: StorageMode,
     val store: StateStore,
     val executor: EffectExecutor,
     val outbox: Outbox?,
-    loaded: StoredState,
+    /** Last state that is really on disk. */
+    private var persisted: StoredState,
+    /** State to go on with. It may already contain outcomes that the next commit has to save. */
+    current: State,
     /** False when neither a database nor a projection gave a plan. */
     private val hasPlan: Boolean,
     private var damaged: Boolean,
+    /** Drops the journal of the locked period. Called with a state on disk that contains it. */
+    private val forgetJournal: suspend (StoredState) -> Unit = {},
 ) {
-    /** Last state that is really on disk; differs from [stored] only while writes fail. */
-    private var persisted = loaded
     private var writeFailed = false
+    private var journalPending = mode == StorageMode.FULL
+    private var journalStuck = false
 
-    var stored = loaded
+    var mode = mode
+        private set
+
+    var stored = StoredState(current, persisted.sequence)
         private set
 
     /** False when the Direct Boot copy is older than the state. */
     var projectionSaved = true
 
-    val storageOk: Boolean get() = !damaged && !writeFailed && projectionSaved && mode != StorageMode.DAMAGED
+    val storageOk: Boolean get() = !damaged && !writeFailed && !journalStuck && projectionSaved && mode != StorageMode.DAMAGED
 
     /** Null-like node before the first unlock without any plan: nothing is known about it. */
     val isUnknown: Boolean get() = mode == StorageMode.LOCKED && !hasPlan && !damaged
@@ -56,6 +66,7 @@ internal class NodeRuntime(
             persisted = store.commit(persisted, next)
             stored = persisted
             writeFailed = false
+            clearJournal()
         } catch (e: StorageException) {
             writeFailed = true
             if (mustPersist) throw e
@@ -63,14 +74,36 @@ internal class NodeRuntime(
         }
     }
 
+    /** The main state is saved with the journal in it, so a failure here loses nothing and is repeated. */
+    private suspend fun clearJournal() {
+        if (!journalPending) return
+        try {
+            forgetJournal(persisted)
+            journalPending = false
+            journalStuck = false
+        } catch (_: StorageException) {
+            journalStuck = true
+        }
+    }
+
+    /** Outcomes that only the memory knows. Another runtime must take them over. */
+    fun unsaved(): List<LockedEvent> = LockedJournal.between(persisted.state, stored.state)
+
+    /** Unlocked, but the main storage does not open: the same projection goes on with all it knows. */
+    fun becomeDamaged() {
+        mode = StorageMode.DAMAGED
+    }
+
     /** Without any plan the fired timer itself is the only proof that this node has to ring. */
     suspend fun adoptTimer(key: TriggerKey, directBoot: DirectBootStorage, nowUtcMs: Long) {
         if (hasPlan || mode == StorageMode.FULL || key.occurrenceId in stored.state.occurrences) return
         val emergency = directBoot.emergencyState(key, nowUtcMs)
-        val known = stored.state.occurrences
-        val state = emergency.state.copy(occurrences = emergency.state.occurrences + known, bootId = stored.state.bootId)
-        stored = StoredState(state, emergency.sequence)
-        persisted = stored
+        fun with(known: State) = StoredState(
+            emergency.state.copy(occurrences = emergency.state.occurrences + known.occurrences, bootId = known.bootId),
+            emergency.sequence,
+        )
+        persisted = with(persisted.state)
+        stored = with(stored.state)
         damaged = true
     }
 }

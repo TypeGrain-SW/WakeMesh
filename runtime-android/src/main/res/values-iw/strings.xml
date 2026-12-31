@@ -13,5 +13,6 @@
     <string name="runtime_notice_timed_out">השעון המעורר צלצל ללא מענה</string>
     <string name="runtime_notice_arm_failed">לא ניתן לכוון את השעון המעורר. ייתכן שהוא לא יצלצל.</string>
     <string name="runtime_notice_audio_failed">לא ניתן להשמיע את צליל השעון המעורר</string>
+    <string name="runtime_notice_storage">לא ניתן לקרוא את נתוני השעון המעורר. שעונים שכבר כוונו אמורים לצלצל, אך אי אפשר לשנות אותם. יש לפתוח את היישום כדי לנסות שוב.</string>
     <string name="runtime_notice_tzdata">כללי אזור הזמן השתנו. יש לבדוק את שעת השעון המעורר.</string>
 </resources>

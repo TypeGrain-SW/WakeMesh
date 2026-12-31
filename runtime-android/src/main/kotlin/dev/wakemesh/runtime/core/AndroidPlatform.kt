@@ -18,13 +18,15 @@ import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.runtime.R
 import dev.wakemesh.runtime.scheduling.NoticeSink
+import java.io.File
+import java.io.IOException
 
 /** Reads clocks, permissions and power. Nothing is cached except the boot number. */
 internal class AndroidPlatform(private val context: Context) {
     private val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
     private val users = checkNotNull(context.getSystemService(UserManager::class.java))
-    private val bootId = "boot-${Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)}"
+    val bootId = "boot-${Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)}"
 
     fun now() = TimeSample(System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootId)
 
@@ -53,12 +55,32 @@ internal class AndroidPlatform(private val context: Context) {
  * Problems of an alarm as notifications without names or times. One notification per kind: a repeated
  * effect replaces it silently.
  */
-internal class NoticeNotifier(private val context: Context) : NoticeSink {
-    override suspend fun post(notice: Effect.Notify) {
+internal class NoticeNotifier(private val context: Context, private val bootId: String) : NoticeSink, StorageNotice {
+    private val shownDamage = File(context.createDeviceProtectedStorageContext().filesDir, "storage-notice")
+
+    override suspend fun post(notice: Effect.Notify) = show(notice.notice.name, textOf(notice.notice))
+
+    /** Once per boot: a process that starts again with the same damage must not return a dismissed notice. */
+    override fun onStorage(isDamaged: Boolean) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        try {
+            if (!isDamaged) {
+                manager.cancel(STORAGE_TAG, NOTIFICATION_ID)
+                shownDamage.delete()
+            } else if (manager.areNotificationsEnabled() && !(shownDamage.exists() && shownDamage.readText() == bootId)) {
+                show(STORAGE_TAG, R.string.runtime_notice_storage)
+                shownDamage.writeText(bootId)
+            }
+        } catch (_: IOException) {
+            // The disk may be the problem itself. Then the notice may come once more, which is harmless.
+        }
+    }
+
+    private fun show(tag: String, textId: Int) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val name = context.getString(R.string.runtime_notice_channel)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH))
-        val text = context.getString(textOf(notice.notice))
+        val text = context.getString(textId)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
         }
@@ -71,7 +93,7 @@ internal class NoticeNotifier(private val context: Context) : NoticeSink {
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .build()
-        manager.notify(notice.notice.name, NOTIFICATION_ID, notification)
+        manager.notify(tag, NOTIFICATION_ID, notification)
     }
 
     private fun textOf(notice: Notice): Int = when (notice) {
@@ -85,5 +107,6 @@ internal class NoticeNotifier(private val context: Context) : NoticeSink {
     private companion object {
         const val CHANNEL_ID = "notice"
         const val NOTIFICATION_ID = 1_002
+        const val STORAGE_TAG = "STORAGE_DAMAGED"
     }
 }

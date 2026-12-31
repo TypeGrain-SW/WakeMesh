@@ -110,7 +110,9 @@ class PublicStateBuilderTest {
         assertEquals(PublicReadiness.READY, station.public().readiness)
         assertEquals(PublicReadiness.UNKNOWN, station.public(observations = observed.copy(canRing = null)).readiness)
         assertEquals(PublicReadiness.NOT_READY, station.public(observations = observed.copy(canRing = false)).readiness)
-        assertEquals(PublicReadiness.UNKNOWN, Station(BEDROOM).public().readiness)
+        assertEquals(PublicReadiness.NOTHING_PLANNED, Station(BEDROOM).public().readiness)
+        val unknown = Station(BEDROOM).public(observations = observed.copy(canRing = null))
+        assertEquals(PublicReadiness.UNKNOWN, unknown.readiness)
 
         val occurrence = station.state.occurrences.getValue(TODAY)
         fun with(phase: Phase, armState: ArmState): PublicReadiness {

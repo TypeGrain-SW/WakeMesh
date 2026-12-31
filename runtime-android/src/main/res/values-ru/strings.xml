@@ -14,5 +14,6 @@
     <string name="runtime_notice_timed_out">Будильник звонил, но никто не ответил</string>
     <string name="runtime_notice_arm_failed">Не удалось поставить будильник. Он может не прозвонить.</string>
     <string name="runtime_notice_audio_failed">Не удалось воспроизвести звук будильника</string>
+    <string name="runtime_notice_storage">Не удалось прочитать данные будильников. Уже поставленные должны прозвонить, но изменить их нельзя. Откройте приложение, чтобы повторить попытку.</string>
     <string name="runtime_notice_tzdata">Правила часового пояса изменились. Проверьте время будильника.</string>
 </resources>

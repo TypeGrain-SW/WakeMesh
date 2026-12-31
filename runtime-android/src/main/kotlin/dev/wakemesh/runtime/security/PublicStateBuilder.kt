@@ -78,7 +78,9 @@ class PublicStateBuilder(private val ringTokens: RingTokens) {
             observations.canRing == false -> PublicReadiness.NOT_READY
             waiting.any { it.phase == Phase.DEGRADED || it.armFailure != null } -> PublicReadiness.NOT_READY
             ArmState.FAILED in armStates -> PublicReadiness.NOT_READY
-            observations.canRing == null || armStates.isEmpty() -> PublicReadiness.UNKNOWN
+            observations.canRing == null -> PublicReadiness.UNKNOWN
+            waiting.isEmpty() -> PublicReadiness.NOTHING_PLANNED
+            armStates.isEmpty() -> PublicReadiness.UNKNOWN
             armStates.all { it == ArmState.ARMED } -> PublicReadiness.READY
             else -> PublicReadiness.UNKNOWN
         }
