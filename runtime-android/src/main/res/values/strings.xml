@@ -12,5 +12,6 @@
     <string name="runtime_notice_timed_out">An alarm rang without an answer</string>
     <string name="runtime_notice_arm_failed">An alarm could not be set. It may not ring.</string>
     <string name="runtime_notice_audio_failed">The alarm sound could not be played</string>
+    <string name="runtime_notice_storage">Alarm data cannot be read. Alarms that are already set should still ring, but they cannot be changed. Open the app to try again.</string>
     <string name="runtime_notice_tzdata">The time zone rules have changed. Check the alarm time.</string>
 </resources>

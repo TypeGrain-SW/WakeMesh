@@ -1,0 +1,192 @@
+package dev.wakemesh.runtime.core
+
+import dev.wakemesh.domain.engine.Limits
+import dev.wakemesh.domain.model.Notice
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.runtime.audio.AlarmAudioController
+import dev.wakemesh.runtime.audio.AlarmPlayer
+import dev.wakemesh.runtime.audio.CoreAudioEvents
+import dev.wakemesh.runtime.audio.NoFocus
+import dev.wakemesh.runtime.audio.PlaybackPhase
+import dev.wakemesh.runtime.audio.PlaybackService
+import dev.wakemesh.runtime.audio.PlayerFactory
+import dev.wakemesh.runtime.audio.RingQueue
+import dev.wakemesh.runtime.scheduling.FakeAudio
+import dev.wakemesh.runtime.security.OWN_UID
+import dev.wakemesh.runtime.storage.at
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+/** A refused or lost playback service must not leave a ring silent (R4). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SoundRecoveryTest {
+    @TempDir
+    lateinit var directory: File
+
+    private class Service : PlaybackService {
+        var starts = 0
+        var refuses = false
+
+        override fun start(): Boolean {
+            starts++
+            return !refuses
+        }
+
+        override fun stop() = Unit
+    }
+
+    private class Players(private val now: () -> Long) : PlayerFactory {
+        var broken = false
+
+        override fun local(soundProfile: String): AlarmPlayer = if (broken) throw IOException("broken") else player()
+
+        override fun fallbackTone(): AlarmPlayer = local("tone")
+
+        private fun player() = object : AlarmPlayer {
+            override fun start(gain: Float) = Unit
+
+            override fun setGain(gain: Float) = Unit
+
+            override fun progress() = now()
+
+            override fun release() = Unit
+        }
+    }
+
+    private class Sound(test: TestScope, device: CoreDevice) {
+        val service = Service()
+        val players = Players { test.currentTime }
+        private val events = CoreAudioEvents(test.backgroundScope) { device.core }
+        val controller = AlarmAudioController(
+            queue = RingQueue(players, events) { test.currentTime },
+            service = service,
+            focus = NoFocus,
+            events = events,
+            scope = test.backgroundScope,
+            thread = UnconfinedTestDispatcher(test.testScheduler),
+        )
+        val phases get() = controller.state.value.phases.values.toList()
+    }
+
+    private fun onDevice(test: suspend TestScope.(CoreDevice) -> Unit) = runTest(UnconfinedTestDispatcher()) {
+        val device = CoreDevice(this, directory)
+        device.core.refresh()
+        device.save(daily(device))
+        test(device)
+    }
+
+    @Test
+    fun `a refused start is repeated by an exact alarm`() = onDevice {
+        val audio = it.audio as FakeAudio
+        audio.fails = true
+        it.advanceTo("2027-01-04T07:00")
+        assertTrue(Notice.AUDIO_FAILED in it.notices)
+        assertTrue(it.playing.isEmpty())
+
+        audio.fails = false
+        it.advanceTo("2027-01-04T07:01")
+        assertEquals(setOf(it.occurrence("2027-01-04")), it.playing)
+        assertEquals(1, audio.starts.size)
+    }
+
+    @Test
+    fun `the repetition has a pause and ends with the ring`() = onDevice {
+        (it.audio as FakeAudio).fails = true
+        it.advanceTo("2027-01-04T07:00")
+        it.soundSources.clear()
+        it.advanceTo("2027-01-04T07:30")
+
+        assertEquals(Phase.TIMED_OUT, it.phase(it.occurrence("2027-01-04")))
+        assertTrue(it.soundSources.size in 10..(Limits.RING_MS / 10_000).toInt(), "${it.soundSources.size} attempts")
+        assertEquals(at("2027-01-05T07:00"), it.nextTimer, "nothing is left to repeat")
+    }
+
+    @Test
+    fun `a stop ends the repetition`() = onDevice {
+        val audio = it.audio as FakeAudio
+        audio.fails = true
+        it.advanceTo("2027-01-04T07:00")
+        val token = checkNotNull(it.public.station.ringing).token
+        it.hub.openPublic(OWN_UID) {}.act(OWN_UID, token, PublicAction.STOP)
+        audio.fails = false
+        it.advanceTo("2027-01-04T07:30")
+        assertTrue(audio.starts.isEmpty())
+        assertEquals(at("2027-01-05T07:00"), it.nextTimer)
+    }
+
+    @Test
+    fun `a service that dies in the middle of a ring is started again`() = onDevice {
+        val sound = Sound(this, it)
+        it.audio = sound.controller
+        it.advanceTo("2027-01-04T07:00")
+        sound.controller.onServiceForeground()
+        advanceTimeBy(1_000)
+        assertEquals(listOf(PlaybackPhase.PLAYING), sound.phases)
+
+        it.clock.advanceTo(at("2027-01-04T07:02"))
+        sound.controller.onServiceDestroyed()
+        advanceTimeBy(1_000)
+        assertTrue(sound.phases.isEmpty())
+        assertEquals(Phase.RINGING, it.phase(it.occurrence("2027-01-04")))
+
+        it.advanceTo("2027-01-04T07:03")
+        assertEquals(2, sound.service.starts)
+        sound.controller.onServiceForeground()
+        advanceTimeBy(1_000)
+        assertEquals(listOf(PlaybackPhase.PLAYING), sound.phases)
+    }
+
+    @Test
+    fun `a service refused after its start is started again`() = onDevice {
+        val sound = Sound(this, it)
+        it.audio = sound.controller
+        it.advanceTo("2027-01-04T07:00")
+        sound.controller.onServiceLost()
+        assertTrue(Notice.AUDIO_FAILED in it.notices)
+
+        it.advanceTo("2027-01-04T07:01")
+        assertEquals(2, sound.service.starts)
+    }
+
+    @Test
+    fun `a broken player in a living service needs no timer`() = onDevice {
+        val sound = Sound(this, it)
+        sound.players.broken = true
+        it.audio = sound.controller
+        it.advanceTo("2027-01-04T07:00")
+        sound.controller.onServiceForeground()
+        advanceTimeBy(1_000)
+        assertEquals(listOf(PlaybackPhase.FAILED), sound.phases)
+        assertEquals(at("2027-01-05T07:00"), it.nextTimer, "the queue repeats it itself")
+    }
+
+    @Test
+    fun `the ring notification stays without a sound and goes with the ring`() = runTest(UnconfinedTestDispatcher()) {
+        val token = MutableStateFlow<String?>(null)
+        val sound = MutableStateFlow(false)
+        val calls = mutableListOf<String>()
+        backgroundScope.launch { followRing(token, sound, { calls += "show" }, { calls += "hide" }) }
+        calls.clear()
+
+        token.value = "ring"
+        assertEquals("show", calls.last(), "the service may refuse, the buttons must be there")
+        sound.value = true
+        sound.value = false
+        assertEquals("show", calls.last())
+        token.value = null
+        assertEquals("hide", calls.last())
+    }
+}

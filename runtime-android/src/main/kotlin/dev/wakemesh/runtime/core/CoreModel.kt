@@ -39,6 +39,11 @@ object DropUndeliverable : OutboxWorker {
         .forEach { outbox.remove(it.messageId, it.recipient) }
 }
 
+/** Tells the user, without private data, that the main storage does not open or that it is back. */
+fun interface StorageNotice {
+    fun onStorage(isDamaged: Boolean)
+}
+
 /** Everything the core needs from the outside. */
 class CoreParts(
     val isUnlocked: () -> Boolean,
@@ -54,6 +59,7 @@ class CoreParts(
     val facts: () -> PlatformFacts = { PlatformFacts() },
     val settings: PublicSettings = PublicSettings(),
     val outboxWorker: OutboxWorker = DropUndeliverable,
+    val storageNotice: StorageNotice = StorageNotice {},
     /** Technical messages only: no names, tokens or IDs. */
     val log: (String) -> Unit = {},
 )
