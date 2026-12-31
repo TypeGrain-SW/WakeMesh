@@ -35,16 +35,19 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             val known = world.nodes.mapNotNull { (station, node) -> node.state.occurrences[id]?.let { station to it } }
             for ((station, occurrence) in known) {
                 val dismissed = occurrence.phase == Phase.DISMISSED
-                if (dismissed != id in checker.stops && (dismissed || id !in checker.falseStops)) {
+                val stopped = checker.stops[id]
+                // A Stop of a revision before the last move is about another ring (ADR-002, issue 10).
+                val expected = stopped != null && (dismissed || stopped >= occurrence.movedRevision)
+                if (dismissed != expected && (dismissed || id !in checker.falseStops)) {
                     val text = if (dismissed) "is DISMISSED, but nobody pressed Stop" else "is ${occurrence.phase} after Stop on another node"
-                    checker.failOutcome("R3", world.node(station), id, "${world.alias(id)} $text")
+                    checker.fail("R3", world.node(station), "${world.alias(id)} $text")
                 }
             }
             val open = known.filter { it.second.phase != Phase.DISMISSED }
             for (sameRevision in open.groupBy { it.second.planRevision }.values) {
                 val snoozes = sameRevision.map { (_, it) -> it.snooze?.let { s -> s.round to s.resumeUtcMs } }.distinct()
                 if (snoozes.size > 1 && id !in checker.doubtfulSnoozes) {
-                    checker.failOutcome("R3", world.node(sameRevision[0].first), id, "${world.alias(id)} has different snoozes: $snoozes")
+                    checker.fail("R3", world.node(sameRevision[0].first), "${world.alias(id)} has different snoozes: $snoozes")
                 }
             }
         }
@@ -60,11 +63,14 @@ class Convergence(private val world: World, private val checker: InvariantChecke
                     for (peer in unconfirmed.mapNotNull(Station::of)) {
                         // A peer without this date in its plan refuses the Stop for good. The warning
                         // then stays: it is needless, but it hides no risk.
-                        val phase = world.node(peer).state.occurrences[occurrence.id]?.phase ?: continue
+                        val other = world.node(peer).state.occurrences[occurrence.id] ?: continue
+                        val phase = other.phase
+                        // The same when the peer already follows a later time: the Stop is not about it.
+                        if (other.movedRevision > (occurrence.dismissal?.planRevision ?: 0)) continue
                         // The same for a Snooze made here that the peer refused before it got the Stop.
                         if (phase == Phase.DISMISSED && !checker.isStop(occurrence.delivery?.messageId)) continue
                         val text = "Stop of ${world.alias(occurrence.id)} is still unconfirmed by $peer"
-                        checker.failOutcome("R4", node, occurrence.id, text, holder = world.node(peer))
+                        checker.fail("R4", node, text)
                     }
                 }
             }

@@ -70,7 +70,7 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         trace.event(world.loop.now, "-", "END", "suite", "-") {
             listOf("result" to if (checker.violations.isEmpty()) "PASS" else "FAIL", "rings" to rings, "stops" to stops)
         }
-        return RunResult(NAME, seed, checker.violations, trace.lines, checker.knownDefects)
+        return RunResult(NAME, seed, checker.violations, trace.lines)
     }
 
     private fun settings(): WorldSettings {

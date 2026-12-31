@@ -1,8 +1,6 @@
 package dev.wakemesh.simulator
 
-import dev.wakemesh.simulator.check.KnownDefect
 import dev.wakemesh.simulator.scenario.AcceptanceScenarios
-import dev.wakemesh.simulator.scenario.KnownDefectScenarios
 import dev.wakemesh.simulator.scenario.Reliability
 import dev.wakemesh.simulator.scenario.RunResult
 import dev.wakemesh.simulator.scenario.ScenarioRunner
@@ -37,7 +35,7 @@ fun runCli(args: List<String>, print: (String) -> Unit): Int {
     val seed = options["seed"]?.toLong() ?: DEFAULT_SEED
     return when {
         "list" in options -> {
-            (AcceptanceScenarios.all + KnownDefectScenarios.all).forEach { print("${it.name}: ${it.covers}") }
+            AcceptanceScenarios.all.forEach { print("${it.name}: ${it.covers}") }
             0
         }
         "replay" in options -> replay(File(options.getValue("replay")), print)
@@ -72,7 +70,7 @@ private fun parse(args: List<String>): Map<String, String> {
 /** Null for an unknown name. */
 fun runNamed(name: String, seed: Long): RunResult? {
     if (name == Reliability.NAME) return Reliability(seed, traced = true).run()
-    return (AcceptanceScenarios.all + KnownDefectScenarios.all).firstOrNull { it.name == name }?.let { ScenarioRunner(it, seed).run() }
+    return AcceptanceScenarios.all.firstOrNull { it.name == name }?.let { ScenarioRunner(it, seed).run() }
 }
 
 private fun scenario(name: String, seed: Long, traceFile: String?, print: (String) -> Unit): Int {
@@ -101,16 +99,14 @@ private fun reliability(seed: Long, count: Int, print: (String) -> Unit): Int {
     var failures = 0
     var rings = 0L
     var stops = 0L
-    val known = java.util.TreeMap<KnownDefect, Int>()
     for (index in 0 until count) {
         val night = Reliability(seed + index)
         val result = night.run()
         rings += night.rings
         stops += night.stops
-        result.knownDefects.forEach { known.merge(it, 1, Int::plus) }
         if (!result.passed && ++failures <= MAX_REPORTS) print(result.report())
     }
-    print("${if (failures == 0) "PASS" else "FAIL"} reliability: $count sequences, seeds $seed..${seed + count - 1}, $failures failed, $rings rings, $stops stops, known defects: $known")
+    print("${if (failures == 0) "PASS" else "FAIL"} reliability: $count sequences, seeds $seed..${seed + count - 1}, $failures failed, $rings rings, $stops stops")
     return if (failures == 0) 0 else 1
 }
 

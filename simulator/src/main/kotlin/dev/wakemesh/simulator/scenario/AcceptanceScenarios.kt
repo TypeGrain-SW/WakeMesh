@@ -249,5 +249,5 @@ object AcceptanceScenarios {
         crash("after-arm", CrashPoint.AFTER_ARM, reboot = false),
         crash("after-arm-reboot", CrashPoint.AFTER_ARM, reboot = true),
         t12Discharged, t12Away, t12Unreachable, t15Snapshot, t15Revoked, t16, clockJump, publicStop,
-    )
+    ) + ChangeScenarios.all
 }

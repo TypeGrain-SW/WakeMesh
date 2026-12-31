@@ -1,6 +1,14 @@
 package dev.wakemesh.simulator
 
+import dev.wakemesh.simulator.net.Station.P
+import dev.wakemesh.simulator.scenario.Scenario
+import dev.wakemesh.simulator.scenario.ScenarioRunner
+import dev.wakemesh.simulator.scenario.Step.ExpectSound
+import dev.wakemesh.simulator.scenario.TODAY
+import dev.wakemesh.simulator.scenario.evening
+import dev.wakemesh.simulator.scenario.steps
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -46,9 +54,17 @@ class ReplayTest {
     }
 
     @Test
-    fun `a broken expectation and wrong arguments have their own exit codes`() {
-        assertEquals(1, cli("--scenario", "defect-edit-just-before-start"))
-        assertTrue("--seed 42" in output.last(), output.last())
+    fun `a broken expectation is reported with the command that repeats it`() {
+        val broken = Scenario("broken", "test", evening(), "${TODAY}T09:00:00", steps = steps { at("${TODAY}T08:00:00", ExpectSound(P, true)) })
+
+        val result = ScenarioRunner(broken, seed = 42).run()
+
+        assertFalse(result.passed)
+        assertTrue("EXPECT" in result.report() && "--seed 42" in result.report(), result.report())
+    }
+
+    @Test
+    fun `wrong arguments have their own exit code`() {
         assertEquals(0, cli("--suite", "reliability", "--seed", "42", "--count", "3"))
 
         val wrong = listOf(

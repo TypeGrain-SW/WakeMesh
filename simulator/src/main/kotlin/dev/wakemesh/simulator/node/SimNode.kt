@@ -272,12 +272,13 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         listOf("reply" to reply.code, "reason" to reply.reason, "original" to reply.original)
 
     private fun describe(input: Input): List<Pair<String, Any?>> = listOf<Pair<String, Any?>>("input" to input::class.simpleName) + when (input) {
-        is Input.UpsertAlarm -> listOf("alarm" to world.alias(input.spec.alarmId), "revision" to input.spec.revision)
+        is Input.UpsertAlarm -> listOf("alarm" to world.alias(input.spec.alarmId), "revision" to input.spec.revision, "moved" to input.spec.movedRevision, "time" to input.spec.localTime)
         is Input.DeleteAlarm -> listOf("alarm" to world.alias(input.alarmId), "revision" to input.revision)
         is Input.SkipOccurrence -> listOf("occ" to alias(input.occurrenceId), "revision" to input.revision, "skip" to input.skip)
         is Input.LocalStop -> listOf("occ" to alias(input.occurrenceId))
         is Input.LocalSnooze -> listOf("occ" to alias(input.occurrenceId), "durationSec" to input.durationSec)
-        is Input.RemoteStop -> listOf("occ" to alias(input.occurrenceId), "from" to Station.alias(input.origin.senderId))
+        is Input.RemoteStop ->
+            listOf("occ" to alias(input.occurrenceId), "from" to Station.alias(input.origin.senderId), "revision" to input.planRevision)
         is Input.RemoteSnooze ->
             listOf("occ" to alias(input.occurrenceId), "round" to input.round, "resume" to input.resumeUtcMs)
         is Input.PeerArmed -> listOf(

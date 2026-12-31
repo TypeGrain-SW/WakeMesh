@@ -158,6 +158,7 @@ private fun AlarmSpec.toWire(): WireSpec = WireSpec.newBuilder()
                 .build()
         },
     )
+    .also { if (movedRevision > 0) it.setMovedRevision(movedRevision) }
     .build()
 
 private fun WireSpec.toDomain(): AlarmSpec = AlarmSpec(
@@ -179,6 +180,7 @@ private fun WireSpec.toDomain(): AlarmSpec = AlarmSpec(
     enabled = enabled,
     unknownPolicy = UnknownPolicy.valueOf(unknownPolicy),
     snoozeSec = snoozeSec,
+    movedRevision = if (hasMovedRevision()) movedRevision else 0,
 )
 
 private fun PresenceUpdate.toInput(origin: Origin.Remote): Input.PresenceUpdate = Input.PresenceUpdate(

@@ -77,12 +77,16 @@ fun snapshotInputs(
     return plans + outcomes
 }
 
-/** True when the writer of [outcomes] already knows the last local action on [occurrence]. */
+/**
+ * True when the writer of [outcomes] already knows the last local action on [occurrence]. A Stop of a time that
+ * the author has moved since says nothing about the present ring.
+ */
 fun isCovered(occurrence: Occurrence, outcomes: List<OccurrenceOutcome>): Boolean {
     val outcome = outcomes.firstOrNull { it.occurrenceId == occurrence.id.toString() } ?: return false
-    if (outcome.state == OutcomeState.DISMISSED.name) return true
+    if (outcome.state == OutcomeState.DISMISSED.name) return outcome.planRevision >= occurrence.movedRevision
     val snooze = occurrence.snooze ?: return false
     return occurrence.phase != Phase.DISMISSED && outcome.state == OutcomeState.SNOOZED.name &&
+        outcome.planRevision >= occurrence.movedRevision &&
         (outcome.round > snooze.round || outcome.round == snooze.round && outcome.resumeUtcMs >= snooze.resumeUtcMs)
 }
 
@@ -123,22 +127,24 @@ private fun Occurrence.toOutcome(): OccurrenceOutcome? {
     }
     val builder = OccurrenceOutcome.newBuilder()
         .setOccurrenceId(id.toString())
-        .setPlanRevision(planRevision)
+        // A Stop belongs to the time that it has stopped, whatever plan came later.
+        .setPlanRevision(dismissal?.planRevision ?: planRevision)
         .setRound(round)
         .setState(state.name)
     if (state == OutcomeState.SNOOZED && vector != null) builder.setResumeUtcMs(vector.resumeUtcMs)
     return builder.build()
 }
 
-/** An equal snooze is not repeated: with another author it could restart a finished sound. */
+/** A snooze that is known already is not repeated. Rounds of a later plan may start anew, so the engine decides. */
 private fun OccurrenceOutcome.toInput(state: State, origin: Origin.Remote): Input? {
     val id = occurrenceId(occurrenceId)
     val known = state.occurrences[id]
     if (this.state == OutcomeState.DISMISSED.name) {
-        return if (known?.phase == Phase.DISMISSED) null else Input.RemoteStop(origin, id, planRevision, round)
+        val covered = known?.dismissal?.let { it.planRevision >= planRevision } == true
+        return if (covered) null else Input.RemoteStop(origin, id, planRevision, round)
     }
     if (this.state != OutcomeState.SNOOZED.name) return null
     val vector = known?.snooze
-    val newer = vector == null || round > vector.round || round == vector.round && resumeUtcMs > vector.resumeUtcMs
+    val newer = vector == null || planRevision > known.planRevision || round > vector.round || round == vector.round && resumeUtcMs > vector.resumeUtcMs
     return if (newer) Input.RemoteSnooze(origin, id, planRevision, round, resumeUtcMs) else null
 }

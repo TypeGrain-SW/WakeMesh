@@ -16,7 +16,6 @@ import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.simulator.World
 import dev.wakemesh.simulator.check.Convergence
 import dev.wakemesh.simulator.check.InvariantChecker
-import dev.wakemesh.simulator.check.KnownDefect
 import dev.wakemesh.simulator.check.Violation
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.trace.Trace
@@ -33,12 +32,11 @@ class RunResult(
     val seed: Long,
     val violations: List<Violation>,
     val trace: List<String>,
-    val knownDefects: List<KnownDefect> = emptyList(),
 ) {
     val passed: Boolean get() = violations.isEmpty()
 
     fun report(): String = if (passed) {
-        "PASS $name seed=$seed" + if (knownDefects.isEmpty()) "" else ", known defects: $knownDefects"
+        "PASS $name seed=$seed"
     } else {
         violations.joinToString("\n", "FAIL $name seed=$seed\n", "\nRepeat: ${repeatCommand(name, seed)}") { "  $it" }
     }
@@ -87,7 +85,7 @@ class ScenarioRunner(private val scenario: Scenario, private val seed: Long, eng
         trace.event(world.loop.now, "-", "END", "scenario", "-") {
             listOf("result" to if (checker.violations.isEmpty()) "PASS" else "FAIL", "violations" to checker.violations.size)
         }
-        return RunResult(scenario.name, seed, checker.violations, trace.lines, checker.knownDefects)
+        return RunResult(scenario.name, seed, checker.violations, trace.lines)
     }
 
     private fun execute(step: Step) {
