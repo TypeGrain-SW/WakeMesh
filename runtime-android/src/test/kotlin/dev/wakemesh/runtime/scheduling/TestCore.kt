@@ -178,6 +178,7 @@ class TestCore(directory: File, val clock: FakeClock) {
             scheduler = AlarmClockScheduler(alarms),
             audio = audio,
             notices = { notices[it.id.value] = it.notice },
+            watchdog = RingWatchdog(AlarmClockScheduler(alarms), audio) { clock.utcMs },
             outbox = if (locked) null else outbox,
             utcNow = { clock.utcMs },
         )

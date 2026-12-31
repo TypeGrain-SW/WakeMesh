@@ -65,7 +65,7 @@ class AlarmAudioController(
     }
 
     override suspend fun holds(occurrenceId: OccurrenceId): Boolean = withContext(thread) {
-        queue.phaseOf(occurrenceId) != null
+        isForeground && queue.phaseOf(occurrenceId) != null
     }
 
     /** The service is in the foreground. Returns false when there is nothing to play. */
