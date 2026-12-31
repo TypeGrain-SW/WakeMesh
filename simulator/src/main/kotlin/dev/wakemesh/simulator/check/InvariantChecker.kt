@@ -3,6 +3,7 @@ package dev.wakemesh.simulator.check
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.OccurrenceId
@@ -28,9 +29,12 @@ data class Violation(val rule: String, val timeUtcMs: Long, val node: String, va
  * virtual timers, players and frames, the expectations from [ExpectedPlan].
  */
 class InvariantChecker(private val world: World) : WorldObserver {
+    private data class Started(val station: Station, val id: OccurrenceId, val planRevision: Long, val round: Int)
+
     private val found = ArrayList<Violation>()
     private val plans = Station.entries.associateWith { ExpectedPlan(it.id) }
-    private val everRang = HashSet<Pair<Station, OccurrenceId>>()
+    /** Sounds that have really started. Every round and every plan of a date needs its own. */
+    private val started = HashSet<Started>()
 
     /** Revisions of the rings that the user has stopped somewhere. */
     private val userStops = HashMap<OccurrenceId, Long>()
@@ -222,8 +226,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
         }
     }
 
-    override fun soundStarted(node: SimNode, id: OccurrenceId) {
-        everRang += node.station to id
+    override fun soundStarted(node: SimNode, id: OccurrenceId, version: EffectVersion) {
+        started += Started(node.station, id, version.planRevision, version.round)
         val plan = plan(node)
         val utc = node.clock.utcMs
         plan.openMoved(utc, world.loop.now)
@@ -277,7 +281,10 @@ class InvariantChecker(private val world: World) : WorldObserver {
     override fun frameSent(node: SimNode, payload: Payload, bytes: ByteArray) {
         if (payload is Payload.AlarmTriggered) {
             val id = OccurrenceId.parse(payload.message.occurrenceId)
-            if (id != null && node.station to id !in everRang) fail("R5", node, "reports a sound of ${name(id)} that never started")
+            val round = payload.message.round
+            if (id != null && Started(node.station, id, payload.message.planRevision, round) !in started) {
+                fail("R5", node, "reports a sound of ${name(id)} round $round that never started")
+            }
         }
         if (contains(bytes, PRIVATE_LABEL_BYTES)) fail("R7", node, "a private label is in a ${payload.kind} frame")
     }

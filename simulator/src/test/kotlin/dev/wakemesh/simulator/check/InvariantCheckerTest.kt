@@ -3,7 +3,10 @@ package dev.wakemesh.simulator.check
 import dev.wakemesh.domain.engine.Engine
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.PresenceRule.ALWAYS
 import dev.wakemesh.domain.model.PresenceRule.AWAY_ONLY
@@ -58,6 +61,23 @@ class InvariantCheckerTest {
             val found = violations(scenario, deafToPresence)
             assertTrue(found.any { it.rule == "R6" && it.node == "B" && "must be silent" in it.text }, "$scenario: $found")
         }
+    }
+
+    @Test
+    fun `a report of a later round without its sound is noticed`() {
+        // The first round has rung, so only the round tells that this report is false.
+        val boastful = brokenEngine { state, input, now ->
+            val transition = engine.reduce(state, input, now)
+            val sound = transition.effects.filterIsInstance<Effect.StartAudio>().firstOrNull { it.version.round == 1 }
+            if (state.self != Station.B.id || sound == null) return@brokenEngine transition
+            val message = Outbound.Triggered(sound.occurrenceId, sound.version.planRevision, sound.version.round)
+            val id = MessageId("00000000-0000-4000-8000-000000000001")
+            val report = Effect.Broadcast(EffectId("send/$id"), sound.version, id, setOf(Station.P.id), message)
+            val changed = transition.state.copy(pendingEffects = transition.state.pendingEffects - sound.id + (report.id to report))
+            transition.copy(state = changed, effects = transition.effects - sound + report)
+        }
+        val found = violations("t03-duplicate-snooze", boastful)
+        assertTrue(found.any { it.rule == "R5" && it.node == "B" && "round 1" in it.text }, found.toString())
     }
 
     @Test

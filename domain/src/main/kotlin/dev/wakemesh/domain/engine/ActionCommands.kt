@@ -17,19 +17,21 @@ import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.SnoozeVector
 
 internal fun Reduction.localStop(input: Input.LocalStop): Reply {
-    val occurrence = state.occurrences[input.occurrenceId]?.let(::heardNow) ?: return rejected(Reason.UNKNOWN_PLAN)
+    val known = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val occurrence = heardNow(known)
     refuseLocalAction(input.origin, occurrence)?.let { return it }
     dismiss(occurrence, Dismissal(self, input.origin.messageId, occurrence.planRevision))
     announce(
         input.origin,
-        occurrence.id,
+        known,
         Outbound.Stop(occurrence.id, occurrence.planRevision, occurrence.round),
     )
     return APPLIED
 }
 
 internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
-    val occurrence = state.occurrences[input.occurrenceId]?.let(::heardNow) ?: return rejected(Reason.UNKNOWN_PLAN)
+    val known = state.occurrences[input.occurrenceId] ?: return rejected(Reason.UNKNOWN_PLAN)
+    val occurrence = heardNow(known)
     refuseLocalAction(input.origin, occurrence)?.let { return it }
     val duration = input.durationSec ?: occurrence.snoozeSec
     if (duration !in 1..AlarmSpec.MAX_SNOOZE_SEC) return rejected(Reason.INVALID_PLAN)
@@ -40,7 +42,7 @@ internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
     mergeSnooze(occurrence, SnoozeVector(round, resume, self, input.origin.messageId))
     announce(
         input.origin,
-        occurrence.id,
+        known,
         Outbound.Snooze(occurrence.id, occurrence.planRevision, round, resume),
     )
     return APPLIED
@@ -149,9 +151,10 @@ private fun fitsWindow(occurrence: Occurrence, resumeUtcMs: Long): Boolean {
     return resumeUtcMs >= occurrence.firstBaseUtcMs && resumeUtcMs + maxOffsetMs <= end
 }
 
-private fun Reduction.announce(origin: Origin.Local, id: OccurrenceId, message: Outbound) {
-    val occurrence = state.occurrences.getValue(id)
-    val recipients = occurrence.targets.keys + state.household.ownerId - self
+/** Also reaches the targets of [before], the plan heard until now: a node that the move left out may still sound. */
+private fun Reduction.announce(origin: Origin.Local, before: Occurrence, message: Outbound) {
+    val occurrence = state.occurrences.getValue(before.id)
+    val recipients = before.targets.keys + occurrence.targets.keys + state.household.ownerId - self
     put(occurrence.copy(delivery = Delivery(origin.messageId, recipients)))
     broadcast(origin.messageId, occurrence.version, recipients, message)
 }

@@ -149,7 +149,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
             }
             is Effect.StartAudio -> if (player.start(effect.occurrenceId, effect.maxDurationMs)) {
                 trace("SOUND_START", "effect", corr) { listOf("occ" to alias(effect.occurrenceId), "round" to effect.version.round) }
-                world.observer.soundStarted(this, effect.occurrenceId)
+                world.observer.soundStarted(this, effect.occurrenceId, effect.version)
             }
             is Effect.StopAudio -> if (player.stop(effect.occurrenceId)) {
                 trace("SOUND_STOP", "effect", corr) { listOf("occ" to alias(effect.occurrenceId)) }

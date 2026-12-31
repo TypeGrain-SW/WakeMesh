@@ -1,5 +1,6 @@
 package dev.wakemesh.simulator.check
 
+import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.State
@@ -16,7 +17,7 @@ interface WorldObserver {
 
     fun committed(node: SimNode) = Unit
 
-    fun soundStarted(node: SimNode, id: OccurrenceId) = Unit
+    fun soundStarted(node: SimNode, id: OccurrenceId, version: EffectVersion) = Unit
 
     fun soundStopped(node: SimNode, id: OccurrenceId) = Unit
 

@@ -10,13 +10,17 @@ import dev.wakemesh.app.WakeMeshApp
 import dev.wakemesh.runtime.audio.PlaybackPhase
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.CoreProcess
+import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.PrivateEvents
 import dev.wakemesh.runtime.core.PrivateView
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -67,13 +71,13 @@ class DebugCommandReceiver : BroadcastReceiver() {
     }
 
     private suspend fun edit(process: CoreProcess, prepare: (PrivateView) -> AlarmEdit?): String {
-        val first = CompletableDeferred<PrivateView>()
+        val views = MutableStateFlow<PrivateView?>(null)
         val uid = Process.myUid()
         val client = process.hub.openPrivate(
             uid,
             object : PrivateEvents {
                 override fun onSchedule(sessionId: String, view: PrivateView) {
-                    first.complete(view)
+                    views.value = view
                 }
 
                 override fun onSessionEnded(reason: EndReason) = Unit
@@ -82,16 +86,24 @@ class DebugCommandReceiver : BroadcastReceiver() {
         return try {
             val session = client.beginAuth(uid)?.let { client.finishAuth(uid, it, AuthMethod.DEVICE_CREDENTIAL) }
             if (session == null) return "NO_SESSION"
-            val change = prepare(first.await()) ?: return "NO_ALARM"
-            client.edit(uid, session, change).name
+            val before = views.filterNotNull().first()
+            val change = prepare(before) ?: return "NO_ALARM"
+            val result = client.edit(uid, session, change)
+            if (result == EditResult.SAVED && change is AlarmEdit.Save && change.alarmId == null) {
+                val known = before.ids()
+                createdId = views.filterNotNull().map { it.ids() - known }.first { it.isNotEmpty() }.first()
+            }
+            result.name
         } finally {
             client.close()
         }
     }
 
-    /** The newest one-shot, rung or not, gets a new time, as in the editor. */
+    private fun PrivateView.ids(): Set<String> = alarms.map { it.spec.alarmId.value }.toSet()
+
+    /** Moves only the alarm that [RING_SOON] has made in this process, never another one of the device. */
     private fun moveLast(view: PrivateView, leadSec: Long): AlarmEdit.Save? {
-        val last = view.alarms.filter { it.spec.oneShotDate != null }.maxByOrNull { it.spec.oneShotDate!!.atTime(it.spec.localTime) }
+        val last = view.alarms.firstOrNull { it.spec.alarmId.value == createdId }
         return last?.let { oneShot(view, leadSec).copy(alarmId = it.spec.alarmId.value, baseRevision = it.revision) }
     }
 
@@ -113,6 +125,10 @@ class DebugCommandReceiver : BroadcastReceiver() {
     }
 
     private companion object {
+        /** The system makes a new receiver for every command. */
+        @Volatile
+        var createdId: String? = null
+
         const val PREFIX = "dev.wakemesh.debug"
         const val RING_SOON = "$PREFIX.RING_SOON"
         const val MOVE_LAST = "$PREFIX.MOVE_LAST"

@@ -309,6 +309,25 @@ class MovedDateTest {
     }
 
     @Test
+    fun `a Stop or a Snooze also reaches a sounding node that the move has left out`() {
+        val offsets = workAlarm().targets.map { it.copy(offsetSec = 0) }
+        val actions = listOf<TestNode.() -> Reply>({ stop("stop") }, { snooze("snooze") })
+        for (action in actions) {
+            val mesh = mesh(workAlarm().copy(targets = offsets))
+            mesh.runTo(clock("07:01:00"))
+            mesh.p.edit(workAlarm(43, time = "07:05").copy(targets = offsets.filter { it.deviceId != O }))
+            mesh.deliver()
+            mesh.runTo(clock("07:06:00"))
+            assertEquals(setOf(today), mesh.o.playing, "the old ring goes on")
+            assertEquals(ResultCode.APPLIED, action(mesh.p).code)
+            assertTrue(O in mesh.p.occurrence(today).delivery!!.unconfirmed)
+            mesh.deliver()
+            mesh.nodes.values.forEach { assertTrue(it.playing.isEmpty(), "${it.id}") }
+            assertTrue(mesh.p.occurrence(today).delivery!!.unconfirmed.isEmpty())
+        }
+    }
+
+    @Test
     fun `an old Stop that comes after the new time does not end the sound`() {
         val plans = authored(workAlarm(43, time = "07:05"))
         val station = TestNode(B, FakeClock(eve))
