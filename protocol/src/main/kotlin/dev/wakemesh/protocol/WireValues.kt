@@ -20,6 +20,9 @@ enum class AckReason {
 
 enum class DeviceRole { PHONE, BEDROOM, OFFICE }
 
+/** Rights in a composition. The owner needs none of them. */
+enum class MemberRight { CONTROL_ACTIVE }
+
 enum class PowerMode { EXTERNAL_POWER, BATTERY_BACKUP, LOW_POWER, EMERGENCY, THERMAL_PROTECTION, UNKNOWN }
 
 enum class Readiness { READY, NOT_READY, UNKNOWN }
@@ -55,4 +58,15 @@ val Ack.confirmsApplied: Boolean
         AckResult.APPLIED -> true
         AckResult.DUPLICATE -> reason.isEmpty()
         else -> false
+    }
+
+/**
+ * Result of the first copy when this is a DUPLICATE, otherwise null. A refusal always has a reason, so
+ * an empty reason means APPLIED. A copy of a STALE message is answered with STALE.
+ */
+val Ack.duplicateOf: AckResult?
+    get() = when {
+        result != AckResult.DUPLICATE.name -> null
+        confirmsApplied -> AckResult.APPLIED
+        else -> AckResult.REJECTED
     }

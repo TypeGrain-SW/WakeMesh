@@ -11,6 +11,8 @@ import dev.wakemesh.protocol.v1.Ack
 import dev.wakemesh.protocol.v1.AlarmArmed
 import dev.wakemesh.protocol.v1.AlarmUpsert
 import dev.wakemesh.protocol.v1.Envelope
+import dev.wakemesh.protocol.v1.Membership
+import dev.wakemesh.protocol.v1.MembershipDocument
 import dev.wakemesh.protocol.v1.OccurrenceAction
 import java.io.ByteArrayOutputStream
 
@@ -84,6 +86,18 @@ object GoldenFixtures {
                 header(8, O, B, T0711 + 2500),
                 Payload.Ack(applied(messageId(7))),
             ),
+            valid(
+                "09-membership-p-to-b",
+                "P sends composition 2 to B, the signature is synthetic",
+                planHeader(9, P, B, PLANNED_AT).copy(membershipEpoch = 2),
+                Payload.Membership(membership()),
+            ),
+            valid(
+                "10-upsert-skip-revisions",
+                "Repeated plan 42: skip 43 of the first date is cancelled by 44, the second date is skipped by 45",
+                planHeader(10, P, B, PLANNED_AT),
+                Payload.AlarmUpsert(upsertWithSkips()),
+            ),
         )
     }
 
@@ -153,6 +167,25 @@ object GoldenFixtures {
                 WireErrorCode.INVALID_FIELD,
                 "resume_utc_ms",
             ),
+            invalid(
+                "37-skip-revision-zero",
+                "An explicit zero is not the same as a missing skip_revision",
+                rawEnvelope(
+                    planHeader(37, P, B, PLANNED_AT),
+                    Payload.AlarmUpsert(
+                        upsert().toBuilder().apply { setOccurrences(0, getOccurrences(0).toBuilder().setSkipRevision(0)) }.build(),
+                    ),
+                ),
+                WireErrorCode.INVALID_FIELD,
+                "occurrences[0].skip_revision",
+            ),
+            invalid(
+                "38-membership-without-signature",
+                "A composition is never accepted without the signature of the owner",
+                rawEnvelope(planHeader(38, P, B, PLANNED_AT), Payload.Membership(membership().toBuilder().clearSignature().build())),
+                WireErrorCode.INVALID_FIELD,
+                "signature",
+            ),
         )
     }
 
@@ -194,6 +227,7 @@ object GoldenFixtures {
             is Payload.AlarmArmed -> describe(payload.message)
             is Payload.AlarmSnooze -> describe(payload.message)
             is Payload.AlarmDismiss -> describe(payload.message)
+            is Payload.Membership -> describe(payload.message)
             is Payload.Ack -> describe(payload.message)
             else -> error("no JSON form for ${payload.kind}")
         },
@@ -215,9 +249,40 @@ object GoldenFixtures {
             },
         ),
         "occurrences" to upsert.occurrencesList.map {
-            linkedMapOf("occurrenceId" to it.occurrenceId, "baseUtcMs" to it.baseUtcMs, "skipped" to it.skipped)
+            buildMap {
+                put("occurrenceId", it.occurrenceId)
+                put("baseUtcMs", it.baseUtcMs)
+                put("skipped", it.skipped)
+                if (it.hasSkipRevision()) put("skipRevision", it.skipRevision)
+            }
         },
     )
+
+    /** [Membership.getDocument] is what the owner signs; its parsed form is only for the reader. */
+    private fun describe(membership: Membership): Map<String, Any?> {
+        val document = MembershipDocument.parseFrom(membership.document)
+        return linkedMapOf(
+            "documentHex" to hex(membership.document),
+            "signatureHex" to hex(membership.signature),
+            "document" to linkedMapOf(
+                "groupId" to document.groupId,
+                "epoch" to document.epoch,
+                "ownerId" to document.ownerId,
+                "members" to document.membersList.map {
+                    linkedMapOf(
+                        "deviceId" to it.deviceId,
+                        "role" to it.role,
+                        "rights" to it.rightsList.toList(),
+                        "tlsKeyHex" to hex(it.tlsKey),
+                        "signKeyHex" to hex(it.signKey),
+                        "hpkeKeyHex" to hex(it.hpkeKey),
+                    )
+                },
+            ),
+        )
+    }
+
+    private fun hex(bytes: ByteString) = bytes.joinToString("") { "%02x".format(it) }
 
     private fun describe(armed: AlarmArmed) = linkedMapOf(
         "alarmId" to armed.alarmId,

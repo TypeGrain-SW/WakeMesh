@@ -14,6 +14,9 @@ enum class WireErrorCode {
 
     /** A field breaks the contract. */
     INVALID_FIELD,
+
+    /** A composition that the expected owner did not sign. */
+    UNTRUSTED,
 }
 
 /**
@@ -32,6 +35,7 @@ data class WireError(
         get() = when {
             messageId == null -> null
             code == WireErrorCode.UNSUPPORTED_VERSION -> AckReason.UNSUPPORTED_VERSION
+            code == WireErrorCode.UNTRUSTED -> AckReason.FORBIDDEN
             else -> AckReason.INVALID_STATE
         }
 }

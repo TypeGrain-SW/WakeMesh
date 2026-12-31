@@ -15,6 +15,7 @@ enum class Kind {
     ALARM_SNOOZE,
     ALARM_SKIP,
     PRESENCE_UPDATE,
+    MEMBERSHIP,
     ACK,
     ERROR,
 }
