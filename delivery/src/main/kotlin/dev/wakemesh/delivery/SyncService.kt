@@ -1,11 +1,5 @@
-package dev.wakemesh.simulator.node
+package dev.wakemesh.delivery
 
-import dev.wakemesh.delivery.DeliveryPolicy
-import dev.wakemesh.delivery.isCovered
-import dev.wakemesh.delivery.snapshotInputs
-import dev.wakemesh.delivery.toPayload
-import dev.wakemesh.delivery.toSnapshotRecords
-import dev.wakemesh.delivery.toSyncRequest
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
@@ -23,14 +17,17 @@ import dev.wakemesh.protocol.assembleSnapshot
 import dev.wakemesh.protocol.v1.OccurrenceOutcome
 import dev.wakemesh.protocol.v1.Snapshot
 import dev.wakemesh.protocol.v1.SnapshotRecord
-import dev.wakemesh.simulator.net.Station
 
 /**
  * Reconciliation after a link returns, a deadline passes or a peer refuses a message. Every node
  * pulls from its peer: SYNC_REQUEST, then all SNAPSHOT pages, applied in one transaction. What a
  * snapshot cannot carry (presence, readiness) follows as ordinary messages.
  */
-class SyncService(private val node: SimNode, private val messenger: Messenger) {
+class SyncService internal constructor(
+    private val node: DeliveryNode,
+    private val messenger: Messenger,
+    private val pageRecords: Int,
+) {
     /** Volatile, in monotonic time. A request is open until a complete snapshot is applied. */
     private val open = HashMap<DeviceId, Long>()
     private val lastRequest = HashMap<DeviceId, Long>()
@@ -41,51 +38,50 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     /** Stop and Snooze results in the last snapshot made for each peer. */
     private val shown = HashMap<DeviceId, List<OccurrenceOutcome>>()
 
-    fun reset() {
+    internal fun reset() {
         open.clear()
         lastRequest.clear()
         pages.clear()
         shown.clear()
     }
 
-    fun requestAll(cause: String) = (node.state.household.members - node.station.id).sortedBy { it.value }.forEach { request(it, cause) }
+    suspend fun requestAll(cause: String) = (node.state.household.members - node.state.self).sortedBy { it.value }.forEach { request(it, cause) }
 
-    fun request(peer: DeviceId, cause: String) {
-        val station = Station.of(peer) ?: return
+    suspend fun request(peer: DeviceId, cause: String) {
         // A new link starts a new exchange anyway.
-        if (peer !in node.state.household.members || !node.world.network.isUp(node.station, station)) return
-        val now = node.clock.monotonicMs
+        if (peer !in node.state.household.members || !node.isConnected(peer)) return
+        val now = node.monotonicMs
         lastRequest[peer] = now
         open[peer] = now
         messenger.dropFor(peer, Kind.SYNC_REQUEST)
-        val corr = "sync:${node.station}-$station"
-        node.trace("SYNC_START", cause, corr) { listOf("with" to station) }
+        val corr = "sync:${node.state.self.value}-${peer.value}"
+        node.trace("SYNC_START", cause, corr) { listOf("with" to peer) }
         messenger.enqueueStatus(peer, Payload.SyncRequest(node.state.toSyncRequest()), corr)
         node.later(DeliveryPolicy.STATUS_TTL_MS) { if (open[peer] == now) request(peer, "no-snapshot") }
     }
 
-    fun onRequest(peer: DeviceId, corr: String): Reply {
+    internal suspend fun onRequest(peer: DeviceId, corr: String): Reply {
         sendSnapshot(peer, corr)
         val state = node.state
         presence().forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         receipts(peer).forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         // The peer had a reason to compare, so this node compares too, but does not answer forever.
         val last = lastRequest[peer]
-        if (last == null || node.clock.monotonicMs - last > DEBOUNCE_MS) request(peer, "mutual")
+        if (last == null || node.monotonicMs - last > DEBOUNCE_MS) request(peer, "mutual")
         return Messenger.ACCEPTED
     }
 
-    private fun sendSnapshot(peer: DeviceId, corr: String) {
+    private suspend fun sendSnapshot(peer: DeviceId, corr: String) {
         // Pages of an older snapshot are useless once a new one is made.
         messenger.dropFor(peer, Kind.SNAPSHOT)
-        val all = node.state.toSnapshotRecords(node.clock.utcMs)
+        val all = node.state.toSnapshotRecords(node.utcMs)
         shown[peer] = all.outcomes()
-        val chunks = all.chunked(node.world.settings.snapshotPageRecords).ifEmpty { listOf(emptyList()) }
-        val id = node.world.ids.nextUuid()
+        val chunks = all.chunked(pageRecords).ifEmpty { listOf(emptyList()) }
+        val id = node.newId().value
         chunks.forEachIndexed { index, records ->
             val page = Snapshot.newBuilder()
                 .setSnapshotId(id)
-                .setWriterId(node.station.id.value)
+                .setWriterId(node.state.self.value)
                 .setWatermark(node.state.alarms.values.maxOfOrNull { it.latestRevision } ?: 0)
                 .setPage(index + 1)
                 .setTotal(chunks.size)
@@ -96,7 +92,7 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     }
 
     /** Pages are kept in memory: an unfinished snapshot changes nothing and is requested again. */
-    fun onPage(origin: Origin.Remote, page: Snapshot, corr: String): Reply {
+    internal suspend fun onPage(origin: Origin.Remote, page: Snapshot, corr: String): Reply {
         val peer = origin.senderId
         if (page.writerId != peer.value) return Reply(ResultCode.REJECTED, Reason.FORBIDDEN)
         val unfinished = pages.getOrPut(peer, ::LinkedHashMap)
@@ -118,7 +114,7 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
         return Messenger.ACCEPTED
     }
 
-    private fun complete(origin: Origin.Remote, snapshot: SnapshotAssembly.Complete, corr: String) {
+    private suspend fun complete(origin: Origin.Remote, snapshot: SnapshotAssembly.Complete, corr: String) {
         val peer = origin.senderId
         val state = node.state
         val inputs = snapshotInputs(state, peer, snapshot.snapshotId, origin.sentUtcMs, origin.membershipEpoch, snapshot.records)
@@ -126,19 +122,19 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
         val confirmed = state.occurrences.values.mapNotNull { occurrence ->
             occurrence.delivery?.takeIf { peer in it.unconfirmed && isCovered(occurrence, outcomes) }
         }.map { Input.PeerAck(origin, it.messageId, ResultCode.APPLIED) }
-        node.trace("SNAPSHOT_COMPLETE", "sync", corr) { listOf("from" to Station.alias(peer), "records" to snapshot.records.size) }
-        if (inputs.isNotEmpty() || confirmed.isNotEmpty()) node.applyAll(inputs + confirmed, "sync", corr)
+        node.trace("SNAPSHOT_COMPLETE", "sync", corr) { listOf("from" to peer, "records" to snapshot.records.size) }
+        if (inputs.isNotEmpty() || confirmed.isNotEmpty()) node.apply(inputs + confirmed, "sync", corr)
         open.remove(peer)
         // The peer may wait for a confirmation of its Stop or Snooze. The result could come from a
         // third node after the last snapshot for this peer, so compare with what it was shown.
-        if (shown[peer] != node.state.toSnapshotRecords(node.clock.utcMs).outcomes()) sendSnapshot(peer, corr)
+        if (shown[peer] != node.state.toSnapshotRecords(node.utcMs).outcomes()) sendSnapshot(peer, corr)
     }
 
     private fun List<SnapshotRecord>.outcomes(): List<OccurrenceOutcome> = filter { it.hasOutcome() }.map { it.outcome }
 
     /** Current readiness of this node: an old receipt may have expired on the way. */
     private fun receipts(peer: DeviceId): List<Outbound> = node.state.occurrences.values.mapNotNull { occurrence ->
-        val plan = occurrence.targets[node.station.id]
+        val plan = occurrence.targets[node.state.self]
         val concerned = peer in occurrence.targets || peer == node.state.household.ownerId
         if (plan == null || plan.armState != ArmState.ARMED || !concerned) return@mapNotNull null
         Outbound.Armed(occurrence.id, occurrence.planRevision, occurrence.round, plan.triggerUtcMs)
@@ -146,7 +142,7 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
 
     private fun presence(): List<Outbound> {
         val state = node.state
-        if (state.household.ownerId != node.station.id) return emptyList()
+        if (state.household.ownerId != node.state.self) return emptyList()
         val known = state.presence
         return listOfNotNull(
             known.manual?.let { message(known.manualSeq, PresenceSource.MANUAL, it) },

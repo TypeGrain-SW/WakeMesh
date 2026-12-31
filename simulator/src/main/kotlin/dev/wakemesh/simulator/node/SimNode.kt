@@ -45,7 +45,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
     val disk = Disk(state)
     val scheduler: VirtualScheduler = VirtualScheduler(world.loop, clock, ::onTimer)
     val player: VirtualPlayer = VirtualPlayer(world.loop, clock, ::onRingLimit)
-    val messenger = Messenger(this)
+    val delivery = SimDelivery(this)
 
     var powered = true
         private set
@@ -155,8 +155,8 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
                 trace("SOUND_STOP", "effect", corr) { listOf("occ" to alias(effect.occurrenceId)) }
                 world.observer.soundStopped(this, effect.occurrenceId)
             }
-            is Effect.Broadcast -> messenger.enqueue(effect, corr)
-            is Effect.RequestSnapshot -> messenger.sync.request(effect.peer, "revision-conflict")
+            is Effect.Broadcast -> delivery.run { enqueue(effect, corr) }
+            is Effect.RequestSnapshot -> delivery.run { sync.request(effect.peer, "revision-conflict") }
             is Effect.Notify -> trace("NOTICE", "effect", corr) {
                 listOf("notice" to effect.notice, "occ" to effect.occurrenceId?.let(::alias))
             }
@@ -224,7 +224,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         trace("CLOCK_SET", "system", "-") { listOf("errorMs" to clock.errorMs) }
         scheduler.onClockChanged()
         guarded { apply(Input.Reconcile(ReconcileReason.TIME_SET), "system", "clock-set") }
-        guarded { messenger.sync.requestAll("clock-set") }
+        guarded { delivery.run { sync.requestAll("clock-set") } }
     }
 
     fun setZone(zone: ZoneId) {
@@ -246,7 +246,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
     private fun maintain() {
         later(DAY_MS, ::maintain)
         apply(Input.Reconcile(ReconcileReason.PERIODIC), "system", "daily")
-        messenger.sync.requestAll("daily")
+        delivery.run { sync.requestAll("daily") }
     }
 
     private fun endProcess(event: String, cause: String) {
@@ -254,7 +254,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         incarnation++
         queue.clear()
         draining = false
-        messenger.reset()
+        delivery.reset()
         trace(event, cause, "-") { listOf("pendingEffects" to disk.image.journal.size, "outbox" to disk.image.outbox.size) }
         world.observer.soundCut(this, player.cut())
         world.network.refresh()

@@ -1,22 +1,10 @@
 package dev.wakemesh.simulator.node
 
-import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.delivery.MessageKey
+import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.EffectId
-import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.State
-import dev.wakemesh.protocol.Payload
-
-data class OutboxKey(val messageId: MessageId, val recipient: DeviceId)
-
-/** One message for one recipient. A retry keeps the ID, the send time and the deadline. */
-data class OutboxEntry(
-    val key: OutboxKey,
-    val payload: Payload,
-    val sentUtcMs: Long,
-    val expiresUtcMs: Long,
-    val corr: String,
-)
 
 /** An effect that must still be executed or confirmed. */
 data class JournalEntry(val effect: Effect, val corr: String, val attempts: Int = 0)
@@ -25,7 +13,7 @@ data class JournalEntry(val effect: Effect, val corr: String, val attempts: Int 
 data class DiskImage(
     val state: State,
     val journal: Map<EffectId, JournalEntry> = emptyMap(),
-    val outbox: Map<OutboxKey, OutboxEntry> = emptyMap(),
+    val outbox: Map<MessageKey, QueuedMessage> = emptyMap(),
 )
 
 /** Storage with atomic transactions: a crash sees the image before or after, never between. */
@@ -54,11 +42,11 @@ class Disk(state: State) {
         image = image.copy(journal = image.journal + (id to entry.copy(attempts = entry.attempts + 1)))
     }
 
-    fun putOutbox(entries: List<OutboxEntry>) {
+    fun putOutbox(entries: List<QueuedMessage>) {
         image = image.copy(outbox = image.outbox + entries.associateBy { it.key })
     }
 
-    fun removeOutbox(keys: Collection<OutboxKey>) {
+    fun removeOutbox(keys: Collection<MessageKey>) {
         image = image.copy(outbox = image.outbox - keys.toSet())
     }
 }

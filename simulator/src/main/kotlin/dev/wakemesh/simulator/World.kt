@@ -42,10 +42,10 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
         loop,
         random.fork("network"),
         isRunning = { node(it).running },
-        deliver = { node(it.to).messenger.receive(it) },
+        deliver = { node(it.to).delivery.receive(it) },
         onLinkUp = { a, b ->
-            node(a).messenger.onLinkUp(b)
-            node(b).messenger.onLinkUp(a)
+            linkUp(a, b)
+            linkUp(b, a)
         },
     ).also { it.profile = settings.profile }
 
@@ -54,6 +54,10 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
     val nodes: Map<Station, SimNode> = Station.entries.associateWith { station ->
         val error = settings.clocks[station] ?: ClockError()
         SimNode(station, this, VirtualClock(loop, station.name, error.offsetMs, error.driftPpm), State(station.id, HOUSEHOLD))
+    }
+
+    private fun linkUp(station: Station, peer: Station) = node(station).run {
+        guarded { delivery.run { onLinkUp(peer.id) } }
     }
 
     /** Call once, after the observer is set. */
