@@ -61,6 +61,7 @@ internal fun EditResult.message(): Int = when (this) {
 internal fun ReadinessIssue.message(): Int = when (this) {
     ReadinessIssue.STORAGE_FAILED -> R.string.issue_storage
     ReadinessIssue.EXACT_ALARMS_OFF -> R.string.issue_exact_alarms
+    ReadinessIssue.ALARMS_MUTED -> R.string.issue_muted
     ReadinessIssue.NOTIFICATIONS_OFF -> R.string.issue_notifications
     ReadinessIssue.FULL_SCREEN_OFF -> R.string.issue_full_screen
 }

@@ -17,6 +17,7 @@ import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.runtime.R
+import dev.wakemesh.runtime.audio.mutesAlarms
 import dev.wakemesh.runtime.scheduling.NoticeSink
 import java.io.File
 import java.io.IOException
@@ -39,6 +40,7 @@ internal class AndroidPlatform(private val context: Context) {
             exactAlarms = alarms.canScheduleExactAlarms(),
             notifications = notifications.areNotificationsEnabled(),
             fullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || notifications.canUseFullScreenIntent(),
+            audible = !notifications.mutesAlarms(),
             batteryPercent = battery?.let(::percent),
             externalPower = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.takeIf { it >= 0 }?.let { it != 0 },
         )
