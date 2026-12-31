@@ -15,7 +15,7 @@
 | compileSdk | 37.1 | Требуют Compose 1.13.1 и новее. На поведение приложения не влияет, его задаёт targetSdk |
 | Байткод | Java 17 | Собирается JDK 17+, проверено на 23, в CI 21 |
 | UI | Compose, временно | Решение подтвердить замером первого кадра, PSS и плавности на планшете. При провале перейти на Android Views |
-| Модули | domain, protocol, channel, simulator (JVM); runtime-android, app (Android) | RFC §5. Остальные выделять при появлении зависимостей |
+| Модули | domain, protocol, channel, delivery, simulator (JVM); runtime-android, app (Android) | RFC §5. `delivery` переводит сообщения домена в WM/1 и обратно, задаёт сроки и повторы. Он отдельный, чтобы приложение и симулятор работали на одном коде, а домен не зависел от protobuf. Остальные выделять при появлении зависимостей |
 
 Без Android SDK или с `-Pwakemesh.jvmOnly=true` settings подключает только JVM-модули. Правки схем сопровождаются тестом потребителя. Публичный DTO `dev.wakemesh.domain.publicapi` содержит только поля белого списка, набор полей закреплён тестом.
 

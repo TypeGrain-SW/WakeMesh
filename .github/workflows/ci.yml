@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :channel:test :simulator:test
+      - run: ./gradlew -Pwakemesh.jvmOnly=true :domain:test :protocol:test :channel:test :delivery:test :simulator:test
   android:
     name: Android tests, lint and debug APK
     runs-on: ubuntu-latest

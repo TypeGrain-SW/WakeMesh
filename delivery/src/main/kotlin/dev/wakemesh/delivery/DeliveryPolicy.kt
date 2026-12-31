@@ -1,11 +1,10 @@
-package dev.wakemesh.simulator.node
+package dev.wakemesh.delivery
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.Kind
-import dev.wakemesh.simulator.core.SimRandom
 
 /** Retry intervals and deadlines of RFC section 9. */
 object DeliveryPolicy {
@@ -44,11 +43,15 @@ object DeliveryPolicy {
         return minOf(nowUtcMs + SCHEDULE_TTL_MS, maxOf(base + ACTION_WINDOW_MS, nowUtcMs + STATUS_TTL_MS))
     }
 
-    /** 0.5, 1, 2, 4, 8 s and so on up to 60 s, with jitter. */
-    fun retryDelayMs(attempt: Int, random: SimRandom): Long {
+    /**
+     * 0.5, 1, 2, 4, 8 s and so on up to 60 s, with jitter.
+     *
+     * @param random gives a number from the first argument up to the second, which is excluded
+     */
+    fun retryDelayMs(attempt: Int, random: (from: Long, until: Long) -> Long): Long {
         val delay = minOf(FIRST_RETRY_MS shl minOf(attempt, 10), MAX_RETRY_MS)
         val jitter = delay * JITTER_PERCENT / 100
-        return delay + random.nextLong(-jitter, jitter + 1)
+        return delay + random(-jitter, jitter + 1)
     }
 
     fun isAction(kind: Kind) = kind == Kind.ALARM_DISMISS || kind == Kind.ALARM_SNOOZE

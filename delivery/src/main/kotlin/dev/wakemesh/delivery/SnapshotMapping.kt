@@ -1,4 +1,4 @@
-package dev.wakemesh.simulator.mapping
+package dev.wakemesh.delivery
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.engine.Limits

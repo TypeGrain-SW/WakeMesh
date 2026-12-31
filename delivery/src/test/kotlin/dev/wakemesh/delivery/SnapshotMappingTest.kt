@@ -1,4 +1,4 @@
-package dev.wakemesh.simulator.mapping
+package dev.wakemesh.delivery
 
 import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
@@ -12,20 +12,16 @@ import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.protocol.v1.Occurrence
-import dev.wakemesh.simulator.World
-import dev.wakemesh.simulator.net.Station
-import dev.wakemesh.simulator.scenario.Step
-import dev.wakemesh.simulator.scenario.alarmSpec
-import dev.wakemesh.simulator.scenario.at
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.DayOfWeek
 import java.time.LocalDate
 
 class SnapshotMappingTest {
     private val engine = WakeEngine()
     private val start = at("2026-12-30T22:00:00")
-    private val household = Household(Station.P.id, 1, Station.entries.map { it.id }.toSet())
+    private val household = Household(PHONE, 1, setOf(PHONE, BEDROOM, OFFICE))
 
     private fun State.reduce(input: Input, day: Int): State =
         engine.reduce(this, input, TimeSample(start + day * DAY_MS, day * DAY_MS, "boot")).state
@@ -37,11 +33,11 @@ class SnapshotMappingTest {
 
     @Test
     fun `an old daily plan keeps its future labels and drops the oldest ones`() {
-        var state = State(Station.P.id, household)
-            .reduce(Input.UpsertAlarm(local("plan"), alarmSpec(Step.SetAlarm(42, "07:00", weekdays = (1..7).toList()))), day = 0)
+        var state = State(PHONE, household)
+            .reduce(Input.UpsertAlarm(local("plan"), alarmSpec(DayOfWeek.entries.toSet())), day = 0)
         for (day in 1..40) state = state.reduce(Input.Reconcile(ReconcileReason.PERIODIC), day)
         val skipped = LocalDate.parse("2027-02-20")
-        state = state.reduce(Input.SkipOccurrence(local("skip"), OccurrenceId(World.alarmId(1), skipped), 43, true), day = 40)
+        state = state.reduce(Input.SkipOccurrence(local("skip"), OccurrenceId(ALARM, skipped), 43, true), day = 40)
 
         val dates = labels(state, day = 40).map { checkNotNull(OccurrenceId.parse(it.occurrenceId)).date }
 
