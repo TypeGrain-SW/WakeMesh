@@ -72,12 +72,16 @@ class StationPairing internal constructor(
         return PairingTicket(host, port, KeyFingerprint.of(self.tlsKey), nonce, nowUtcMs + PairingInvitation.LIFETIME_MS)
     }
 
-    /** Also disconnects the peer that took the invitation. Too late when the composition is being saved. */
+    /**
+     * Also disconnects the peer that took the invitation. Too late when the composition is being saved or is
+     * saved: the peer then still gets its answer.
+     */
     @Synchronized
     fun cancel() {
         if (saving != null) return
         invitation = invitation.cancel(nowMs())
-        claimed?.close()
+        val isCompleted = (invitation.stage as? InvitationStage.Closed)?.end == InvitationEnd.COMPLETED
+        if (!isCompleted) claimed?.close()
     }
 
     /**
