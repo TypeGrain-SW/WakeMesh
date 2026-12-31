@@ -5,23 +5,23 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.protobuf.ByteString
+import dev.wakemesh.delivery.MessageKey
+import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.AlarmTarget
 import dev.wakemesh.domain.model.Authority
 import dev.wakemesh.domain.model.DeviceId
-import dev.wakemesh.domain.model.Effect
-import dev.wakemesh.domain.model.EffectId
-import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Origin
-import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.protocol.MembershipTrust
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.v1.AlarmDelete
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
@@ -99,18 +99,40 @@ class RoomStateStoreTest {
         assertTrue(file.length() >= 8_192)
     }
 
+    private fun message(id: String, recipient: String, sentUtcMs: Long = 10): QueuedMessage {
+        val payload = Payload.AlarmDelete(AlarmDelete.newBuilder().setAlarmId("work").setRevision(2).build())
+        return QueuedMessage(MessageKey(MessageId(id), DeviceId(recipient)), payload, sentUtcMs, sentUtcMs + 1_000, "corr-$id")
+    }
+
     @Test
-    fun outboxIgnoresRepeatedEnqueue() = runBlocking {
+    fun outboxKeepsTheOrderAndSurvivesReopening() = runBlocking {
+        // The IDs are not in order, so an order by ID would be seen.
+        val messages = listOf(message("z", "P"), message("z", "O"), message("a", "P"))
+        RoomOutbox(database).add(messages.take(2))
+        RoomOutbox(database).add(messages.drop(2))
+        database.close()
+        database = DatabaseFactory.open(context, NAME)
         val outbox = RoomOutbox(database)
-        val peers = setOf(DeviceId("P"), DeviceId("O"))
-        val effect = Effect.Broadcast(
-            EffectId("e"), EffectVersion(1, 0, 0), MessageId("m"), peers, Outbound.Delete(AlarmId("work"), 2),
-        )
-        outbox.enqueue(effect, 10)
-        outbox.countAttempt(MessageId("m"), DeviceId("P"), 11)
-        outbox.enqueue(effect, 20)
-        assertEquals(peers, outbox.entries().map { it.recipient }.toSet())
-        assertEquals(1, outbox.entries().single { it.recipient.value == "P" }.attempts)
+        assertEquals(messages, outbox.load())
+        outbox.remove(messages[0].key)
+        assertEquals(messages.drop(1), outbox.load())
+    }
+
+    @Test
+    fun outboxKeepsTheFirstOfRepeatedMessages() = runBlocking {
+        val outbox = RoomOutbox(database)
+        outbox.add(listOf(message("m", "P")))
+        outbox.add(listOf(message("m", "P", sentUtcMs = 99), message("m", "O")))
+        assertEquals(listOf(message("m", "P"), message("m", "O")), outbox.load())
+    }
+
+    @Test
+    fun aDamagedMessageDoesNotHideTheOthers() = runBlocking {
+        val outbox = RoomOutbox(database)
+        outbox.add(listOf(message("m", "P")))
+        val damaged = OutboxRow(messageId = "x", recipientId = "P", kind = "NEW", payload = byteArrayOf(1), sentUtcMs = 1, expiresUtcMs = 2, corr = "")
+        database.outboxDao().add(listOf(damaged, damaged.copy(messageId = "y", kind = "ALARM_DELETE")))
+        assertEquals(listOf(message("m", "P")), outbox.load())
     }
 
     @Test
@@ -155,6 +177,33 @@ class RoomStateStoreTest {
         val expected = stored.copy(state = stored.state.copy(inbox = emptyMap(), pendingEffects = emptyMap()))
         assertTrue(stored.state.alarms.isNotEmpty() && stored.state.occurrences.isNotEmpty())
         assertEquals(LoadResult.Loaded(expected), loaded)
+    }
+
+    @Test
+    fun planAndGroupOfVersion2SurviveTheMigration() = runBlocking {
+        val group = GroupRecord(MembershipTrust("group", "P", ByteString.copyFromUtf8("key")), ByteString.copyFromUtf8("document"))
+        val stored = StoredState(planned(), 3, group)
+        val rows = RowChanges.between(null, stored)
+        val membership = checkNotNull(rows.membership)
+        migrations.createDatabase(NAME, 2).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            execSQL(
+                "INSERT INTO membership (id, groupId, ownerId, ownerSignKey, message) VALUES (0, ?, ?, ?, ?)",
+                arrayOf<Any>(membership.groupId, membership.ownerId, membership.ownerSignKey, membership.message),
+            )
+            execSQL("INSERT INTO outbox (messageId, recipientId, payload, createdUtcMs, attempts) VALUES ('m', 'P', x'01', 1, 0)")
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val loaded = RoomStateStore(migrated).load() as LoadResult.Loaded
+        val messages = RoomOutbox(migrated).load()
+        migrated.close()
+        assertEquals(stored.state.alarms, loaded.stored.state.alarms)
+        assertEquals(group, loaded.stored.group)
+        assertEquals(emptyList<QueuedMessage>(), messages)
     }
 
     /** Every version step also needs a test with a plan, see above. */

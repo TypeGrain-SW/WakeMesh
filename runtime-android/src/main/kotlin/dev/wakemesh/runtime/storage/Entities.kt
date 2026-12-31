@@ -70,15 +70,17 @@ data class EffectRow(
     val attempts: Int = 0,
 )
 
-/** One message for one recipient. Delivery belongs to the transport; here it is only data. */
-@Entity(tableName = "outbox", primaryKeys = ["messageId", "recipientId"])
+/** One message for one recipient, as the delivery has put it in the queue. */
+@Entity(tableName = "outbox", indices = [Index("messageId", "recipientId", unique = true)])
 data class OutboxRow(
+    /** Order in which the messages were put. */
+    @PrimaryKey(autoGenerate = true) val position: Long = 0,
     val messageId: String,
     val recipientId: String,
+    val kind: String,
+    /** WM/1 message without the envelope. */
     val payload: ByteArray,
-    val createdUtcMs: Long,
-    val deadlineUtcMs: Long? = null,
-    val attempts: Int = 0,
-    val lastAttemptUtcMs: Long? = null,
-    val lastAck: String? = null,
+    val sentUtcMs: Long,
+    val expiresUtcMs: Long,
+    val corr: String,
 )

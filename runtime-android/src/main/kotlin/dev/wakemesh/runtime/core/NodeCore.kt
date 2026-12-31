@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.DeviceId
@@ -13,7 +14,6 @@ import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.State
-import dev.wakemesh.domain.model.Transition
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.protocol.MembershipTrust
@@ -22,7 +22,9 @@ import dev.wakemesh.runtime.receiver.CoreEntryPoint
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.scheduling.EffectHost
+import dev.wakemesh.runtime.scheduling.MessageSink
 import dev.wakemesh.runtime.scheduling.RingWatchdog
+import dev.wakemesh.runtime.scheduling.SnapshotRequester
 import dev.wakemesh.runtime.security.Admission
 import dev.wakemesh.runtime.security.DenyReason
 import dev.wakemesh.runtime.security.Caller
@@ -113,7 +115,7 @@ class NodeCore(
             // A CHECK during a sounding ring has nothing to repair. A reconciliation would announce the ring again.
             if (!isCheck || !watchdog.allSound(runtime.stored.state)) reduce(runtime, input, source)
             if (isCheck) watchdog.follow(runtime.stored.state, renews = true)
-            if (input == PERIODIC) workOutbox(runtime)
+            if (input == PERIODIC) runtime.delivery?.sweep()
         }
     }
 
@@ -149,6 +151,13 @@ class NodeCore(
             publish(runtime)
         }
     }
+
+    /** The transport has a new connection to [peer]. What was sent before may be lost. */
+    suspend fun onLinkUp(peer: DeviceId) = guarded("link") { serial { runtime(WakeSource.SYSTEM).delivery?.onLinkUp(peer) } }
+
+    /** [frame] came over the connection to [peer]. Without an answer the peer sends it again. */
+    suspend fun onFrame(peer: DeviceId, frame: ByteArray) =
+        guarded("frame") { serial { runtime(WakeSource.SYSTEM).delivery?.onFrame(peer, frame) } }
 
     /** The only command of a locked screen and of the ring notification. */
     suspend fun act(caller: Caller, token: String, action: PublicAction): PublicActionResult = serial {
@@ -200,7 +209,7 @@ class NodeCore(
      * @throws StorageException when nothing was saved
      * @throws IllegalArgumentException when this node is not a member, the composition is not newer or [trust] is wrong
      */
-    suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) = serial {
+    suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust): Unit = serial {
         val runtime = runtime(WakeSource.SYSTEM)
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
         val state = runtime.stored.state
@@ -211,7 +220,8 @@ class NodeCore(
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
         runtime.commit(transition.state, mustPersist = true, group)
-        carryOut(runtime, transition, WakeSource.SYSTEM)
+        carryOut(runtime, transition.effects, WakeSource.SYSTEM)
+        runtime.delivery?.sweep()
     }
 
     private fun admit(caller: Caller, sessionId: String, command: LocalCommand, state: State): Admission =
@@ -289,17 +299,27 @@ class NodeCore(
         } ?: return null
         // Nothing is written here: the reconciliation that follows saves the merge, now or when the disk allows it.
         val merged = parts.directBoot.merge(stored.state, parts.now().utcMs, previous?.unsaved().orEmpty())
+        val host = RuntimeHost()
+        val delivery = NodeDelivery(WaitingMessages(main.outbox, storedMessages(), parts.log), host, parts)
         return NodeRuntime(
             mode = StorageMode.FULL,
             store = main.store,
-            executor = executor(main.store, parts.directBoot, main),
-            outbox = main.outbox,
+            executor = executor(main.store, parts.directBoot, delivery),
+            delivery = delivery,
             persisted = stored,
             current = merged,
             hasPlan = true,
             damaged = false,
             forgetJournal = { parts.directBoot.forgetJournal(it, parts.now().utcMs) },
-        )
+        ).also { host.runtime = it }
+    }
+
+    /** Without them the peers still compare their states at the next connection, so the alarms go on. */
+    private suspend fun storedMessages(): List<QueuedMessage> = try {
+        main.outbox.load()
+    } catch (_: StorageException) {
+        parts.log("The queue of messages is unreadable")
+        emptyList()
     }
 
     private suspend fun openProjection(mode: StorageMode): NodeRuntime {
@@ -311,7 +331,7 @@ class NodeCore(
             mode = mode,
             store = store,
             executor = executor(store, LockedProjection, null),
-            outbox = null,
+            delivery = null,
             persisted = stored,
             current = stored.state,
             hasPlan = loaded != null,
@@ -319,14 +339,15 @@ class NodeCore(
         )
     }
 
-    private fun executor(store: StateStore, projection: PlanProjection, main: MainStorage?) = EffectExecutor(
+    private fun executor(store: StateStore, projection: PlanProjection, delivery: NodeDelivery?) = EffectExecutor(
         store = store,
         projection = projection,
         scheduler = parts.scheduler,
         audio = parts.audio,
         notices = parts.notices,
         watchdog = watchdog,
-        outbox = main?.outbox,
+        messages = delivery?.let { MessageSink(it::enqueue) },
+        snapshots = delivery?.let { SnapshotRequester { effect -> it.requestSnapshot(effect.peer) } },
         utcNow = { parts.now().utcMs },
     )
 
@@ -346,23 +367,59 @@ class NodeCore(
     ): Reply {
         val transition = engine.reduce(runtime.stored.state, input, parts.now())
         runtime.commit(transition.state, mustPersist)
-        carryOut(runtime, transition, source)
+        carryOut(runtime, transition.effects, source)
         return transition.reply
     }
 
     /** What follows a commit. */
-    private suspend fun carryOut(runtime: NodeRuntime, transition: Transition, source: WakeSource) {
+    private suspend fun carryOut(runtime: NodeRuntime, effects: List<Effect>, source: WakeSource) {
         // The ring notification reads the published token, so it must be there before the sound starts.
         publish(runtime)
         watchdog.follow(runtime.stored.state)
-        runtime.projectionSaved = runtime.executor.run(transition.effects, source, Host(runtime))
-        if (transition.effects.any { it is Effect.Broadcast }) workOutbox(runtime)
+        runtime.projectionSaved = runtime.executor.run(effects, source, Host(runtime))
         publish(runtime)
     }
 
-    private suspend fun workOutbox(runtime: NodeRuntime) {
-        val outbox = runtime.outbox ?: return
-        guarded("outbox") { parts.outboxWorker.onWork(outbox, runtime.stored.state, parts.now().utcMs) }
+    /** What the delivery of one opened storage may do with the core. */
+    private inner class RuntimeHost : DeliveryHost {
+        lateinit var runtime: NodeRuntime
+        override val state get() = runtime.stored.state
+        override val group get() = runtime.stored.group
+        override val isSaved get() = runtime.isSaved
+
+        /**
+         * A Stop of another device silences this one even when the disk refuses it (R4). But then the other
+         * device gets no answer, sends the Stop again, and the next attempt may save it.
+         */
+        override suspend fun apply(inputs: List<Input>): List<Reply> {
+            val now = parts.now()
+            var next = state
+            val effects = mutableListOf<Effect>()
+            val replies = inputs.map { input ->
+                val transition = engine.reduce(next, input, now)
+                next = transition.state
+                effects += transition.effects
+                transition.reply
+            }
+            runtime.commit(next, mustPersist = false)
+            carryOut(runtime, silenceFirst(effects), WakeSource.SYSTEM)
+            if (!runtime.isSaved) throw StorageException("Not saved, so not confirmed")
+            return replies
+        }
+
+        /** The timers and messages of other inputs must not delay a Stop. A sound that starts here stops after it. */
+        private fun silenceFirst(effects: List<Effect>): List<Effect> {
+            val started = effects.filterIsInstance<Effect.StartAudio>().map { it.occurrenceId }.toSet()
+            val (silence, others) = effects.partition { it is Effect.StopAudio && it.occurrenceId !in started }
+            return silence + others
+        }
+
+        override fun later(delayMs: Long, work: suspend () -> Unit) {
+            scope.launch {
+                delay(delayMs)
+                guarded("delivery") { serial { if (node === runtime) work() } }
+            }
+        }
     }
 
     private inner class Host(private val runtime: NodeRuntime) : EffectHost {

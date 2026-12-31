@@ -10,7 +10,7 @@ import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.TriggerKey
 
-/** Payloads of the effect journal and of the Outbox. Versioned in the same way as [StateCodec]. */
+/** Payloads of the effect journal. Versioned in the same way as [StateCodec]. */
 internal object EffectCodec {
     const val VERSION = StateCodec.VERSION
 
@@ -72,10 +72,6 @@ internal object EffectCodec {
             else -> throw CorruptDataException("Unknown effect kind")
         }
     }
-
-    fun encode(message: Outbound) = encodePayload(VERSION) { outbound(message) }
-
-    fun decodeOutbound(bytes: ByteArray): Outbound = decodeVersioned(bytes) { format -> outbound(format) }
 }
 
 private fun FieldWriter.triggerKey(key: TriggerKey) {

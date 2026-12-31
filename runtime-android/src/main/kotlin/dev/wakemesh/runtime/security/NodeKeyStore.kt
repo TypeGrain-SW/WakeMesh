@@ -53,6 +53,14 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         if (isUnlocked()) read() else NodeKeysState.Locked
     }
 
+    /** The keys of a node that is a member already. @throws StorageException when they cannot be used */
+    fun require(): NodeKeys = when (val state = load()) {
+        is NodeKeysState.Ready -> state.keys
+        NodeKeysState.Locked -> throw StorageException("The keys are locked")
+        NodeKeysState.Missing -> throw StorageException("The keys of this member are lost")
+        is NodeKeysState.Unusable -> throw StorageException("The keys of this member are unusable", state.cause)
+    }
+
     private fun read(): NodeKeysState = when (val stored = hpkeFile.read()) {
         FileContent.Missing -> NodeKeysState.Missing
         is FileContent.Corrupt -> NodeKeysState.Unusable(stored.cause)

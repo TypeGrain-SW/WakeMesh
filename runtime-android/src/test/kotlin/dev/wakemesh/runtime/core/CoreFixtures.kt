@@ -1,5 +1,10 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.identity
+import dev.wakemesh.channel.newKeyStore
+import dev.wakemesh.delivery.MessageKey
+import dev.wakemesh.delivery.QueuedMessage
+import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Phase
@@ -12,10 +17,10 @@ import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
 import dev.wakemesh.runtime.scheduling.FakeAlarms
 import dev.wakemesh.runtime.scheduling.FakeAudio
-import dev.wakemesh.runtime.scheduling.FakeOutbox
 import dev.wakemesh.runtime.pairing.LoopbackHost
 import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.pairing.PairingState
+import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
@@ -24,7 +29,9 @@ import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.FakeClock
 import dev.wakemesh.runtime.storage.LoadResult
 import dev.wakemesh.runtime.storage.MemoryStore
+import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
+import dev.wakemesh.runtime.storage.StorageException
 import dev.wakemesh.runtime.storage.StoredState
 import dev.wakemesh.runtime.storage.ZONE
 import dev.wakemesh.runtime.storage.at
@@ -50,6 +57,28 @@ class BreakableStore(private val memory: MemoryStore) : StateStore by memory {
         if (unreadable) LoadResult.Unreadable(IllegalStateException("damaged")) else memory.load()
 }
 
+/** Table of waiting messages. It survives the process. */
+class MemoryOutbox : Outbox {
+    val rows = LinkedHashMap<MessageKey, QueuedMessage>()
+    var isBroken = false
+
+    private fun check() {
+        if (isBroken) throw StorageException("disk is full")
+    }
+
+    override suspend fun load() = check().let { rows.values.toList() }
+
+    override suspend fun add(messages: List<QueuedMessage>) {
+        check()
+        messages.forEach { rows.putIfAbsent(it.key, it) }
+    }
+
+    override suspend fun remove(key: MessageKey) {
+        check()
+        rows.remove(key)
+    }
+}
+
 /** Sound that dies together with the process at the moment of a start. */
 class DyingAudio : AlarmAudio {
     override suspend fun start(request: SoundRequest, source: WakeSource): AudioStart = error("process killed")
@@ -66,6 +95,7 @@ class CoreDevice(
     directory: File,
     start: String = "2027-01-04T06:00",
     private val ownUid: Int = OWN_UID,
+    private val idPrefix: String = "00000000",
 ) {
     val clock = FakeClock(at(start))
     val memory = MemoryStore()
@@ -73,7 +103,10 @@ class CoreDevice(
     val directBoot = DirectBootStorage(directory, Dispatchers.Unconfined)
     val alarms = FakeAlarms()
     var audio: AlarmAudio = FakeAudio()
-    val outbox = FakeOutbox()
+    val outbox = MemoryOutbox()
+    var transport: PeerTransport = PeerTransport.None
+    val keys by lazy { testKeys(newKeyStore().identity) }
+    val logs = mutableListOf<String>()
     val notices = mutableListOf<Notice>()
     val soundSources = mutableListOf<WakeSource>()
     var facts = PlatformFacts()
@@ -133,9 +166,16 @@ class CoreDevice(
                 },
                 notices = { notices += it.notice },
                 now = clock::now,
-                newId = { "00000000-0000-4000-8000-%012d".format(++ids) },
+                newId = { "$idPrefix-0000-4000-8000-%012d".format(++ids) },
                 zone = { ZONE },
                 facts = { facts },
+                nodeKeys = { keys },
+                transport = object : PeerTransport {
+                    override fun isConnected(peer: DeviceId) = transport.isConnected(peer)
+
+                    override fun send(peer: DeviceId, frame: ByteArray) = transport.send(peer, frame)
+                },
+                log = { logs += it },
                 storageNotice = { storageNotices += it },
             ),
             createPairing = { PairingManager(LoopbackHost(it, clock = { test.testScheduler.currentTime }), process, UnconfinedTestDispatcher(test.testScheduler)) },

@@ -1,13 +1,6 @@
 package dev.wakemesh.runtime.core
 
-import dev.wakemesh.domain.model.AlarmId
-import dev.wakemesh.domain.model.DeviceId
-import dev.wakemesh.domain.model.Effect
-import dev.wakemesh.domain.model.EffectId
-import dev.wakemesh.domain.model.EffectVersion
 import dev.wakemesh.domain.model.Input
-import dev.wakemesh.domain.model.MessageId
-import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.TriggerPurpose
@@ -495,7 +488,7 @@ class NodeCoreTest {
         it.press(PublicAction.STOP)
         it.save(daily(it, "08:00", it.onlyAlarm().alarmId.value, base = 1))
 
-        assertTrue(it.outbox.entries().isEmpty())
+        assertTrue(it.outbox.rows.isEmpty())
         assertTrue(it.state.pendingEffects.isEmpty())
     }
 
@@ -518,21 +511,6 @@ class NodeCoreTest {
         device.advanceTo("2027-01-04T09:30")
         device.core.refresh()
         assertFalse(device.public.otherStationMayRing)
-    }
-
-    @Test
-    fun `messages for removed members are dropped`() = onDevice {
-        val stranger = DeviceId("gone")
-        val message = MessageId("m")
-        val id = EffectId("e")
-        val version = EffectVersion(0, 0, 0)
-        it.outbox.enqueue(
-            Effect.Broadcast(id, version, message, setOf(stranger), Outbound.Delete(AlarmId("a"), 1)),
-            it.clock.utcMs,
-        )
-
-        it.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
-        assertTrue(it.outbox.entries().isEmpty())
     }
 
     @Test

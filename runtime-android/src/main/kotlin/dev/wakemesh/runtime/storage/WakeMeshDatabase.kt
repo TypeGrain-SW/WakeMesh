@@ -17,7 +17,7 @@ abstract class WakeMeshDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
 
     companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         const val FILE_NAME = "wakemesh.db"
     }
 }

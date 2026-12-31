@@ -76,7 +76,7 @@ class SyncService internal constructor(
         messenger.dropFor(peer, Kind.SNAPSHOT)
         val all = node.state.toSnapshotRecords(node.utcMs)
         shown[peer] = all.outcomes()
-        val chunks = all.chunked(pageRecords).ifEmpty { listOf(emptyList()) }
+        val chunks = all.pages(pageRecords)
         val id = node.newId().value
         chunks.forEachIndexed { index, records ->
             val page = Snapshot.newBuilder()
@@ -156,4 +156,23 @@ class SyncService internal constructor(
         const val DEBOUNCE_MS = 30_000L
         const val MAX_UNFINISHED = 3
     }
+}
+
+/** Leaves room for the envelope and the lengths of the records. */
+private const val PAGE_BYTES = 48 * 1024
+
+/** By number and by size: a page has to fit into one frame. At least one page, also without records. */
+internal fun List<SnapshotRecord>.pages(maxRecords: Int): List<List<SnapshotRecord>> {
+    val pages = mutableListOf(mutableListOf<SnapshotRecord>())
+    var bytes = 0
+    for (record in this) {
+        val isFull = pages.last().size == maxRecords || bytes + record.serializedSize > PAGE_BYTES
+        if (isFull && pages.last().isNotEmpty()) {
+            pages += mutableListOf<SnapshotRecord>()
+            bytes = 0
+        }
+        pages.last() += record
+        bytes += record.serializedSize
+    }
+    return pages
 }

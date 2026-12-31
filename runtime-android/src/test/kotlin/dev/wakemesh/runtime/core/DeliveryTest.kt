@@ -1,0 +1,305 @@
+package dev.wakemesh.runtime.core
+
+import dev.wakemesh.channel.identity
+import dev.wakemesh.channel.newKeyStore
+import dev.wakemesh.channel.pairing.GroupOwner
+import dev.wakemesh.channel.pairing.NodeIdentity
+import dev.wakemesh.domain.model.ArmState
+import dev.wakemesh.domain.model.DeviceId
+import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.ReconcileReason
+import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.protocol.DeviceRole
+import dev.wakemesh.protocol.MemberRight
+import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.runtime.pairing.testKeys
+import dev.wakemesh.runtime.receiver.WakeSource
+import dev.wakemesh.runtime.security.OWN_UID
+import java.io.File
+import java.time.LocalTime
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+private const val GROUP = "10000000-0000-4000-8000-000000000001"
+
+/** A phone and a station with real storage formats, encryption and signatures. Only the network is a list. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeliveryTest {
+    @TempDir
+    lateinit var directory: File
+
+    private inner class Pair(private val test: TestScope) {
+        // The generated IDs of both devices would be equal otherwise.
+        val phone = CoreDevice(test, File(directory, "phone").apply { mkdirs() }, idPrefix = "a0000000")
+        val station = CoreDevice(test, File(directory, "station").apply { mkdirs() }, idPrefix = "b0000000")
+        var isUp = false
+            private set
+
+        /** Changes or loses (null) a frame on its way. */
+        var onWay: (ByteArray) -> ByteArray? = { it }
+        lateinit var composition: VerifiedMembership
+
+        suspend fun start(rights: Set<MemberRight> = setOf(MemberRight.CONTROL_ACTIVE)) {
+            phone.core.refresh()
+            station.core.refresh()
+            phone.transport = wire(phone, station)
+            station.transport = wire(station, phone)
+            composition = owner().found(GROUP, 2, station.identity().asMember(DeviceRole.BEDROOM, rights))
+            phone.core.changeGroup(composition, composition.nextTrust)
+            station.core.changeGroup(composition, composition.nextTrust)
+        }
+
+        fun owner() = GroupOwner(phone.identity(), phone.keys.signer)
+
+        private fun CoreDevice.identity() =
+            NodeIdentity(state.self.value, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
+
+        private fun wire(from: CoreDevice, to: CoreDevice) = object : PeerTransport {
+            override fun isConnected(peer: DeviceId) = isUp && peer == to.state.self
+
+            override fun send(peer: DeviceId, frame: ByteArray) {
+                val arriving = onWay(frame) ?: return
+                test.backgroundScope.launch { if (isUp) to.core.onFrame(from.state.self, arriving) }
+            }
+        }
+
+        suspend fun connect() {
+            isUp = true
+            phone.core.onLinkUp(station.state.self)
+            station.core.onLinkUp(phone.state.self)
+            test.runCurrent()
+        }
+
+        fun disconnect() {
+            isUp = false
+        }
+
+        suspend fun saveForBoth(time: String = "07:00") {
+            val both = daily(phone, time).copy(offsetsSec = mapOf(phone.state.self.value to 0, station.state.self.value to 0))
+            assertEquals(EditResult.SAVED, phone.save(both))
+            test.runCurrent()
+        }
+
+        suspend fun advanceBothTo(local: String) {
+            phone.advanceTo(local)
+            station.advanceTo(local)
+            test.runCurrent()
+        }
+
+        fun ring(): OccurrenceId = phone.occurrence("2027-01-04")
+    }
+
+    private fun onPair(block: suspend TestScope.(Pair) -> Unit) = runTest { block(Pair(this)) }
+
+    private suspend fun CoreDevice.press(action: PublicAction): PublicActionResult =
+        hub.openPublic(OWN_UID) {}.act(OWN_UID, checkNotNull(public.station.ringing).token, action)
+
+    @Test
+    fun `an alarm of the phone rings on the station, and a Stop on one silences the other`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        assertEquals(LocalTime.of(7, 0), it.station.onlyAlarm().spec?.localTime)
+        assertNotNull(it.station.nextTimer)
+
+        it.advanceBothTo("2027-01-04T07:00")
+        assertEquals(Phase.RINGING, it.phone.phase(it.ring()))
+        assertEquals(Phase.RINGING, it.station.phase(it.ring()))
+        it.station.press(PublicAction.STOP)
+        runCurrent()
+
+        assertTrue(it.phone.playing.isEmpty() && it.station.playing.isEmpty())
+        assertEquals(Phase.DISMISSED, it.phone.phase(it.ring()))
+        assertFalse(it.station.public.otherStationMayRing)
+        assertTrue(it.station.outbox.rows.isEmpty() && it.phone.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `a Stop without a connection waits on the disk and arrives after a restart`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.disconnect()
+        it.advanceBothTo("2027-01-04T07:00")
+        assertEquals(PublicActionResult.APPLIED_PARTIAL_DELIVERY, it.phone.press(PublicAction.STOP))
+        assertEquals(setOf(it.ring()), it.station.playing)
+        assertEquals(1, it.phone.outbox.rows.size)
+
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        it.connect()
+
+        assertTrue(it.station.playing.isEmpty())
+        assertFalse(it.phone.public.otherStationMayRing)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `a lost frame is sent again`() = onPair {
+        it.start()
+        it.connect()
+        it.onWay = { null }
+        it.saveForBoth()
+        assertTrue(it.station.state.alarms.isEmpty())
+
+        it.onWay = { frame -> frame }
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(1, it.station.state.alarms.size)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `a changed frame is refused and changes nothing`() = onPair {
+        it.start()
+        it.connect()
+        it.onWay = { frame -> frame.copyOf().also { bytes -> bytes[bytes.size - 1] = (bytes.last() + 1).toByte() } }
+        it.saveForBoth()
+
+        assertTrue(it.station.state.alarms.isEmpty())
+        assertTrue(it.station.logs.any { line -> "SIGNATURE" in line })
+    }
+
+    @Test
+    fun `a frame that arrives over the connection of another device is refused`() = onPair {
+        it.start()
+        it.connect()
+        val caught = mutableListOf<ByteArray>()
+        it.onWay = { frame -> caught += frame; null }
+        it.saveForBoth()
+        val frames = caught.toList()
+
+        frames.forEach { frame -> it.station.core.onFrame(DeviceId("c0000000-0000-4000-8000-000000000001"), frame) }
+        assertTrue(frames.isNotEmpty() && it.station.state.alarms.isEmpty())
+        frames.forEach { frame -> it.station.core.onFrame(it.phone.state.self, frame) }
+        assertEquals(1, it.station.state.alarms.size)
+    }
+
+    @Test
+    fun `a Stop that the disk refuses still silences the station but is not confirmed`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.diskFull = true
+        it.phone.press(PublicAction.STOP)
+        runCurrent()
+        assertTrue(it.station.playing.isEmpty())
+        assertTrue(it.phone.public.otherStationMayRing, "the station may ring again after a restart")
+
+        it.station.diskFull = false
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertFalse(it.phone.public.otherStationMayRing)
+        assertEquals(Phase.DISMISSED, it.station.memory.saved().state.occurrences.getValue(it.ring()).phase)
+    }
+
+    @Test
+    fun `a Stop on a device with a full disk still reaches the other one`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.phone.diskFull = true
+        it.phone.outbox.isBroken = true
+        it.phone.press(PublicAction.STOP)
+        runCurrent()
+
+        assertTrue(it.phone.playing.isEmpty() && it.station.playing.isEmpty())
+        assertFalse(it.phone.public.otherStationMayRing)
+    }
+
+    @Test
+    fun `a station does not promise to ring for a plan that it did not save`() = onPair {
+        it.start()
+        it.connect()
+        it.station.memory.failWrites = true
+        it.saveForBoth()
+        fun armState() = it.phone.state.occurrences.getValue(it.ring()).targets.getValue(it.station.state.self).armState
+        assertNotEquals(ArmState.ARMED, armState())
+        assertTrue(it.station.memory.saved().state.alarms.isEmpty())
+
+        it.station.memory.failWrites = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(ArmState.ARMED, armState())
+        assertEquals(1, it.station.memory.saved().state.alarms.size)
+    }
+
+    @Test
+    fun `a snapshot does not confirm a Stop that the station did not save`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.diskFull = true
+        it.phone.press(PublicAction.STOP)
+        runCurrent()
+        it.disconnect()
+        it.connect()
+        assertTrue(it.phone.public.otherStationMayRing)
+
+        it.station.diskFull = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertFalse(it.phone.public.otherStationMayRing)
+        assertEquals(Phase.DISMISSED, it.station.memory.saved().state.occurrences.getValue(it.ring()).phase)
+    }
+
+    @Test
+    fun `nothing waits for a removed member, and its Stop changes nothing any more`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.disconnect()
+        it.saveForBoth("08:00")
+        assertEquals(1, it.phone.outbox.rows.size)
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.STOP)
+
+        val other = testKeys(newKeyStore().identity)
+        val replacement = NodeIdentity("c0000000-0000-4000-8000-000000000001", other.tlsPublicKey, other.signKey, other.hpke.publicKey)
+        val next = it.owner().found(GROUP, 3, replacement.asMember(DeviceRole.BEDROOM))
+        it.phone.core.changeGroup(next, next.nextTrust)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        it.connect()
+        assertEquals(1, it.phone.playing.size)
+        assertTrue(it.phone.logs.any { line -> "Frame refused" in line })
+    }
+
+    @Test
+    fun `expired messages leave the disk without a connection`() = onPair {
+        it.start()
+        it.saveForBoth()
+        assertEquals(1, it.phone.outbox.rows.size)
+
+        it.phone.clock.advanceTo(it.phone.clock.utcMs + 25 * 3_600_000L)
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+    }
+
+    @Test
+    fun `an unreadable queue does not cost the alarm`() = onPair {
+        it.start()
+        it.saveForBoth()
+        it.phone.outbox.isBroken = true
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        it.phone.advanceTo("2027-01-04T07:00")
+        assertEquals(setOf(it.ring()), it.phone.playing)
+    }
+}

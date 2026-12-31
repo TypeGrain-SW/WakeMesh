@@ -19,7 +19,25 @@ object WakeMeshMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP)
+    /**
+     * The queue of the delivery. The old rows were never sent, because there was no delivery. Nothing is lost
+     * with them: the first connection compares the whole state of both nodes.
+     */
+    private val QUEUE = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE `outbox`")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `outbox` (`position` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`messageId` TEXT NOT NULL, `recipientId` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` BLOB NOT NULL, " +
+                    "`sentUtcMs` INTEGER NOT NULL, `expiresUtcMs` INTEGER NOT NULL, `corr` TEXT NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_outbox_messageId_recipientId` ON `outbox` (`messageId`, `recipientId`)",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

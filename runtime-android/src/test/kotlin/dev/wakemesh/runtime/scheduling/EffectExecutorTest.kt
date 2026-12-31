@@ -60,7 +60,7 @@ class EffectExecutorTest {
         assertEquals(mapOf(key to base), core.alarms.ringTimers())
         val saved = core.directBoot.readPlan() as FileContent.Valid
         assertTrue(saved.value.occurrences.any { it.id == today })
-        assertTrue(core.outbox.entries().any { it.message is Outbound.Armed })
+        assertTrue(core.messages.entries().any { it.message is Outbound.Armed })
     }
 
     /** T10: the state is committed, but the process dies before the timer is set. */
@@ -91,7 +91,7 @@ class EffectExecutorTest {
 
             val timers = core.alarms.ringTimers().filterKeys { it.occurrenceId == today }
             assertEquals(mapOf(key.copy(round = 1) to base + 660_000), timers, "crash before effect $index")
-            val snoozes = core.outbox.entries().filter { it.message is Outbound.Snooze }
+            val snoozes = core.messages.entries().filter { it.message is Outbound.Snooze }
             assertEquals(2, snoozes.size, "crash before effect $index")
             assertTrue(core.audio.playing.isEmpty())
         }
@@ -125,7 +125,7 @@ class EffectExecutorTest {
             assertEquals(Phase.DEGRADED, core.phase(today))
             assertEquals(failure, core.state.occurrences.getValue(today).armFailure)
             assertTrue(Notice.ARM_FAILED in core.notices.values)
-            assertTrue(core.outbox.entries().none { it.message is Outbound.Armed })
+            assertTrue(core.messages.entries().none { it.message is Outbound.Armed })
         }
         // Without the plan copy the timer still exists: a ring without a reboot must not be lost.
         assertEquals(1, core.alarms.timers.size)
@@ -184,7 +184,7 @@ class EffectExecutorTest {
         assertTrue(core.audio.playing.isEmpty())
         assertEquals(1, core.audio.starts.size)
         assertEquals(setOf(tomorrow), core.alarms.ringTimers().keys.map { it.occurrenceId }.toSet())
-        assertEquals(2, core.outbox.entries().count { it.message is Outbound.Stop })
+        assertEquals(2, core.messages.entries().count { it.message is Outbound.Stop })
         assertEquals(FileContent.Missing, core.directBoot.readJournal())
     }
 
