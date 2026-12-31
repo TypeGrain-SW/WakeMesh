@@ -25,6 +25,9 @@ RING_LIMIT_SEC = REBOOT_LEAD_SEC + ROUNDING_SEC + 10
 FLAG_SECURE = 0x2000
 # Without the watchdog the system waits about four times longer after every death.
 CORE_DEATHS = 5
+# SessionManager.IDLE_TIMEOUT_MS, and a turn late enough to tell a prolonged session from an ordinary one.
+IDLE_SEC = 30
+LATE_TURN_SEC = 18
 # The watchdog period is 15 s, the rest is the start of the process and the polling.
 RETURN_LIMIT_SEC = 20
 # The app shows the notification again every 8 s.
@@ -292,8 +295,14 @@ def dark(device: Device) -> None:
     device.key(KEY_HOME)
     device.expect_ring("rings")
     remove_ui(device)
-    device.key(KEY_SLEEP)
-    time.sleep(2)
+    for _ in range(3):
+        device.key(KEY_SLEEP)
+        time.sleep(2)
+        if "mWakefulness=Awake" not in device.sh("dumpsys power"):
+            break
+        # Stock Android opens the ring screen itself when the display of an unlocked device goes off.
+    device.sh(f"run-as {PACKAGE} kill -9 {device.pid(PACKAGE)}")
+    time.sleep(1)
     device.log("on external power" if "powered: true" in device.sh("dumpsys battery") else "on battery")
     device.check("the screen is off", "mWakefulness=Awake" not in device.sh("dumpsys power"))
     device.check("no UI process", not device.pid(PACKAGE))
@@ -305,8 +314,11 @@ def dark(device: Device) -> None:
         back = device.pid(CORE) not in ("", old) and device.ring_service_is_on()
     device.check("the ring is back", back, f"{time.monotonic() - killed:.1f} s")
     device.check("the player plays", device.wait_state(PLAYING, 10))
-    device.check("the ring screen is above the keyguard", device.is_locked() and device.offers("Stop"), device.focus())
+    lit = "RingActivity" in device.focus() and "mWakefulness=Awake" in device.sh("dumpsys power")
+    device.check("the ring screen is above the keyguard", lit and device.is_locked(), device.focus())
     device.press("Stop", IDLE)
+    if IDLE not in device.state():
+        device.log("STILL RINGING, silently. Open the app and press Stop")
 
 
 def processes(device: Device) -> None:
@@ -431,6 +443,8 @@ def confirm_with_pin(device: Device) -> None:
     if not pin.isdigit():
         sys.exit("Set WM_PIN to the PIN of the test device")
     time.sleep(1)
+    if "BiometricPrompt" not in device.focus():
+        return device.check("the dialog is there for the PIN", False, device.focus())
     device.sh(f"input text {pin}")
     device.key(KEY_ENTER)
     time.sleep(3)
@@ -442,23 +456,27 @@ def foreign(device: Device) -> None:
     device.open_app()
     device.check("asks for a confirmation", asks_for_confirmation(device), device.focus())
     device.check("the private screen waits behind the dialog", bool(private_records(device)))
+    # Back goes to the dialog only: a screen left behind it must close by itself.
     for _ in range(3):
-        if "MainActivity" in device.focus():
+        if "BiometricPrompt" not in device.focus():
             break
         device.key(KEY_BACK)
         time.sleep(1.5)
-    device.check("cancelled: back to the clock", "MainActivity" in device.focus() and not shows_private(device), device.focus())
     end = time.monotonic() + 5
     while (left := private_records(device)) and time.monotonic() < end:
         time.sleep(1)
+    device.check("cancelled: back to the clock", "MainActivity" in device.focus() and not shows_private(device), device.focus())
     device.check("cancelled: no private screen is left", not left, left)
     # An explicit VIEW reaches the only exported screen even without a filter for links.
     link = "-a android.intent.action.VIEW -d wakemesh://alarms/1"
     extras = "--es alarmId 1 --ez unlocked true --es session 1"
-    device.sh(f"am start -n {MAIN} {link} {extras}")
-    time.sleep(3)
-    shown = "MainActivity" in device.focus() and "Unlock" in device.texts() and not shows_private(device)
-    device.check("a foreign intent opens only the clock", shown, device.focus())
+    for start in ("running", "cold"):
+        if start == "cold":
+            remove_ui(device)
+        device.sh(f"am start -n {MAIN} {link} {extras}")
+        time.sleep(4)
+        shown = "MainActivity" in device.focus() and "Unlock" in device.texts() and not private_records(device)
+        device.check(f"a foreign intent opens only the clock, {start} start", shown, device.focus())
     unresolved = "unable to resolve" in device.sh(f"am start {link} -p {PACKAGE} 2>&1").lower()
     device.check("a link has no handler", unresolved)
     for name in ("PrivateActivity", "RingActivity"):
@@ -468,9 +486,12 @@ def foreign(device: Device) -> None:
 
 
 def rotation(device: Device) -> None:
-    """T11: a rotation neither opens nor keeps a session. Turns the screen, so use an emulator; needs WM_PIN."""
+    """T11: a rotation neither opens nor keeps a session. Turns the screen: emulator only. Needs WM_PIN."""
+    if device.sh("getprop ro.kernel.qemu; getprop ro.boot.qemu").split()[:1] != ["1"]:
+        sys.exit("This check changes the rotation of the device, so it runs on an emulator only")
     device.prepare()
-    before = [device.sh(f"settings get system {name}").strip() for name in ("accelerometer_rotation", "user_rotation")]
+    names = ("user_rotation", "accelerometer_rotation")
+    before = {name: device.sh(f"settings get system {name}").strip() for name in names}
 
     def turn(to: int) -> None:
         device.sh(f"settings put system user_rotation {to}")
@@ -483,7 +504,7 @@ def rotation(device: Device) -> None:
         device.open_app()
         device.check("asks for a confirmation", asks_for_confirmation(device), device.focus())
         turn(1)
-        device.check("turned while asking: nothing is open", not shows_private(device), device.focus())
+        device.check("turned while asking: the dialog stays", "BiometricPrompt" in device.focus(), device.focus())
         confirm_with_pin(device)
         device.check("opens after the PIN", shows_private(device), device.focus())
         turn(0)
@@ -492,19 +513,24 @@ def rotation(device: Device) -> None:
         time.sleep(1)
         turn(1)
         device.open_app()
-        device.check("turned while hidden: no session is kept", not shows_private(device), device.focus())
-        device.check("asks again", asks_for_confirmation(device))
+        device.check("turned while hidden: asks again", asks_for_confirmation(device))
         confirm_with_pin(device)
+        opened = time.monotonic()
         device.check("opens again", shows_private(device))
+        time.sleep(max(0.0, LATE_TURN_SEC - (time.monotonic() - opened)))
         turn(0)
-        idle = time.monotonic()
-        while "MainActivity" not in device.focus() and time.monotonic() - idle < 60:
+        device.check("still open after a late turn", shows_private(device))
+        while "MainActivity" not in device.focus() and time.monotonic() - opened < 70:
             time.sleep(1)
-        # Watching the screen is not an activity of the user, so the turn may add only its own time.
-        waited = time.monotonic() - idle
-        device.check("a turn does not keep the session", "MainActivity" in device.focus() and waited < 40, f"{waited:.0f} s")
+        # A turn that counted as an activity would give the session its whole idle time again.
+        waited = time.monotonic() - opened
+        in_time = "MainActivity" in device.focus() and waited < LATE_TURN_SEC + IDLE_SEC - 5
+        device.check("a turn does not prolong the session", in_time, f"closed {waited:.0f} s after the PIN")
     finally:
-        device.sh(f"settings put system user_rotation {before[1]}; settings put system accelerometer_rotation {before[0]}")
+        for name, value in before.items():
+            restore = f"settings delete system {name}" if value == "null" else f"settings put system {name} {value}"
+            if not device.run("shell", restore, timeout=20)[0]:
+                device.log("NOT RESTORED. Run: adb shell", restore)
         device.key(KEY_HOME)
 
 
