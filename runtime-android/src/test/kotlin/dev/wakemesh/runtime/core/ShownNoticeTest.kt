@@ -42,6 +42,18 @@ class ShownNoticeTest {
     }
 
     @Test
+    fun `two failing rings do not bring back the notices of each other`() {
+        repeat(3) { listOf("ring-1", "ring-2").forEach { notice().post(it) } }
+        assertEquals(2, shown)
+    }
+
+    @Test
+    fun `the file does not grow without a limit`() {
+        repeat(100) { notice().post("ring-$it") }
+        assertEquals(33, directory.resolve("notice").toFile().readLines().size)
+    }
+
+    @Test
     fun `another ring and a reboot show it again`() {
         notice().post("ring-1")
         notice().post("ring-2")
