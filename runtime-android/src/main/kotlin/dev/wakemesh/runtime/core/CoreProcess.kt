@@ -16,6 +16,8 @@ import dev.wakemesh.runtime.audio.DefaultRingNotification
 import dev.wakemesh.runtime.audio.PlaybackOutput
 import dev.wakemesh.runtime.audio.RingNotificationFactory
 import dev.wakemesh.runtime.core.ipc.CoreBinder
+import dev.wakemesh.runtime.pairing.AndroidPairingHost
+import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.receiver.UserUnlockedReceiver
 import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
 import dev.wakemesh.runtime.scheduling.SystemAlarmClock
@@ -82,6 +84,7 @@ class CoreProcess(private val context: Context, screens: CoreScreens, output: Pl
             facts = platform::facts,
             log = { Log.w(TAG, it) },
         ),
+        createPairing = { PairingManager(AndroidPairingHost(context, it), scope) },
     )
     val core: NodeCore get() = hub.core
     val binder: CoreBinder = CoreBinder(hub)

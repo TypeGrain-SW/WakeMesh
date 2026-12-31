@@ -2,6 +2,8 @@ package dev.wakemesh.runtime.core
 
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
+import dev.wakemesh.runtime.pairing.PairingManager
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthFinish
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.AuthStart
@@ -20,9 +22,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
-/** Receives private data. Both calls must not block. */
+/** Receives private data. The calls must not block. */
 interface PrivateEvents {
     fun onSchedule(sessionId: String, view: PrivateView)
+
+    /** Only for the session that has started the pairing. */
+    fun onPairing(sessionId: String, state: PairingState)
 
     fun onSessionEnded(reason: EndReason)
 }
@@ -40,6 +45,7 @@ class ClientHub(
     tokens: TokenSource,
     private val scope: CoroutineScope,
     private val parts: CoreParts,
+    createPairing: (NodeCore) -> PairingManager,
 ) {
     private val privateClients = ConcurrentHashMap<Caller, PrivateClient>()
     private val sessions = SessionManager(ownUid, clock, tokens, ::onEnded)
@@ -47,6 +53,7 @@ class ClientHub(
 
     /** Every way into the engine for local commands starts from a client of this hub. */
     val core = NodeCore(parts, scope, sessions, tokens)
+    private val pairing = PairingAccess(core, sessions, scope) { createPairing(core) }
 
     /** It only listens: [PublicClient.recheck] is what opens the node for a screen. */
     fun openPublic(uid: Int, onState: (PublicSnapshot) -> Unit): PublicClient {
@@ -62,6 +69,7 @@ class ClientHub(
     fun onScreenOff() = sessions.onScreenOff()
 
     private fun onEnded(ended: SessionEnded) {
+        pairing.onEnded(ended.caller)
         privateClients[ended.caller]?.onEnded(ended.reason)
     }
 
@@ -96,9 +104,10 @@ class ClientHub(
     inner class PrivateClient internal constructor(private val caller: Caller, private val events: PrivateEvents) {
         private val subscription = AtomicReference<Job?>(null)
 
-        fun beginAuth(uid: Int): String? {
+        /** @param manages for a session that may change the group */
+        fun beginAuth(uid: Int, manages: Boolean = false): String? {
             verify(caller, uid)
-            val started = sessions.beginAuth(caller, Role.USER) as? AuthStart.Started
+            val started = sessions.beginAuth(caller, if (manages) Role.ADMIN else Role.USER) as? AuthStart.Started
             restartIdleTimer()
             return started?.requestId
         }
@@ -135,6 +144,12 @@ class ClientHub(
         suspend fun edit(uid: Int, sessionId: String, edit: AlarmEdit): EditResult {
             verify(caller, uid)
             return core.edit(caller, sessionId, edit)
+        }
+
+        /** See [PairingAccess.run]. */
+        suspend fun pair(uid: Int, sessionId: String, command: PairingCommand): Boolean {
+            verify(caller, uid)
+            return pairing.run(caller, sessionId, command) { events.onPairing(sessionId, it) }
         }
 
         fun close() {

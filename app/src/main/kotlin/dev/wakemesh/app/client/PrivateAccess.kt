@@ -48,7 +48,7 @@ class PrivateAccess(
     suspend fun begin(): String? {
         mutableSession.value = null
         val current = open() ?: return null
-        return scope.ipc(null) { current.channel?.beginAuth() }
+        return scope.ipc(null) { current.channel?.beginAuth(false) }
     }
 
     /** @return false when Core refuses, for example because the request is too old. */

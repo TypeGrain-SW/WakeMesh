@@ -176,6 +176,7 @@ class PairingManager(
         override suspend fun run() {
             val node = host.nodeGroup()
             if (node.group?.trust?.ownerId == node.deviceId) throw Problem(PairingProblem.OWNS_GROUP)
+            if (!host.mayUseNetwork) throw Problem(PairingProblem.NO_PERMISSION)
             val address = host.localAddress() ?: throw Problem(PairingProblem.NO_NETWORK)
             val keys = host.keys(mayReplace = node.group == null)
             val pairing = StationPairing(keys.identity(node), host.model, withCode, host::monotonicMs)
@@ -235,6 +236,8 @@ class PairingManager(
             val current = node.ownGroup()
             val keys = host.keys(mayReplace = node.group == null)
             val self = keys.identity(node)
+            if (!host.mayUseNetwork) throw Problem(PairingProblem.NO_PERMISSION)
+            host.bindToLocalNetwork(socket)
             socket.connect(InetSocketAddress(InetAddress.getByName(target.address), target.port), CONNECT_TIMEOUT_MS)
             val connection = PinnedTls(keys.tls, target.ticket?.trust ?: anyPeerWhilePairing).connect(socket)
             PhonePairing.start(connection, self, target.ticket).use { pairing ->

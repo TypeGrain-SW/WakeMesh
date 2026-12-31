@@ -11,6 +11,7 @@ import dev.wakemesh.runtime.core.ipc.PublicStateParcel
 import dev.wakemesh.runtime.core.ipc.toEdit
 import dev.wakemesh.runtime.core.ipc.toParcel
 import dev.wakemesh.runtime.core.ipc.toSnapshot
+import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
@@ -68,6 +69,8 @@ class ClientHubTest {
                 override fun onSchedule(sessionId: String, view: PrivateView) {
                     received += view
                 }
+
+                override fun onPairing(sessionId: String, state: PairingState) = Unit
 
                 override fun onSessionEnded(reason: EndReason) = Unit
             },

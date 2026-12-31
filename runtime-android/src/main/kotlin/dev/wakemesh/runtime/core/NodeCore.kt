@@ -179,6 +179,12 @@ class NodeCore(
         }
     }
 
+    /** For work of the core outside the engine. */
+    suspend fun permits(caller: Caller, sessionId: String, operation: Operation): Boolean = serial {
+        val state = runtime(WakeSource.SYSTEM).stored.state
+        admit(caller, sessionId, LocalCommand.Perform(operation), state) == Admission.Allowed
+    }
+
     /** @throws StorageException when the main storage is not open */
     suspend fun nodeGroup(): NodeGroup = serial {
         val runtime = runtime(WakeSource.SYSTEM)
