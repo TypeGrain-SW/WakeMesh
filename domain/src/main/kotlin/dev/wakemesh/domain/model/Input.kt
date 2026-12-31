@@ -34,8 +34,18 @@ sealed interface Input {
     /**
      * Composition already verified by the security layer. Of the same owner only a greater epoch is applied.
      * Another owner means that the person at this node has paired it with another phone.
+     *
+     * The owner also takes the members that are gone out of its alarms. An alarm that nobody else would ring for
+     * then rings on the owner itself: an extra ring is better than a missed one (R4).
      */
     data class UpdateHousehold(val household: Household) : Input
+
+    /**
+     * The owner has removed this station; the security layer has verified it. The sounds and the plans of the others
+     * end here and are forgotten completely: after a new pairing the same plans must be accepted again. The alarms
+     * that this node has written itself stay.
+     */
+    data object LeaveGroup : Input
 
     /** For a local edit [stamps] are normally empty: the engine materializes them. */
     data class UpsertAlarm(

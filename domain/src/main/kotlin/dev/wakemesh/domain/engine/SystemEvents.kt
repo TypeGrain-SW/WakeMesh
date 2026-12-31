@@ -15,7 +15,6 @@ import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.PresenceSource
 import dev.wakemesh.domain.model.PresenceReport
-import dev.wakemesh.domain.model.PresenceState
 import dev.wakemesh.domain.model.PresenceStatus
 import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
@@ -86,18 +85,6 @@ internal fun Reduction.reconcile(processLost: Boolean, prunes: Boolean) {
     }
     // After a clock change the time may be wrong, and forgotten outcomes would ring again.
     if (prunes) prune()
-}
-
-internal fun Reduction.updateHousehold(input: Input.UpdateHousehold): Reply {
-    val current = state.household
-    val sameOwner = input.household.ownerId == current.ownerId
-    // Every owner counts its own epochs. The first group of a new phone may be smaller than the last one here.
-    if (sameOwner && input.household.membershipEpoch <= current.membershipEpoch) return stale(Reason.OUTDATED)
-    state = state.copy(
-        household = input.household,
-        presence = if (sameOwner) state.presence else PresenceState(),
-    )
-    return APPLIED
 }
 
 internal fun Reduction.presenceUpdate(input: Input.PresenceUpdate): Reply {
