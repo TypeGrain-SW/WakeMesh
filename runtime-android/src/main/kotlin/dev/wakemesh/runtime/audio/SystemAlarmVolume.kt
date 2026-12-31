@@ -17,13 +17,24 @@ import java.io.IOException
 /** Volume of the alarm stream. It does not depend on the silent mode and the vibration mode. */
 class SystemAlarmVolume(private val context: Context) : DeviceVolume {
     private val manager = checkNotNull(context.getSystemService(AudioManager::class.java))
+    private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
 
     override val max: Int get() = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
 
     override val mayRaise: Boolean
-        // "Total silence" shows the level 0 and refuses changes.
-        get() = !manager.isVolumeFixed && !manager.isStreamMute(AudioManager.STREAM_ALARM) &&
+        get() = !manager.isVolumeFixed && !isMutedByDoNotDisturb &&
             manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.type in PERSONAL_OUTPUTS }
+
+    /** The level then reads 0 and refuses changes. A level 0 set by the user also counts as muted, but may be raised. */
+    private val isMutedByDoNotDisturb: Boolean
+        get() = manager.isStreamMute(AudioManager.STREAM_ALARM) && when (notifications.currentInterruptionFilter) {
+            NotificationManager.INTERRUPTION_FILTER_NONE -> true
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> {
+                val allowed = notifications.consolidatedNotificationPolicy.priorityCategories
+                allowed and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS == 0
+            }
+            else -> false
+        }
 
     override val isInCall: Boolean get() = manager.mode != AudioManager.MODE_NORMAL
 

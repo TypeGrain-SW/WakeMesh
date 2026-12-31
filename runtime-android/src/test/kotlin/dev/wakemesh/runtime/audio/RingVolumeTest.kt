@@ -60,14 +60,14 @@ class RingVolumeTest {
 
     @Test
     fun `a quiet device becomes audible at once`() {
-        val device = FakeDevice(1)
+        val device = FakeDevice(0)
         val volume = RaisedVolume(device, memory)
         volume.onRinging(0)
         assertEquals(9, device.level)
         volume.ring(toMs = 40_000)
         assertEquals(15, device.level)
         volume.onSilence()
-        assertEquals(1, device.level)
+        assertEquals(0, device.level)
     }
 
     @Test

@@ -51,6 +51,18 @@ class SystemAlarmVolumeTest {
         assertNull(VolumeFile(file).load())
     }
 
+    /** Some devices let the user turn the alarms down to nothing. */
+    @Test
+    fun theLowestLevelIsRaisedToo() {
+        device.level = 0
+        val lowest = device.level
+        val volume = RaisedVolume(device, VolumeFile(file))
+        volume.onRinging(0)
+        assertEquals("from $lowest", (device.max * 0.6f).toInt(), device.level)
+        volume.onSilence()
+        assertEquals(lowest, device.level)
+    }
+
     @Test
     fun totalSilenceDuringTheRingOnlyDelaysTheReturn() {
         device.level = 2
