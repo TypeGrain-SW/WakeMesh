@@ -17,6 +17,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,17 +46,29 @@ class LanTransportTest {
     /** Announcements that everybody in the network sees. */
     private class Air {
         val services = LinkedHashMap<String, InetSocketAddress>()
+
+        /** Refusals of the system that are still to come. */
+        val refusals = AtomicInteger()
+        val crashes = AtomicInteger()
         private val searches = CopyOnWriteArrayList<Pair<Set<String>, (String, InetSocketAddress) -> Unit>>()
 
         inner class System(override val network: MutableStateFlow<LanNetwork?>) : LanSystem {
-            override fun announce(network: LanNetwork, name: String, port: Int): Closeable {
+            override fun announce(network: LanNetwork, name: String, port: Int, onFailed: () -> Unit): Closeable {
+                check(crashes.getAndDecrement() <= 0) { "a bug in the system" }
+                if (refusals.getAndDecrement() > 0) return Closeable {}.also { onFailed() }
                 val address = InetSocketAddress(network.address, port)
                 synchronized(services) { services[name] = address }
                 searches.forEach { (names, onFound) -> if (name in names) onFound(name, address) }
                 return Closeable { synchronized(services) { services.remove(name, address) } }
             }
 
-            override fun discover(network: LanNetwork, names: Set<String>, onFound: (String, InetSocketAddress) -> Unit): Closeable {
+            override fun discover(
+                network: LanNetwork,
+                names: Set<String>,
+                onFound: (String, InetSocketAddress) -> Unit,
+                onFailed: () -> Unit,
+            ): Closeable {
+                if (refusals.getAndDecrement() > 0) return Closeable {}.also { onFailed() }
                 val search = names to onFound
                 searches += search
                 synchronized(services) { services.filterKeys { it in names } }.forEach { (name, address) -> onFound(name, address) }
@@ -77,7 +90,7 @@ class LanTransportTest {
         var failures = 0
         var hasKeys = true
         val owner = GroupOwner(identity, own.signer)
-        val transport = LanTransport(air.System(network), { if (hasKeys) own else throw StorageException("lost") }, this, logs::add)
+        val transport = LanTransport(air.System(network), { if (hasKeys) own else throw StorageException("lost") }, this, logs::add, retryMs = 100)
         val job = scope.launch { transport.run(group) }
 
         override suspend fun onLinkUp(peer: DeviceId) {
@@ -165,6 +178,51 @@ class LanTransportTest {
         station.network.value = Loopback(2)
         await("new connection") { phone isConnectedTo station && station isConnectedTo phone && phone.ups.size > ups }
         restarted.cancel()
+    }
+
+    @Test
+    fun `a node that changes the network is found at its new address`() {
+        pair()
+        val name = lanName(GROUP, station.id)
+        val before = air.services.getValue(name)
+        station.network.value = Loopback(2)
+        await("new announcement") { air.services[name].let { it != null && it != before } }
+
+        // Only the phone starts again, so it needs the new address.
+        phone.job.cancel()
+        await("end") { !(station isConnectedTo phone) }
+        phone.ups.clear()
+        val restarted = scope.launch { phone.transport.run(phone.group) }
+        await("new connection") { phone.ups.isNotEmpty() && station isConnectedTo phone }
+        restarted.cancel()
+    }
+
+    @Test
+    fun `what the system refuses is tried again`() {
+        air.refusals.set(4)
+        pair()
+        assertEquals(2, air.services.size)
+    }
+
+    @Test
+    fun `an unexpected error of the system does not end the transport`() {
+        air.crashes.set(2)
+        pair()
+        assertTrue((phone.logs + station.logs).any { "local network failed" in it })
+    }
+
+    @Test
+    fun `the node listens on IPv4 as soon as there is one`() {
+        fun ip(text: String) = InetAddress.getByName(text)
+        val old = ip("2001:db8::1")
+        val new = ip("2001:db8::2")
+        val v4 = ip("192.0.2.1")
+        assertEquals(old, listeningAddress(null, listOf(old)))
+        assertEquals(old, listeningAddress(old, listOf(new, old)))
+        assertEquals(v4, listeningAddress(old, listOf(old, v4)))
+        assertEquals(v4, listeningAddress(v4, listOf(new, v4)))
+        assertEquals(new, listeningAddress(v4, listOf(new)))
+        assertEquals(null, listeningAddress(v4, emptyList()))
     }
 
     @Test

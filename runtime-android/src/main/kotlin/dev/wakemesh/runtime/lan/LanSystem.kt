@@ -20,11 +20,19 @@ interface LanSystem {
     /** Null while there is no local network or the owner has not allowed to use it. */
     val network: Flow<LanNetwork?>
 
-    /** Tells the devices around that [name] listens on [port], until it is closed. */
-    fun announce(network: LanNetwork, name: String, port: Int): Closeable
+    /** Tells the devices around that [name] listens on [port], until it is closed. [onFailed] comes from any thread. */
+    fun announce(network: LanNetwork, name: String, port: Int, onFailed: () -> Unit): Closeable
 
-    /** Looks for [names] until it is closed. [onFound] may come from any thread, and again for the same name. */
-    fun discover(network: LanNetwork, names: Set<String>, onFound: (name: String, address: InetSocketAddress) -> Unit): Closeable
+    /**
+     * Looks for [names] until it is closed. The calls come from any thread, [onFound] also again for the same name.
+     * After [onFailed] something may stay unfound until a new search.
+     */
+    fun discover(
+        network: LanNetwork,
+        names: Set<String>,
+        onFound: (name: String, address: InetSocketAddress) -> Unit,
+        onFailed: () -> Unit,
+    ): Closeable
 }
 
 /**

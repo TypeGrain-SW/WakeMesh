@@ -15,9 +15,12 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 
 /** Receives what comes over the connections, in order. */
@@ -34,6 +37,7 @@ class LanTransport(
     private val events: LanEvents,
     private val log: (String) -> Unit = {},
     private val timing: LinkTiming = LinkTiming(),
+    private val retryMs: Long = RETRY_MS,
 ) : PeerTransport {
     @Volatile
     private var session: Session? = null
@@ -47,9 +51,29 @@ class LanTransport(
 
     /** Works until it is cancelled. Blocks its thread for the key store and the sockets. */
     suspend fun run(groups: Flow<NodeGroup?>) {
+        while (true) {
+            followAll(groups)
+            delay(retryMs)
+        }
+    }
+
+    /** Returns after an unexpected refusal of the system. The alarms of this process do not depend on it. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun followAll(groups: Flow<NodeGroup?>) {
+        // Repeats what has failed. It does not wake the CPU.
+        val ticks = flow {
+            while (true) {
+                emit(Unit)
+                delay(retryMs)
+            }
+        }
         try {
-            combine(groups.distinctUntilChanged(), system.network.distinctUntilChanged(), ::Pair)
+            combine(groups.distinctUntilChanged(), system.network.distinctUntilChanged(), ticks) { node, network, _ -> node to network }
                 .collect { (node, network) -> follow(node, network) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            log("The local network failed: ${e.javaClass.name}")
         } finally {
             end()
         }
@@ -102,6 +126,13 @@ class LanTransport(
         private var announcement: Closeable? = null
         private var search: Closeable? = null
 
+        /** Set by the system on any thread, done again at the next tick. */
+        @Volatile
+        private var isAnnounceNeeded = false
+
+        @Volatile
+        private var isSearchNeeded = false
+
         val links = PeerLinks(
             identity = own.tls,
             selfId = selfId,
@@ -120,32 +151,38 @@ class LanTransport(
                 links.onMembersChanged()
             }
             val hasMoved = next != network
-            if (hasMoved) move(next)
-            if (hasMoved || hasNewMembers) search()
+            if (hasMoved || isAnnounceNeeded) move(next)
+            if (hasMoved || hasNewMembers || isSearchNeeded) search()
         }
 
         private fun move(next: LanNetwork?) {
             announcement?.close()
             announcement = null
+            isAnnounceNeeded = false
             links.stopListening()
             network = next
             if (next == null) return
             try {
-                announcement = system.announce(next, lanName(groupId, selfId), links.listen(next.address))
+                announcement = system.announce(next, lanName(groupId, selfId), links.listen(next.address)) { isAnnounceNeeded = true }
             } catch (e: IOException) {
                 // This node still connects to the others.
+                isAnnounceNeeded = true
                 log("Not listening: ${e.javaClass.simpleName}")
             }
         }
 
         private fun search() {
             search?.close()
+            isSearchNeeded = false
             val place = network
             val peers = (members.keys - selfId).associateBy { lanName(groupId, it) }
             search = place?.let {
-                system.discover(it, peers.keys) { name, address ->
-                    peers[name]?.let { peer -> links.connect(peer, address) }
-                }
+                system.discover(
+                    network = it,
+                    names = peers.keys,
+                    onFound = { name, address -> peers[name]?.let { peer -> links.connect(peer, address) } },
+                    onFailed = { isSearchNeeded = true },
+                )
             }
         }
 
@@ -178,6 +215,7 @@ class LanTransport(
     }
 
     private companion object {
+        const val RETRY_MS = 60_000L
         const val FIRST_PAUSE_MS = 500L
         const val LONGEST_PAUSE_MS = 60_000L
         const val DOUBLINGS = 7

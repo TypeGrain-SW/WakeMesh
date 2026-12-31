@@ -13,6 +13,7 @@ import androidx.annotation.RequiresApi
 import dev.wakemesh.runtime.pairing.localAddressOf
 import dev.wakemesh.runtime.pairing.mayUseLocalNetwork
 import java.io.Closeable
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -28,8 +29,9 @@ import kotlinx.coroutines.flow.flow
 
 /** Wi-Fi or Ethernet, and the service discovery of the system (mDNS). */
 internal class AndroidLanSystem(private val context: Context, private val log: (String) -> Unit) : LanSystem {
-    private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
-    private val nsd = checkNotNull(context.getSystemService(NsdManager::class.java))
+    // Not needed for the alarms, so a refusal must not stop the start of the process.
+    private val connectivity by lazy { checkNotNull(context.getSystemService(ConnectivityManager::class.java)) }
+    private val nsd by lazy { checkNotNull(context.getSystemService(NsdManager::class.java)) }
 
     /** The callbacks only pass the news on. */
     private val direct = Executor(Runnable::run)
@@ -59,8 +61,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
 
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 val addresses = properties.linkAddresses.map { it.address }
-                // An IPv6 address changes often. The one in use stays while it is valid.
-                val address = known[network]?.takeIf { it in addresses } ?: localAddressOf(addresses)
+                val address = listeningAddress(known[network], addresses)
                 if (address == null) known.remove(network) else known[network] = address
                 tell()
             }
@@ -79,7 +80,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         awaitClose { connectivity.unregisterNetworkCallback(callback) }
     }.conflate()
 
-    override fun announce(network: LanNetwork, name: String, port: Int): Closeable {
+    override fun announce(network: LanNetwork, name: String, port: Int, onFailed: () -> Unit): Closeable {
         val info = NsdServiceInfo().apply {
             serviceName = name
             serviceType = SERVICE_TYPE
@@ -89,7 +90,10 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) = Unit
 
-            override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) = log("Not announced: $error")
+            override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
+                log("Not announced: $error")
+                onFailed()
+            }
 
             override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
 
@@ -103,21 +107,29 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         network: LanNetwork,
         names: Set<String>,
         onFound: (name: String, address: InetSocketAddress) -> Unit,
+        onFailed: () -> Unit,
     ): Closeable {
+        fun failed(what: String, error: Int) {
+            log("$what: $error")
+            onFailed()
+        }
         // After a restart the system may still know the old service and call the new one "name (2)".
         fun plain(info: NsdServiceInfo) = info.serviceName.substringBefore(' ')
         val resolver = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Follower { info -> addressOf(info.hostAddresses, info.port)?.let { onFound(plain(info), it) } }
+            Follower({ info -> addressOf(info.hostAddresses, info.port)?.let { onFound(plain(info), it) } }, { failed("Not resolved", it) })
         } else {
-            OneByOne { info ->
-                @Suppress("DEPRECATION")
-                addressOf(listOfNotNull(info.host), info.port)?.let { onFound(plain(info), it) }
-            }
+            OneByOne(
+                { info ->
+                    @Suppress("DEPRECATION")
+                    addressOf(listOfNotNull(info.host), info.port)?.let { onFound(plain(info), it) }
+                },
+                { failed("Not resolved", it) },
+            )
         }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) = Unit
 
-            override fun onStartDiscoveryFailed(type: String, error: Int) = log("No discovery: $error")
+            override fun onStartDiscoveryFailed(type: String, error: Int) = failed("No discovery", error)
 
             override fun onServiceFound(info: NsdServiceInfo) {
                 if (plain(info) in names) resolver.add(info)
@@ -155,7 +167,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
 
     /** The system tells every change of the address. */
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private inner class Follower(private val onResolved: (NsdServiceInfo) -> Unit) : Resolver {
+    private inner class Follower(private val onResolved: (NsdServiceInfo) -> Unit, private val onFailed: (Int) -> Unit) : Resolver {
         private val callbacks = HashMap<String, NsdManager.ServiceInfoCallback>()
         private var isClosed = false
 
@@ -163,7 +175,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         override fun add(info: NsdServiceInfo) {
             if (isClosed || info.serviceName in callbacks || callbacks.size >= MAX_SERVICES) return
             val callback = object : NsdManager.ServiceInfoCallback {
-                override fun onServiceInfoCallbackRegistrationFailed(error: Int) = log("Not resolved: $error")
+                override fun onServiceInfoCallbackRegistrationFailed(error: Int) = onFailed(error)
 
                 override fun onServiceUpdated(info: NsdServiceInfo) = onResolved(info)
 
@@ -189,7 +201,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
 
     /** Before Android 14 the system resolves only one service at a time, and only once. */
     @Suppress("DEPRECATION")
-    private inner class OneByOne(private val onResolved: (NsdServiceInfo) -> Unit) : Resolver {
+    private inner class OneByOne(private val onResolved: (NsdServiceInfo) -> Unit, private val onFailed: (Int) -> Unit) : Resolver {
         private val waiting = ArrayDeque<NsdServiceInfo>()
         private var isBusy = false
         private var isClosed = false
@@ -219,7 +231,7 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
             isBusy = true
             val listener = object : NsdManager.ResolveListener {
                 override fun onResolveFailed(info: NsdServiceInfo, error: Int) {
-                    log("Not resolved: $error")
+                    if (!isEnded()) onFailed(error)
                     done()
                 }
 
@@ -248,4 +260,13 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         /** A stranger may announce the same names again and again. */
         const val MAX_SERVICES = 8
     }
+}
+
+/**
+ * Where this node listens. The [current] address stays while it is valid, because IPv6 addresses change often. But
+ * the peers prefer IPv4, which may come later than IPv6 in a new network.
+ */
+internal fun listeningAddress(current: InetAddress?, addresses: List<InetAddress>): InetAddress? {
+    val best = localAddressOf(addresses)
+    return if (current in addresses && (current is Inet4Address || best !is Inet4Address)) current else best
 }

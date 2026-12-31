@@ -34,9 +34,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** An accepted connection and every writer. */
-private val LINK_THREADS = setOf("wakemesh-link", "wakemesh-link-write")
-
 /**
  * Two nodes on one device with Keystore keys and the discovery of the system. The connection stays inside the
  * device, so this does not prove the way between two devices.
@@ -102,6 +99,11 @@ class AndroidLanTest {
         return (System.nanoTime() - start) / 1_000_000
     }
 
+    /** Threads inside a connection, on both sides and for either direction. */
+    private fun openLinks() = Thread.getAllStackTraces().values.count { stack ->
+        stack.any { it.className.endsWith(".PeerLink") && it.methodName in setOf("read", "write") }
+    }
+
     @Test
     fun membersFindEachOtherAndARemovedOneIsCutOff() {
         val owner = GroupOwner(phone.identity, phone.keys.signer)
@@ -118,11 +120,13 @@ class AndroidLanTest {
         }
         assertEquals(listOf<Byte>(1, 2), station.frames.first().toList())
 
+        // The check below sees the readers and the writers.
+        assertTrue(openLinks() > 0)
         // Another station takes the place. The phone must not wait for the silence limit of 45 s.
         phone.join(owner.found(group, 3, other.identity.asMember(DeviceRole.BEDROOM)))
         await("end at the phone", 2_000) { !(phone isConnectedTo station) }
         await("end at the station", 5_000) { !(station isConnectedTo phone) }
         // Closing the socket has ended the blocked read of TLS too. Only the attempts to connect go on.
-        await("end of the threads", 10_000) { Thread.getAllStackTraces().keys.none { it.name in LINK_THREADS } }
+        await("end of the threads", 10_000) { openLinks() == 0 }
     }
 }
