@@ -1,5 +1,6 @@
 package dev.wakemesh.simulator.node
 
+import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.State
@@ -24,13 +25,17 @@ object DeliveryPolicy {
         is Outbound.Upsert, is Outbound.Delete -> nowUtcMs + SCHEDULE_TTL_MS
         // A Skip has no effect once its date has started.
         is Outbound.Skip -> {
-            val start = state.occurrences[message.occurrenceId]?.baseUtcMs ?: Long.MAX_VALUE
+            val start = startUtcMs(state, message.occurrenceId) ?: nowUtcMs
             minOf(nowUtcMs + SCHEDULE_TTL_MS, maxOf(start, nowUtcMs + STATUS_TTL_MS))
         }
         is Outbound.Stop -> actionDeadline(message.occurrenceId, state, nowUtcMs)
         is Outbound.Snooze -> actionDeadline(message.occurrenceId, state, nowUtcMs)
         is Outbound.Armed, is Outbound.Triggered, is Outbound.Presence -> nowUtcMs + STATUS_TTL_MS
     }
+
+    /** The date may be beyond the horizon, or left out of the last plan. */
+    fun startUtcMs(state: State, id: OccurrenceId): Long? = state.occurrences[id]?.baseUtcMs
+        ?: state.alarms[id.alarmId]?.spec?.let { AlarmCalendar.baseUtcMs(it, id.date) }
 
     /** T+2 h. A late ring at the end of the window still gets a short time for its Stop. */
     private fun actionDeadline(id: OccurrenceId, state: State, nowUtcMs: Long): Long {

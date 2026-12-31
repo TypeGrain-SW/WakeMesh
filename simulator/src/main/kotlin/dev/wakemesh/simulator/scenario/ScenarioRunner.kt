@@ -87,7 +87,7 @@ class ScenarioRunner(private val scenario: Scenario, private val seed: Long, eng
         trace.event(world.loop.now, "-", "END", "scenario", "-") {
             listOf("result" to if (checker.violations.isEmpty()) "PASS" else "FAIL", "violations" to checker.violations.size)
         }
-        return RunResult(scenario.name, seed, checker.violations, trace.lines)
+        return RunResult(scenario.name, seed, checker.violations, trace.lines, checker.knownDefects)
     }
 
     private fun execute(step: Step) {

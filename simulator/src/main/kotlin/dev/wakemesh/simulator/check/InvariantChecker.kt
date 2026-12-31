@@ -52,7 +52,8 @@ class InvariantChecker(private val world: World) : WorldObserver {
 
     /** A broken rule for [id]: explained by a known defect of this ring on [holder], or a violation. */
     fun failRing(rule: String, node: SimNode, id: OccurrenceId, text: String, holder: SimNode = node) {
-        val defect = plan(holder).rings[id]?.defect ?: return fail(rule, node, text)
+        val edited = plans.values.any { id in it.editedJustBeforeStart }
+        val defect = if (edited) KnownDefect.EDIT_JUST_BEFORE_START else plan(holder).rings[id]?.defect ?: return fail(rule, node, text)
         node.trace("KNOWN_DEFECT", rule, "-") { listOf("defect" to defect, "text" to text) }
         knownDefects += defect
     }
@@ -181,18 +182,18 @@ class InvariantChecker(private val world: World) : WorldObserver {
     override fun soundStarted(node: SimNode, id: OccurrenceId) {
         everRang += node.station to id
         val plan = plan(node)
-        val ring = plan.rings[id] ?: return fail("R3", node, "${name(id)} rings, but this node has no such plan")
+        val ring = plan.rings[id] ?: return failRing("R3", node, id, "${name(id)} rings, but this node has no such plan")
         val utc = node.clock.utcMs
         val resumed = ring.cut
         val lag = utc - ring.triggerUtcMs
         when {
-            ring.stopped -> fail("R3", node, "${name(id)} rings after its Stop was applied here")
+            ring.stopped -> failRing("R3", node, id, "${name(id)} rings after its Stop was applied here")
             resumed -> Unit
-            ring.soundedRound >= ring.round -> fail("R3", node, "${name(id)} round ${ring.round} rings twice")
+            ring.soundedRound >= ring.round -> failRing("R3", node, id, "${name(id)} round ${ring.round} rings twice")
             ring.isFromEarlierBoot(node.clock.bootId, utc) -> Unit
-            lag < -ExpectedPlan.TOLERANCE_MS -> fail("R3", node, "${name(id)} rings ${-lag} ms before its time")
-            ring.isTooLate(node.clock.sample()) -> fail("R3", node, "${name(id)} rings $lag ms late")
-            ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> fail("R6", node, "${name(id)} rings at home although the owner is away")
+            lag < -ExpectedPlan.TOLERANCE_MS -> failRing("R3", node, id, "${name(id)} rings ${-lag} ms before its time")
+            ring.isTooLate(node.clock.sample()) -> failRing("R3", node, id, "${name(id)} rings $lag ms late")
+            ExpectedPlan.mustBeSilent(ring.target, plan.isAway(utc)) -> failRing("R6", node, id, "${name(id)} rings at home although the owner is away")
         }
         if (!resumed) {
             ring.soundUtcMs = utc

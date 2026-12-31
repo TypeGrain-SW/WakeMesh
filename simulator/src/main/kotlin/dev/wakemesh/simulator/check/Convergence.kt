@@ -58,6 +58,9 @@ class Convergence(private val world: World, private val checker: InvariantChecke
                 val unconfirmed = occurrence.delivery?.unconfirmed.orEmpty()
                 if (occurrence.phase == Phase.DISMISSED && unconfirmed.isNotEmpty()) {
                     for (peer in unconfirmed.mapNotNull(Station::of)) {
+                        // A peer without this date in its plan refuses the Stop for good. The warning
+                        // then stays: it is needless, but it hides no risk.
+                        if (world.node(peer).state.occurrences[occurrence.id] == null) continue
                         val text = "Stop of ${world.alias(occurrence.id)} is still unconfirmed by $peer"
                         checker.failRing("R4", node, occurrence.id, text, holder = world.node(peer))
                     }

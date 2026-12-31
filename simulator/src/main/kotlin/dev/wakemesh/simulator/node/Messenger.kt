@@ -212,8 +212,10 @@ class Messenger(private val node: SimNode) {
         val entry = node.disk.image.outbox[key] ?: return
         val result = ack.originalResult()
         val kind = entry.payload.kind
-        if (DeliveryPolicy.isAction(kind)) node.apply(Input.PeerAck(origin, key.messageId, result), "ack", corr)
         if (result == ResultCode.FAILED) return
+        // By our clock the action is still valid, so the clock of the peer is wrong: it may be corrected.
+        if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return
+        if (DeliveryPolicy.isAction(kind)) node.apply(Input.PeerAck(origin, key.messageId, result), "ack", corr)
         drop(key)
         if (result == ResultCode.REJECTED) {
             node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to Station.alias(origin.senderId)) }

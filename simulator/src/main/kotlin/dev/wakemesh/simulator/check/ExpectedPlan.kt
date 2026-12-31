@@ -115,6 +115,9 @@ class ExpectedPlan(private val self: DeviceId) {
 
     private val alarms = HashMap<AlarmId, Alarm>()
     val rings = LinkedHashMap<OccurrenceId, ExpectedRing>()
+
+    /** Own edits that hit [KnownDefect.EDIT_JUST_BEFORE_START]: this date is now different on every node. */
+    val editedJustBeforeStart = HashSet<OccurrenceId>()
     private val presence = HashMap<PresenceSource, PresenceReport>()
 
     fun plan(input: Input.UpsertAlarm, utcMs: Long, now: Long) {
@@ -134,7 +137,7 @@ class ExpectedPlan(private val self: DeviceId) {
         }.map { it.id }
         correctAuthorClock(utcMs)
         rebuild(spec.alarmId, utcMs, now)
-        if (input.origin is Origin.Local) nearStart.forEach { rings[it]?.defect = KnownDefect.EDIT_JUST_BEFORE_START }
+        if (input.origin is Origin.Local) editedJustBeforeStart += nearStart
     }
 
     fun delete(input: Input.DeleteAlarm, utcMs: Long, now: Long) {

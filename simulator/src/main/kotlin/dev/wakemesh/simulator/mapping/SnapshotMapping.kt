@@ -1,5 +1,6 @@
 package dev.wakemesh.simulator.mapping
 
+import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmRecord
 import dev.wakemesh.domain.model.DeviceId
@@ -44,7 +45,7 @@ fun State.toSnapshotRecords(): List<SnapshotRecord> {
 fun State.pendingSkips(nowUtcMs: Long): List<Outbound.Skip> = alarms.values.filter { it.writerId == self }.flatMap { record ->
     record.skips.filterValues { it.revision > record.revision }
         .map { (date, mark) -> Outbound.Skip(OccurrenceId(record.alarmId, date), mark.revision, mark.skipped) }
-        .filter { (occurrences[it.occurrenceId]?.baseUtcMs ?: 0) > nowUtcMs }
+        .filter { AlarmCalendar.baseUtcMs(checkNotNull(record.spec), it.occurrenceId.date) > nowUtcMs }
 }
 
 /**
