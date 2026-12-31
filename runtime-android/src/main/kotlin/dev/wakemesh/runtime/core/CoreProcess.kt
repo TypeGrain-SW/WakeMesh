@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.runtime.audio.AlarmAudioController
 import dev.wakemesh.runtime.audio.AlarmAudioFactory
@@ -18,6 +19,9 @@ import dev.wakemesh.runtime.audio.DefaultRingNotification
 import dev.wakemesh.runtime.audio.PlaybackOutput
 import dev.wakemesh.runtime.audio.RingNotificationFactory
 import dev.wakemesh.runtime.core.ipc.CoreBinder
+import dev.wakemesh.runtime.lan.AndroidLanSystem
+import dev.wakemesh.runtime.lan.LanEvents
+import dev.wakemesh.runtime.lan.LanTransport
 import dev.wakemesh.runtime.pairing.AndroidPairingHost
 import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.receiver.UserUnlockedReceiver
@@ -68,6 +72,17 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
     /** Slow, and locked before the first unlock, so it opens at the first message. */
     private val keyStore by lazy { NodeKeyStore(context) }
 
+    private val lan = LanTransport(
+        system = AndroidLanSystem(context) { Log.w(TAG, it) },
+        keys = { keyStore.require() },
+        events = object : LanEvents {
+            override suspend fun onLinkUp(peer: DeviceId) = core.onLinkUp(peer)
+
+            override suspend fun onFrame(peer: DeviceId, frame: ByteArray) = core.onFrame(peer, frame)
+        },
+        log = { Log.w(TAG, it) },
+    )
+
     val hub: ClientHub = ClientHub(
         ownUid = Process.myUid(),
         clock = SystemClock::elapsedRealtime,
@@ -89,6 +104,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             zone = ZoneId::systemDefault,
             facts = platform::facts,
             nodeKeys = { keyStore.require() },
+            transport = lan,
             log = { Log.w(TAG, it) },
         ),
         createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup), scope) },
@@ -104,6 +120,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
         if (platform.isUnlocked()) ReconcileJobService.schedule(context)
         keepRingNotificationCurrent()
         core.start()
+        scope.launch(Dispatchers.IO) { lan.run(core.group) }
     }
 
     internal suspend fun onNotificationAction(token: String, action: PublicAction) {
