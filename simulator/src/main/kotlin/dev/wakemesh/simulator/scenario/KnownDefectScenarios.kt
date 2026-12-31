@@ -30,5 +30,18 @@ object KnownDefectScenarios {
         },
     )
 
-    val all: List<Scenario> = listOf(justBeforeStart, afterStart)
+    private val lateUnskip = Scenario(
+        "defect-late-unskip", "R1", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at("2026-12-30T22:00:00", SetAlarm(42, "07:00"))
+            at("2026-12-30T22:10:00", Skip(TODAY, 43, skip = true))
+            at("${TODAY}T06:50:00", Isolate(O, true))
+            at("${TODAY}T06:55:00", Skip(TODAY, 44, skip = false))
+            // O learns of the cancellation three minutes before its own backup ring.
+            at("${TODAY}T07:02:00", Isolate(O, false))
+            at("${TODAY}T07:05:30", ExpectRings(P, TODAY, listOf("${TODAY}T07:00:00")), ExpectRings(O, TODAY, listOf("${TODAY}T07:05:00")))
+        },
+    )
+
+    val all: List<Scenario> = listOf(justBeforeStart, afterStart, lateUnskip)
 }

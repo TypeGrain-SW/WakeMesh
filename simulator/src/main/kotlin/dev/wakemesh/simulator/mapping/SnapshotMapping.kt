@@ -1,8 +1,10 @@
 package dev.wakemesh.simulator.mapping
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
+import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.model.AlarmId
 import dev.wakemesh.domain.model.AlarmRecord
+import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
@@ -10,7 +12,6 @@ import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Origin
-import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.OutcomeState
@@ -23,29 +24,21 @@ import java.util.UUID
 /**
  * Full state of the author [State.self]: own alarms, tombstones and shared outcomes.
  *
- * Losses: a Skip newer than the plan has no revision here, send [pendingSkips] as well. The author
- * of a Stop or Snooze is replaced by the snapshot writer. Local outcomes (MISSED, TIMED_OUT,
- * SUPPRESSED) do not concern other nodes and are left out.
+ * Losses: the author of a Stop or Snooze is replaced by the snapshot writer. Local outcomes (MISSED,
+ * TIMED_OUT, SUPPRESSED) do not concern other nodes and are left out.
  */
-fun State.toSnapshotRecords(): List<SnapshotRecord> {
+fun State.toSnapshotRecords(nowUtcMs: Long): List<SnapshotRecord> {
     val own = alarms.values.filter { it.writerId == self }.map { record ->
         val spec = record.spec
         val builder = SnapshotRecord.newBuilder()
         if (spec == null) {
             builder.setDeletion(toWireDelete(record.alarmId, record.revision))
         } else {
-            builder.setAlarm(toWire(spec, stampsOf(record)))
+            builder.setAlarm(toWire(spec, stampsOf(record, spec, nowUtcMs)))
         }
         builder.build()
     }
     return own + occurrences.values.mapNotNull { it.toOutcome() }.map { SnapshotRecord.newBuilder().setOutcome(it).build() }
-}
-
-/** Skip registers of future dates that a snapshot cannot express, as ordinary messages with their own revision. */
-fun State.pendingSkips(nowUtcMs: Long): List<Outbound.Skip> = alarms.values.filter { it.writerId == self }.flatMap { record ->
-    record.skips.filterValues { it.revision > record.revision }
-        .map { (date, mark) -> Outbound.Skip(OccurrenceId(record.alarmId, date), mark.revision, mark.skipped) }
-        .filter { AlarmCalendar.baseUtcMs(checkNotNull(record.spec), it.occurrenceId.date) > nowUtcMs }
 }
 
 /**
@@ -102,13 +95,22 @@ fun State.toSyncRequest(): SyncRequest = SyncRequest.newBuilder()
     )
     .build()
 
-/** Labels of the plan plus dates planned later, when a wrong author clock was corrected. */
-private fun State.stampsOf(record: AlarmRecord): List<OccurrenceStamp> {
+/**
+ * Labels of the plan, dates planned later, when a wrong author clock was corrected, and future dates
+ * with a skip register. Each one carries the state and the revision of its register.
+ */
+private fun State.stampsOf(record: AlarmRecord, spec: AlarmSpec, nowUtcMs: Long): List<OccurrenceStamp> {
     val planned = occurrences.values
         .filter { it.id.alarmId == record.alarmId && it.planRevision == record.revision }
         .associate { it.id.date to it.baseUtcMs }
-    return (planned + record.stamps).map { (date, base) ->
-        OccurrenceStamp(date, base, record.skips[date]?.let { it.skipped && it.revision <= record.revision } == true)
+    val marked = record.skips.keys.filter { AlarmCalendar.isScheduled(spec, it) }
+        .associateWith { AlarmCalendar.baseUtcMs(spec, it) }
+        .filterValues { it > nowUtcMs }
+    val labels = planned + record.stamps
+    val extra = (marked - labels.keys).toSortedMap().entries.take(maxOf(0, Limits.MAX_STAMPS - labels.size))
+    return (labels.entries + extra).map { (date, base) ->
+        val mark = record.skips[date]
+        OccurrenceStamp(date, base, mark?.skipped == true, mark?.revision)
     }
 }
 

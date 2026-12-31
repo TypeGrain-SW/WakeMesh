@@ -47,7 +47,10 @@ class MessageMappingTest {
     @Test
     fun `a plan loses only its private label`() {
         val spec = alarmSpec(Step.SetAlarm(42, "07:00"))
-        val stamps = listOf(OccurrenceStamp(id.date, base, skipped = true))
+        val stamps = listOf(
+            OccurrenceStamp(id.date, base, skipped = true),
+            OccurrenceStamp(id.date.plusDays(1), base + 86_400_000, skipped = false, skipRevision = 43),
+        )
 
         val (bytes, payload) = transfer(Outbound.Upsert(spec, stamps))
 

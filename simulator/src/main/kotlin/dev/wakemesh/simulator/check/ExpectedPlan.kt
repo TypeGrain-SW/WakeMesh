@@ -29,6 +29,12 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     /** Silenced by a confirmed Away. */
     var suppressed = false
 
+    /**
+     * The author took the date out before its start, but the fast clock here had already started it.
+     * After the correction an extra ring is allowed, a missing one is right (R4).
+     */
+    var optional = false
+
     /** Last round that has rung, or was missed because the device was off; -1 for none. */
     var doneRound = -1
         set(value) {
@@ -85,6 +91,7 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     fun postpone(newRound: Int, resume: Long, sample: TimeSample, now: Long) {
         if (newRound < round || newRound == round && resume <= resumeUtcMs) return
         snoozedAt = sample
+        optional = false
         round = newRound
         resumeUtcMs = resume
         since = now
@@ -125,6 +132,9 @@ class ExpectedPlan(private val self: DeviceId) {
     private val alarms = HashMap<AlarmId, Alarm>()
     val rings = LinkedHashMap<OccurrenceId, ExpectedRing>()
 
+    /** A Stop also ends a date that is skipped here, so a late cancellation of the skip must not ring. */
+    private val stopped = HashSet<OccurrenceId>()
+
     /** Own edits that hit [KnownDefect.EDIT_JUST_BEFORE_START]: this date is now different on every node. */
     val editedJustBeforeStart = HashSet<OccurrenceId>()
     private val presence = HashMap<PresenceSource, PresenceReport>()
@@ -132,13 +142,15 @@ class ExpectedPlan(private val self: DeviceId) {
     fun plan(input: Input.UpsertAlarm, utcMs: Long, now: Long) {
         val spec = input.spec
         val known = alarms[spec.alarmId]
-        // The same revision may only repeat what is known.
-        if (known != null && spec.revision <= known.revision) return
+        if (known != null && spec.revision <= known.revision) {
+            if (spec.revision == known.revision && known.spec != null) repeat(known, input.stamps, utcMs, now)
+            return
+        }
         val stamps = if (input.origin is Origin.Local && input.stamps.isEmpty()) labels(spec, known, utcMs) else input.stamps
         // A skipped date stays skipped after an edit of the time until the author restores it.
         val kept = if (input.origin is Origin.Local) known?.skips.orEmpty().filterValues { it.second } else emptyMap()
-        val own = kept + stamps.filter { it.skipped }.associate { it.date to (spec.revision to true) }
-        val newer = known?.skips.orEmpty().filterValues { it.first > spec.revision }
+        val own = kept + marks(spec.revision, stamps)
+        val newer = known?.skips.orEmpty().filter { (date, mark) -> mark.first > maxOf(spec.revision, own[date]?.first ?: 0) }
         val bases = if (spec.enabled) stamps.associate { it.date to it.baseUtcMs } else emptyMap()
         alarms[spec.alarmId] = Alarm(spec, spec.revision, bases, own + newer, (input.origin as? Origin.Remote)?.sentUtcMs ?: utcMs)
         val nearStart = rings.values.filter {
@@ -148,6 +160,21 @@ class ExpectedPlan(private val self: DeviceId) {
         rebuild(spec.alarmId, utcMs, now)
         if (input.origin is Origin.Local) editedJustBeforeStart += nearStart
     }
+
+    /** The same revision repeats the plan, but may bring a newer Skip or its cancellation. */
+    private fun repeat(known: Alarm, stamps: List<OccurrenceStamp>, utcMs: Long, now: Long) {
+        val revision = checkNotNull(known.spec).revision
+        val newer = marks(revision, stamps).filter { (date, mark) -> mark.first > (known.skips[date]?.first ?: 0) }
+        if (newer.isEmpty()) return
+        alarms[known.spec.alarmId] = known.copy(skips = known.skips + newer)
+        // Dates that were skipped here until now.
+        val restored = newer.filter { (date, mark) -> !mark.second && known.skips[date]?.second == true }.keys
+        rebuild(known.spec.alarmId, utcMs, now, restored)
+    }
+
+    private fun marks(revision: Long, stamps: List<OccurrenceStamp>): Map<LocalDate, Pair<Long, Boolean>> = stamps
+        .filter { it.skipped || it.skipRevision != null }
+        .associate { it.date to ((it.skipRevision ?: revision) to it.skipped) }
 
     fun delete(input: Input.DeleteAlarm, utcMs: Long, now: Long) {
         alarms[input.alarmId] = Alarm(null, input.revision)
@@ -191,7 +218,7 @@ class ExpectedPlan(private val self: DeviceId) {
             ring.doneRound = ring.round - 1
             ring.since = now
         }
-        rings.values.removeAll(premature.filter(::isWithdrawn).toSet())
+        premature.filter(::isWithdrawn).forEach { it.optional = true }
         premature.map { it.id.alarmId }.distinct().forEach { rebuild(it, utcMs, now) }
     }
 
@@ -218,7 +245,7 @@ class ExpectedPlan(private val self: DeviceId) {
     }
 
     /** Started occurrences keep their own plan, the others follow the last accepted one. */
-    private fun rebuild(alarmId: AlarmId, utcMs: Long, now: Long) {
+    private fun rebuild(alarmId: AlarmId, utcMs: Long, now: Long, restored: Set<LocalDate> = emptySet()) {
         val alarm = alarms.getValue(alarmId)
         val target = alarm.spec?.target(self)
         val wanted = if (target == null) emptyMap() else alarm.bases.filterKeys { alarm.skips[it]?.second != true }
@@ -233,8 +260,17 @@ class ExpectedPlan(private val self: DeviceId) {
         }
         for ((date, base) in wanted) {
             val id = OccurrenceId(alarmId, date)
-            if (id !in rings && target != null) rings[id] = ExpectedRing(id, base, target, now)
+            if (id in rings || target == null) continue
+            rings[id] = ExpectedRing(id, base, target, now).also {
+                it.stopped = id in stopped
+                if (date in restored && base <= utcMs) it.defect = KnownDefect.LATE_UNSKIP
+            }
         }
+    }
+
+    fun stop(id: OccurrenceId) {
+        stopped += id
+        rings[id]?.stopped = true
     }
 
     /** What the author is expected to plan. A date that has already started is not planned again. */
@@ -243,7 +279,7 @@ class ExpectedPlan(private val self: DeviceId) {
             val started = rings[OccurrenceId(spec.alarmId, date)]?.isStarted(utcMs) == true
             !started && (known?.bases?.get(date) ?: Long.MAX_VALUE) > utcMs
         }
-        .map { (date, base) -> OccurrenceStamp(date, base, known?.skips?.get(date)?.second == true) }
+        .map { (date, base) -> OccurrenceStamp(date, base, known?.skips?.get(date)?.second == true, known?.skips?.get(date)?.first) }
 
     /** Start times of the next [HORIZON_DAYS] local days. */
     private fun calendar(spec: AlarmSpec, utcMs: Long): Map<LocalDate, Long> {

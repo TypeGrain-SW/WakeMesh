@@ -74,7 +74,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
             if (utc >= ring.triggerUtcMs) ring.reach(node.clock.bootId, utc)
             val hadTime = now - maxOf(ring.since, node.stableSince) > REACTION_MS
             if (ring.isPending && utc - ring.triggerUtcMs > REACTION_MS) {
-                if (hadTime) {
+                if (hadTime && !ring.optional) {
                     failRing("R1", node, ring.id, "${name(ring.id)} round ${ring.round} did not ring at ${Instant.ofEpochMilli(ring.triggerUtcMs)}")
                 }
                 if (hadTime || ring.isTooLate(node.clock.sample())) ring.doneRound = ring.round
@@ -122,7 +122,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
 
     /** R3: a Stop ends one occurrence and leaves all the others as they were. */
     private fun stop(node: SimNode, id: OccurrenceId, before: State, after: State) {
-        plan(node).rings[id]?.stopped = true
+        plan(node).stop(id)
         for ((other, was) in before.occurrences) {
             if (other == id || was.phase in CLOSED) continue
             val phase = after.occurrences[other]?.phase

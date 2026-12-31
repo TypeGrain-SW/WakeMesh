@@ -11,4 +11,10 @@ enum class KnownDefect {
 
     /** An edit after T on the author's clock cancels the date on a node whose clock has not reached T. */
     EDIT_AFTER_START,
+
+    /**
+     * A lost cancellation of a Skip that arrives with a repeated plan after T changes nothing: the
+     * node stays silent although its own ring or the next round is still ahead.
+     */
+    LATE_UNSKIP,
 }

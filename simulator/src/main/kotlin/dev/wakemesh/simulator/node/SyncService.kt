@@ -18,7 +18,6 @@ import dev.wakemesh.protocol.v1.OccurrenceOutcome
 import dev.wakemesh.protocol.v1.Snapshot
 import dev.wakemesh.protocol.v1.SnapshotRecord
 import dev.wakemesh.simulator.mapping.isCovered
-import dev.wakemesh.simulator.mapping.pendingSkips
 import dev.wakemesh.simulator.mapping.snapshotInputs
 import dev.wakemesh.simulator.mapping.toPayload
 import dev.wakemesh.simulator.mapping.toSnapshotRecords
@@ -28,7 +27,7 @@ import dev.wakemesh.simulator.net.Station
 /**
  * Reconciliation after a link returns, a deadline passes or a peer refuses a message. Every node
  * pulls from its peer: SYNC_REQUEST, then all SNAPSHOT pages, applied in one transaction. What a
- * snapshot cannot carry (newer skips, presence, readiness) follows as ordinary messages.
+ * snapshot cannot carry (presence, readiness) follows as ordinary messages.
  */
 class SyncService(private val node: SimNode, private val messenger: Messenger) {
     /** Volatile, in monotonic time. A request is open until a complete snapshot is applied. */
@@ -67,7 +66,6 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     fun onRequest(peer: DeviceId, corr: String): Reply {
         sendSnapshot(peer, corr)
         val state = node.state
-        state.pendingSkips(node.clock.utcMs).forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         presence().forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         receipts(peer).forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         // The peer had a reason to compare, so this node compares too, but does not answer forever.
@@ -79,7 +77,7 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
     private fun sendSnapshot(peer: DeviceId, corr: String) {
         // Pages of an older snapshot are useless once a new one is made.
         messenger.dropFor(peer, Kind.SNAPSHOT)
-        val all = node.state.toSnapshotRecords()
+        val all = node.state.toSnapshotRecords(node.clock.utcMs)
         shown[peer] = all.outcomes()
         val chunks = all.chunked(node.world.settings.snapshotPageRecords).ifEmpty { listOf(emptyList()) }
         val id = node.world.ids.nextUuid()
@@ -132,7 +130,7 @@ class SyncService(private val node: SimNode, private val messenger: Messenger) {
         open.remove(peer)
         // The peer may wait for a confirmation of its Stop or Snooze. The result could come from a
         // third node after the last snapshot for this peer, so compare with what it was shown.
-        if (shown[peer] != node.state.toSnapshotRecords().outcomes()) sendSnapshot(peer, corr)
+        if (shown[peer] != node.state.toSnapshotRecords(node.clock.utcMs).outcomes()) sendSnapshot(peer, corr)
     }
 
     private fun List<SnapshotRecord>.outcomes(): List<OccurrenceOutcome> = filter { it.hasOutcome() }.map { it.outcome }

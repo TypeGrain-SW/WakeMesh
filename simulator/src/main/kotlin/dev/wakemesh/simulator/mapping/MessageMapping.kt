@@ -78,7 +78,7 @@ fun Outbound.toPayload(ownerId: DeviceId): Payload = when (this) {
 
 /**
  * A payload validated by WireCodec as an engine input. Null for kinds without a domain input:
- * session, status, sync, snapshot, acknowledgement and ALARM_TRIGGERED.
+ * session, status, sync, snapshot, membership, acknowledgement and ALARM_TRIGGERED.
  */
 fun Payload.toInput(origin: Origin.Remote): Input? = when (this) {
     is Payload.AlarmUpsert -> message.toInput(origin)
@@ -103,7 +103,7 @@ fun Payload.toInput(origin: Origin.Remote): Input? = when (this) {
     )
     is Payload.PresenceUpdate -> message.toInput(origin)
     is Payload.Hello, is Payload.Heartbeat, is Payload.DeviceStatus, is Payload.SyncRequest,
-    is Payload.Snapshot, is Payload.AlarmTriggered, is Payload.Ack, is Payload.Error,
+    is Payload.Snapshot, is Payload.AlarmTriggered, is Payload.Membership, is Payload.Ack, is Payload.Error,
     -> null
 }
 
@@ -118,6 +118,7 @@ internal fun toWire(spec: AlarmSpec, stamps: List<OccurrenceStamp>): AlarmUpsert
                 .setOccurrenceId(OccurrenceId(spec.alarmId, it.date).toString())
                 .setBaseUtcMs(it.baseUtcMs)
                 .setSkipped(it.skipped)
+                .apply { it.skipRevision?.let(::setSkipRevision) }
                 .build()
         },
     )
@@ -129,7 +130,10 @@ internal fun toWireDelete(alarmId: AlarmId, revision: Long): AlarmDelete =
 internal fun AlarmUpsert.toInput(origin: Origin.Remote): Input.UpsertAlarm = Input.UpsertAlarm(
     origin,
     spec.toDomain(),
-    occurrencesList.map { OccurrenceStamp(occurrenceId(it.occurrenceId).date, it.baseUtcMs, it.skipped) },
+    occurrencesList.map {
+        val skipRevision = if (it.hasSkipRevision()) it.skipRevision else null
+        OccurrenceStamp(occurrenceId(it.occurrenceId).date, it.baseUtcMs, it.skipped, skipRevision)
+    },
 )
 
 private fun AlarmSpec.toWire(): WireSpec = WireSpec.newBuilder()
