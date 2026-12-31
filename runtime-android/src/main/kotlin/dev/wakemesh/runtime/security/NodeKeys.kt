@@ -3,21 +3,18 @@ package dev.wakemesh.runtime.security
 import com.google.protobuf.ByteString
 import dev.wakemesh.channel.FrameSigner
 import dev.wakemesh.channel.HpkeKeys
-import java.security.PrivateKey
-import java.security.cert.X509Certificate
+import dev.wakemesh.channel.TlsIdentity
 
 /** Identity of this node, see ADR-004. The private keys `tls` and `sign` never leave the Android Keystore. */
 class NodeKeys internal constructor(
-    /** Handle for the TLS stack, not the key itself. */
-    val tlsKey: PrivateKey,
-    /** Carries the public key only. Peers compare the key and ignore everything else in the certificate. */
-    val tlsCertificate: X509Certificate,
+    /** Its private key is only a handle for the TLS stack. */
+    val tls: TlsIdentity,
     val signKey: ByteString,
     val signer: FrameSigner,
     val hpke: HpkeKeys,
 ) {
     /** X.509 SubjectPublicKeyInfo, DER. Goes into `Member.tls_key`. */
-    val tlsPublicKey: ByteString get() = ByteString.copyFrom(tlsCertificate.publicKey.encoded)
+    val tlsPublicKey: ByteString get() = ByteString.copyFrom(tls.certificate.publicKey.encoded)
 
     override fun toString(): String = "NodeKeys"
 }
