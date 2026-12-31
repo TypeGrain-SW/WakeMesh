@@ -112,6 +112,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
                 }
                 is Input.RemoteSnooze -> plan.rings[input.occurrenceId]?.postpone(input.round, input.resumeUtcMs, node.clock.sample(), now)
                 is Input.PeerArmed -> receipt(node, input)
+                is Input.Reconcile -> plan.clockCorrected(node.clock.bootId, utc)
                 is Input.PeerAck -> confirmation(node, input, before, transition.state)
                 else -> Unit
             }

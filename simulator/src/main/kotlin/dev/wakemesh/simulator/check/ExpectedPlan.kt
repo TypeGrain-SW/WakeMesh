@@ -69,6 +69,8 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     /** Such a sound goes on after the reboot even if the clock lost the time, so it is not due anew (ADR-002). */
     fun isCutByReboot(bootId: String) = cut && reachedRound == round && reachedBoot != bootId
 
+    fun wasReachedIn(bootId: String) = reachedRound == round && reachedBoot == bootId
+
     fun forgetReached() {
         reachedRound = -1
     }
@@ -189,8 +191,21 @@ class ExpectedPlan(private val self: DeviceId) {
             ring.doneRound = ring.round - 1
             ring.since = now
         }
+        rings.values.removeAll(premature.filter(::isWithdrawn).toSet())
         premature.map { it.id.alarmId }.distinct().forEach { rebuild(it, utcMs, now) }
     }
+
+    /** The author took the date out of the plan before it started, only the fast clock here said otherwise. */
+    private fun isWithdrawn(ring: ExpectedRing): Boolean {
+        val alarm = alarms.getValue(ring.id.alarmId)
+        val planned = ring.id.date in alarm.bases && alarm.skips[ring.id.date]?.second != true
+        return alarm.spec != null && !planned && ring.round == 0 && ring.baseUtcMs > alarm.authoredUtcMs
+    }
+
+    /** The node saw its clock go back while a ring was on: the ring was false and ends, a reboot does not keep it. */
+    fun clockCorrected(bootId: String, utcMs: Long) = rings.values
+        .filter { it.sounding && it.wasReachedIn(bootId) && it.triggerUtcMs > utcMs + TOLERANCE_MS }
+        .forEach { it.forgetReached() }
 
     /** A plan written under a fast clock lacks the dates between now and its first label. */
     private fun correctAuthorClock(utcMs: Long): List<AlarmId> {
