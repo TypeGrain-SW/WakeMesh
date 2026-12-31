@@ -66,6 +66,13 @@ class ExpectedRing(val id: OccurrenceId, val baseUtcMs: Long, val target: AlarmT
     fun isFromEarlierBoot(bootId: String, utcMs: Long) =
         reachedRound == round && reachedBoot != bootId && utcMs - reachedUtcMs <= LATE_MS
 
+    /** Such a sound goes on after the reboot even if the clock lost the time, so it is not due anew (ADR-002). */
+    fun isCutByReboot(bootId: String) = cut && reachedRound == round && reachedBoot != bootId
+
+    fun forgetReached() {
+        reachedRound = -1
+    }
+
     val triggerUtcMs: Long get() = (if (round == 0) baseUtcMs else resumeUtcMs) + target.offsetSec * 1000L
 
     val isPending: Boolean get() = !stopped && !suppressed && doneRound < round
@@ -169,15 +176,16 @@ class ExpectedPlan(private val self: DeviceId) {
      * After a wrong clock is corrected the time of a finished ring may be ahead again. Then it is
      * due once more, unless the user stopped it.
      */
-    fun reopen(utcMs: Long, now: Long) {
+    fun reopen(bootId: String, utcMs: Long, now: Long) {
         correctAuthorClock(utcMs).forEach { rebuild(it, utcMs, now) }
         val premature = rings.values.filter {
             val ahead = utcMs + TOLERANCE_MS
-            !it.stopped && !it.sounding &&
+            !it.stopped && !it.sounding && !it.isCutByReboot(bootId) &&
                 (it.suppressed && it.baseUtcMs > ahead || !it.suppressed && it.doneRound >= it.round && it.triggerUtcMs > ahead)
         }
         for (ring in premature) {
             ring.suppressed = false
+            ring.forgetReached()
             ring.doneRound = ring.round - 1
             ring.since = now
         }

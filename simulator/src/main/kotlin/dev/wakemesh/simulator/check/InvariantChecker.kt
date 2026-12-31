@@ -69,7 +69,7 @@ class InvariantChecker(private val world: World) : WorldObserver {
         val utc = node.clock.utcMs
         val now = world.loop.now
         val plan = plan(node)
-        plan.reopen(utc, now)
+        plan.reopen(node.clock.bootId, utc, now)
         for (ring in plan.rings.values) {
             if (utc >= ring.triggerUtcMs) ring.reach(node.clock.bootId, utc)
             val hadTime = now - maxOf(ring.since, node.stableSince) > REACTION_MS

@@ -2,7 +2,7 @@ package dev.wakemesh.simulator.check
 
 /**
  * Confirmed defects of the domain that random nights hit. The rule is still checked and every hit
- * is traced and counted, but it does not fail the suite. `KnownDefectTest` keeps a minimal
+ * is traced and counted, but it does not fail the suite. `KnownDefectScenarios` keeps a minimal
  * reproduction of each one. Remove an entry when the domain is fixed.
  */
 enum class KnownDefect {
