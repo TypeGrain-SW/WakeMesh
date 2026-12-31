@@ -22,19 +22,9 @@ class SystemAlarmVolume(private val context: Context) : DeviceVolume {
     override val max: Int get() = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
 
     override val mayRaise: Boolean
-        get() = !manager.isVolumeFixed && !isMutedByDoNotDisturb &&
+        // In "Do not disturb" the level may read 0 and refuse changes. A 0 set by the user may be raised.
+        get() = !manager.isVolumeFixed && !notifications.mutesAlarms() &&
             manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.type in PERSONAL_OUTPUTS }
-
-    /** The level then reads 0 and refuses changes. A level 0 set by the user also counts as muted, but may be raised. */
-    private val isMutedByDoNotDisturb: Boolean
-        get() = manager.isStreamMute(AudioManager.STREAM_ALARM) && when (notifications.currentInterruptionFilter) {
-            NotificationManager.INTERRUPTION_FILTER_NONE -> true
-            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> {
-                val allowed = notifications.consolidatedNotificationPolicy.priorityCategories
-                allowed and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS == 0
-            }
-            else -> false
-        }
 
     override val isInCall: Boolean get() = manager.mode != AudioManager.MODE_NORMAL
 

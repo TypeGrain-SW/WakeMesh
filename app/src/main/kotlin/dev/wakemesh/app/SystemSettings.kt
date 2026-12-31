@@ -28,6 +28,8 @@ internal object SystemSettings {
             else -> details(context)
         }
 
+        ReadinessIssue.ALARMS_MUTED -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+
         ReadinessIssue.STORAGE_FAILED -> details(context)
     }
 

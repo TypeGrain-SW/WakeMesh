@@ -335,7 +335,7 @@ class NodeCore(
         val observations = StationObservations(
             batteryPercent = facts.batteryPercent,
             externalPower = facts.externalPower,
-            canRing = if (runtime.isUnknown) null else runtime.storageOk && facts.exactAlarms,
+            canRing = if (runtime.isUnknown) null else runtime.storageOk && facts.exactAlarms && facts.audible,
         )
         mutablePublic.value = PublicSnapshot(
             station = publicStates.build(state, parts.settings, observations, now),

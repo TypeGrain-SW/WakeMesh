@@ -93,6 +93,7 @@
     <string name="save_invalid">The alarm service refused these values. Check them</string>
     <string name="issue_storage">The alarm data cannot be saved or read. Changes are not accepted, and an alarm may not ring after a restart</string>
     <string name="issue_exact_alarms">The system does not let WakeMesh set exact alarms. Alarms will not ring until you allow it</string>
+    <string name="issue_muted">Do Not Disturb is muting alarms now. An alarm will show its screen but will not sound. Allow alarms in the Do Not Disturb settings</string>
     <string name="issue_notifications">Notifications are off. An alarm sounds, but its Stop and Snooze buttons may not appear</string>
     <string name="issue_full_screen">The ring screen may not open by itself on a locked device</string>
     <string name="issue_open_settings">Open settings</string>
