@@ -2,7 +2,7 @@
 
 Единственный редактор: оркестратор. Обновлено 2026-12-31.
 
-**Текущая цель:** M1, автономный будильник на одном планшете. Remote `origin`: TypeGrain-SW/WakeMesh, приватный, создан владельцем 2026-12-31. Лицензия PolyForm Noncommercial 1.0.0.
+**Текущая цель:** M1, автономный будильник на одном планшете. Remote `origin`: TypeGrain-SW/WakeMesh, публичный по решению владельца 2026-12-31. Работа идёт через [issues](https://github.com/TypeGrain-SW/WakeMesh/issues) и PR. Лицензия PolyForm Noncommercial 1.0.0.
 
 ## Среда
 
@@ -24,7 +24,7 @@
 | Этап | Зависит от | Статус | Доказательства / блокер |
 |---|---|---|---|
 | M0 | — | PASS | A00–A02 приняты. Пробелы стенда: docs/hardware/risks.md. CI на GitHub: c5b135a, обе части PASS (run 52883414776) |
-| M1 | M0 | RUNNING | Осталось: A07, затем на планшете блокировка, перезагрузка и слышимый звук (разрешения на звук пока нет) |
+| M1 | M0 | VERIFYING | [Отчёт с планшета](verification/M01/2026-12-31-tablet.md). Обязательно до PASS: слышимый звук ([#2](https://github.com/TypeGrain-SW/WakeMesh/issues/2)) и резерв питания ([#3](https://github.com/TypeGrain-SW/WakeMesh/issues/3)), оба ждут владельца |
 | M2 | M1 | PENDING | |
 | M3 | M2 | PENDING | Семь реальных ночей |
 | M4 | M3 | PENDING | |
@@ -45,31 +45,25 @@
 | A01 | — | субагент | tools/device-audit, docs/hardware | PASS | self-test 13 OK, серийных номеров в файлах 0. Пробы возможностей из приложения NOT-RUN |
 | A02 | A00 | субагент | protocol | PASS | 6e132c8, `:protocol:test --rerun-tasks`: 158 тестов, 0 ошибок (включая fuzz 500 000 кадров). Схема и валидаторы просмотрены оркестратором. Работа на ART NOT-RUN |
 | A03 | A00 | субагент | domain, кроме publicapi | PASS | f706dc2, `:domain:test`: 111 тестов, 0 ошибок. Два круга независимого ревью: 12 и 11 находок, исправлены либо записаны в ADR-002. Фаззер ревьюера: 0 нарушений из 20 000 без ложных Stop, 1 из 20 000 с ними, это правило ADR-002 |
-| A05 | A00 | субагент | app/src/**/ui, строки ресурсов | VERIFYING | Код принят: `:app:testDebugUnitTest` 37 тестов, lint 0 замечаний, предел Snooze исправлен на 15 мин. a1ed8a7: 29 инструментальных тестов экрана PASS на SM-X130, API 37 (приватность 5, раскладка 24). Редактор не подключён до A07, переводы не вычитаны |
-| A04 | A03 (типы) | субагент | runtime-android: storage, scheduling, audio, receiver | VERIFYING | 568cb73, код принят. Вместе с A06 `:runtime-android:testDebugUnitTest` 132 теста, 0 ошибок, lint успешен. 10 инструментальных тестов PASS на SM-X130, API 37 (Room, PendingIntent и `setAlarmClock`, проигрыватели с нулевой громкостью). Манифест receiver и service подключает A07 |
-| A06 | A02 | субагент | runtime-android: security, ADR-004 | VERIFYING | 8b201ce, код и проект ADR-004 приняты, JVM-тесты повторены на общей базе. `SystemAuthenticator` на устройстве NOT-RUN |
-| A07 | A03, A04, A06 | субагент | runtime, AIDL, манифест | RUNNING | База 31ba342, перед приёмкой влить main |
-| A08 | A02, A03 | — | simulator | RUNNING | База включает A03 |
+| A05 | A00 | субагент | app/src/**/ui, строки ресурсов | VERIFYING | 9def7d9: экран на SM-X130 PASS (приватность 5, раскладка 24), редактор подключён к Core. Осталось: TalkBack и вычитка переводов, #5 |
+| A04 | A03 (типы) | субагент | runtime-android: storage, scheduling, audio, receiver | VERIFYING | 9def7d9: 13 инструментальных тестов PASS на SM-X130, API 37. Осталось: слышимый звук, #2 |
+| A06 | A02 | субагент | runtime-android: security, ADR-004 | VERIFYING | Вход по PIN и закрытие сессии на планшете PASS. Осталось: отмена и поворот, #4 |
+| A07 | A03, A04, A06 | субагент | runtime, AIDL, манифест | PASS | 9def7d9: 598 JVM-тестов, 0 ошибок, 10 тестов Core на SM-X130 PASS. Убийство GUI не прерывает звонок. Два круга независимого ревью, 1 HIGH и 2 MEDIUM исправлены. Остаток: #7, #8, #9 |
+| A08 | A02, A03 | субагент | simulator | RUNNING | #12 |
 | A02b | A02, A06 | субагент | protocol, ADR-003 | PASS | 3a1a247 и f706dc2, `:protocol:test`: 226 тестов, 0 ошибок. Весь проект: 506 тестов, 0 ошибок |
 | A09 | A02, A06 | — | transport | PENDING | |
 | A10 | A05, A07–A09 | — | интеграция | PENDING | |
 
 ## Приёмочные сценарии
 
-T01–T20 целиком: NOT-RUN. Проверены только части на уровне экрана, SM-X130, API 37, 2026-12-31, ревизия a1ed8a7, `am instrument`:
-
-- T11: публичный экран не показывает личные данные и токен, 5 тестов PASS. На заблокированном устройстве, в уведомлениях и Recents: NOT-RUN.
-- T20: Stop и Snooze видны, крупные и не перепутаны на RU/EN/HE, 4 размера, шрифт 1x и 2x, 24 теста PASS. Остальное: NOT-RUN.
+T01–T20 целиком не засчитаны. Пройденные части T06, T07, T08, T11, T19 и T20: [отчёт с планшета](verification/M01/2026-12-31-tablet.md).
 
 ## Допущения
 
 - applicationId `dev.wakemesh.app`, временный до релиза.
 - targetSdk 36, переход на 37 до начала M2 ([ADR-001](adr/001-sdk-and-modules.md)).
-- Fixtures WM/1 попадают в APK как ресурсы. Исключить из release при интеграции A07.
-- A07: предупреждение о недоставке должно жить в Core (`PublicStationState`), сейчас его держит UI и оно теряется при действии на следующем звонке.
-- Удаления будильника в UI нет, добавить в A07.
-- A07: `Reconcile(PERIODIC)` обязателен, `PeerAck.original` заполнять для DUPLICATE, FAILED повторять с тем же messageId (ADR-002).
-- A07: One-shot, который сегодня уже звонил, нельзя перенести на более позднее время. UI должен предложить новый будильник.
+- A10: предупреждение о недоставке должно жить в Core (`PublicStationState`), сейчас его держит UI и оно теряется при действии на следующем звонке.
 - A09: правило смены ключа подписи описано в ADR-003.
 - A09: `WireCodec` принимает 65 536 байт вместо 63 488, число `required_capabilities` не ограничено. Исправить до транспорта.
+- A09: `PeerAck.original` заполнять для DUPLICATE, FAILED повторять с тем же messageId (ADR-002).
 - A09: адаптер заполняет `reason` для дубликата отказа, транспорт не передаёт `privateLabel`.
