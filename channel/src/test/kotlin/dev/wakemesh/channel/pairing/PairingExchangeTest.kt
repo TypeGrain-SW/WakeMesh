@@ -11,6 +11,7 @@ import dev.wakemesh.channel.key
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.MemberRight
+import dev.wakemesh.protocol.MembershipOrder
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.v1.PairingClaim
 import dev.wakemesh.protocol.v1.PairingMessage
@@ -562,5 +563,17 @@ class PairingExchangeTest {
         assertEquals(4, third.document.epoch)
         assertEquals(1, third.document.membersList.count { it.deviceId == station.identity.deviceId })
         assertThrows<CompositionException> { owner.add(first, office.identity.copy(signKey = station.identity.signKey).asMember(DeviceRole.OFFICE), mayReplace = false) }
+    }
+
+    @Test
+    fun `a removed station is not in the next composition, and the owner may stay alone`() {
+        val first = owner.found(GROUP, 2, member(station))
+        val alone = owner.remove(first, station.identity.deviceId)
+        assertEquals(3, alone.document.epoch)
+        assertEquals(listOf(phone.identity.deviceId), alone.document.membersList.map { it.deviceId })
+        assertEquals(MembershipOrder.NEWER, alone.orderAfter(first))
+        assertThrows<IllegalArgumentException> { owner.remove(alone, station.identity.deviceId) }
+        assertThrows<IllegalArgumentException> { owner.remove(first, phone.identity.deviceId) }
+        assertEquals(4, owner.add(alone, member(station), mayReplace = false).document.epoch)
     }
 }

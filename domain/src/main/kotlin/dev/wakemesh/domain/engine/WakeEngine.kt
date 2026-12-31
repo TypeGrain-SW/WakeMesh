@@ -28,6 +28,7 @@ class WakeEngine : Engine {
 
     private fun Reduction.handle(input: Input): Reply = when (input) {
         is Input.UpdateHousehold -> updateHousehold(input)
+        is Input.LeaveGroup -> leaveGroup()
         is Input.UpsertAlarm -> once(input.origin) { upsert(input) }
         is Input.DeleteAlarm -> once(input.origin) { delete(input) }
         is Input.SkipOccurrence -> once(input.origin) { skip(input) }

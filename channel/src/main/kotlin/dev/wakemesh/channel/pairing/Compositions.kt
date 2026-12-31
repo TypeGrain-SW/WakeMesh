@@ -64,6 +64,19 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
         return sign(document.groupId, document.epoch + 1, others + station)
     }
 
+    /**
+     * The next composition, without [deviceId]. The owner itself may be the only one left.
+     *
+     * @throws IllegalArgumentException when it is not a station of this group
+     */
+    fun remove(current: VerifiedMembership, deviceId: String): VerifiedMembership {
+        val document = current.document
+        require(document.ownerId == self.deviceId && deviceId != self.deviceId) { "not our composition" }
+        val others = document.membersList.filter { it.deviceId != deviceId }
+        require(others.size < document.membersCount) { "not a member" }
+        return sign(document.groupId, document.epoch + 1, others)
+    }
+
     private fun sign(groupId: String, epoch: Long, members: List<Member>): VerifiedMembership {
         val document = MembershipDocument.newBuilder()
             .setGroupId(groupId).setEpoch(epoch).setOwnerId(self.deviceId).addAllMembers(members).build()

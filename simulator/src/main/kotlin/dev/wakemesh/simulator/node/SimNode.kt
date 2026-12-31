@@ -294,7 +294,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         is Input.EffectCompleted -> listOf("effect" to state.pendingEffects[input.effectId]?.let { it::class.simpleName })
         is Input.Reconcile -> listOf("why" to input.reason)
         is Input.UpdateHousehold -> listOf("epoch" to input.household.membershipEpoch)
-        is Input.LocalHomeContact -> emptyList()
+        is Input.LocalHomeContact, is Input.LeaveGroup -> emptyList()
     }
 
     companion object {
