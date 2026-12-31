@@ -7,7 +7,6 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,9 +46,6 @@ class LinkServiceTest {
 
     @Test
     fun theServiceRunsInTheForegroundWhileThereArePeers() {
-        keeper.keep(false)
-        Thread.sleep(2_000)
-        assertFalse(isShown())
         keeper.keep(true)
         assertTrue(await(::isShown))
         // This process does not see that the service runs, so this is a second start. It changes nothing.

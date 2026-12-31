@@ -16,5 +16,5 @@
     <string name="runtime_notice_tzdata">The time zone rules have changed. Check the alarm time.</string>
     <string name="runtime_link_channel">Connection of your devices</string>
     <string name="runtime_link_title">Working together with your devices</string>
-    <string name="runtime_link_text">Stop and alarm changes are shared while the devices are on the same network</string>
+    <string name="runtime_link_text">On the same network, Stop and alarm changes are shared</string>
 </resources>

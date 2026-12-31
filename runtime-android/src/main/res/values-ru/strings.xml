@@ -18,5 +18,5 @@
     <string name="runtime_notice_tzdata">Правила часового пояса изменились. Проверьте время будильника.</string>
     <string name="runtime_link_channel">Связь между устройствами</string>
     <string name="runtime_link_title">Работа с вашими устройствами</string>
-    <string name="runtime_link_text">Остановка и изменения будильников передаются, пока устройства в одной сети</string>
+    <string name="runtime_link_text">В одной сети передаются остановка и изменения будильников</string>
 </resources>

@@ -17,5 +17,5 @@
     <string name="runtime_notice_tzdata">כללי אזור הזמן השתנו. יש לבדוק את שעת השעון המעורר.</string>
     <string name="runtime_link_channel">חיבור בין המכשירים</string>
     <string name="runtime_link_title">עבודה משותפת עם המכשירים שלך</string>
-    <string name="runtime_link_text">עצירה ושינויים בשעונים המעוררים מועברים כל עוד המכשירים באותה רשת</string>
+    <string name="runtime_link_text">באותה רשת מועברים עצירה ושינויים בשעונים המעוררים</string>
 </resources>

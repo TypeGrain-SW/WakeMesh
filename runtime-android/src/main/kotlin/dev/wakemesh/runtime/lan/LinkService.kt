@@ -34,8 +34,8 @@ class LinkService : Service() {
         // Every start asks for it again.
         isRunning = enterForeground()
         if (isRunning) return START_STICKY
-        // After a sticky restart this is all. After a start by the keeper the system ends the process all the same,
-        // so the keeper starts the service only with the permissions that its type needs.
+        // After a sticky restart this is all. After a start by the keeper the system ends the process all the same.
+        // The type needs only permissions of the manifest that are granted at the installation, so this is not expected.
         stopSelf()
         return START_NOT_STICKY
     }
@@ -66,6 +66,7 @@ class LinkService : Service() {
             .setSmallIcon(R.drawable.runtime_ic_alarm)
             .setContentTitle(getString(R.string.runtime_link_title))
             .setContentText(getString(R.string.runtime_link_text))
+            .setStyle(Notification.BigTextStyle().bigText(getString(R.string.runtime_link_text)))
             .setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
