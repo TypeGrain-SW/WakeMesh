@@ -3,7 +3,7 @@ package dev.wakemesh.protocol
 import dev.wakemesh.protocol.v1.Envelope
 
 enum class WireErrorCode {
-    /** The frame is over [Wm1.MAX_FRAME_BYTES] and was not parsed. */
+    /** The envelope is over [Wm1.MAX_ENVELOPE_BYTES] and was not parsed. */
     TOO_LARGE,
 
     /** The bytes are not a valid protobuf message. */

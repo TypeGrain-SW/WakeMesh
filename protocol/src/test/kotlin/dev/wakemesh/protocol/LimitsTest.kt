@@ -8,16 +8,15 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** ADR-004: 65 536 bytes of a protected frame minus 2 KiB for its header, signature and HPKE. */
-const val PROTECTED_ENVELOPE_LIMIT = 63_488
-
-/** The largest plan that the domain may send: 32 labels, 16 of them skipped. */
+/** The largest plan that WM/1 allows: 32 labels, 16 of them skipped, 32 capabilities. */
 class LimitsTest {
-    private val codec = WireCodec()
+    private val capabilities = (1..Wm1.MAX_CAPABILITIES).map { "%064d".format(it) }
+    private val codec = WireCodec(capabilities.toSet())
 
     private val largestPlan: AlarmUpsert = AlarmUpsert.newBuilder()
         .setSpec(
-            Scenario.spec().clearWeekdays().addAllWeekdays(1..7).setRevision(Long.MAX_VALUE).setMovedRevision(Long.MAX_VALUE).clearTargets().addAllTargets(
+            Scenario.spec().clearWeekdays().addAllWeekdays(1..7).setRevision(Long.MAX_VALUE).setMovedRevision(Long.MAX_VALUE)
+                .addAllRequiredCapabilities(capabilities).clearTargets().addAllTargets(
                 // Three bytes per character is the most that UTF-8 needs for one UTF-16 unit.
                 (1..Wm1.MAX_TARGETS).map {
                     Scenario.target(Scenario.messageId(it), Wm1.MAX_OFFSET_SEC, "HOME_ONLY").toBuilder()
@@ -40,7 +39,7 @@ class LimitsTest {
         val decoded = codec.accepted(frame).payload as Payload.AlarmUpsert
         assertEquals(payload, decoded)
         assertEquals(32 to 16, decoded.message.occurrencesCount to decoded.message.occurrencesList.count { it.skipped })
-        assertTrue(frame.size < 8 * 1024, "${frame.size}")
+        assertTrue(frame.size < 9 * 1024, "${frame.size}")
     }
 
     @Test
@@ -56,6 +55,6 @@ class LimitsTest {
             page.addRecords(SnapshotRecord.newBuilder().setAlarm(plan))
         }
         val frame = codec.encoded(Payload.Snapshot(page.build()))
-        assertTrue(frame.size <= PROTECTED_ENVELOPE_LIMIT, "${frame.size}")
+        assertTrue(frame.size <= Wm1.MAX_ENVELOPE_BYTES, "${frame.size}")
     }
 }

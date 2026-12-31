@@ -5,8 +5,8 @@ object Wm1 {
     const val MAJOR = 1
     const val MINOR = 0
 
-    /** RFC section 9. The limit is for the protected frame, so A06/A09 must reserve room for its overhead. */
-    const val MAX_FRAME_BYTES = 64 * 1024
+    /** RFC section 9: 64 KiB of the protected frame, of which ADR-004 keeps 2 KiB for its header, signature and HPKE. */
+    const val MAX_ENVELOPE_BYTES = 62 * 1024
 
     const val MAX_SNOOZE_ROUND = 3
     const val MAX_SNOOZE_SEC = 15 * 60
@@ -24,6 +24,7 @@ object Wm1 {
     const val MAX_CURSOR_CHARS = 256
     const val MAX_MEMBERS = 16
     const val MAX_RIGHTS = 16
+    const val MAX_CAPABILITIES = 32
 
     // Room for post-quantum keys and signatures. A largest MEMBERSHIP still leaves the 2 KiB of ADR-004.
     const val MAX_PUBLIC_KEY_BYTES = 2048

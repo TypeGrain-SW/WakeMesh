@@ -26,7 +26,7 @@ class WireCodec(supportedCapabilities: Set<String> = emptySet()) {
 
     /** Never throws: any input gives [DecodeResult.Decoded] or [DecodeResult.Rejected]. */
     fun decode(frame: ByteArray): DecodeResult {
-        if (frame.size > Wm1.MAX_FRAME_BYTES) return DecodeResult.Rejected(tooLarge(null))
+        if (frame.size > Wm1.MAX_ENVELOPE_BYTES) return DecodeResult.Rejected(tooLarge(null))
         val envelope = parseOrNull { Envelope.parseFrom(frame) }
             ?: return DecodeResult.Rejected(WireError(WireErrorCode.MALFORMED, null, "envelope is not parseable"))
         val messageId = envelope.messageId.takeIf { isUuid(it) }
@@ -59,7 +59,7 @@ class WireCodec(supportedCapabilities: Set<String> = emptySet()) {
             .build()
         val error = validateEnvelope(envelope)
             ?: payloadValidator.validate(payload, header.messageId)
-            ?: tooLarge(header.messageId).takeIf { envelope.serializedSize > Wm1.MAX_FRAME_BYTES }
+            ?: tooLarge(header.messageId).takeIf { envelope.serializedSize > Wm1.MAX_ENVELOPE_BYTES }
         return if (error == null) {
             EncodeResult.Encoded(envelope.toByteArray())
         } else {
@@ -68,7 +68,7 @@ class WireCodec(supportedCapabilities: Set<String> = emptySet()) {
     }
 
     private fun tooLarge(messageId: String?) =
-        WireError(WireErrorCode.TOO_LARGE, null, "frame is over ${Wm1.MAX_FRAME_BYTES} bytes", messageId)
+        WireError(WireErrorCode.TOO_LARGE, null, "envelope is over ${Wm1.MAX_ENVELOPE_BYTES} bytes", messageId)
 
     private inline fun <T : Any> parseOrNull(parse: () -> T): T? =
         try {
