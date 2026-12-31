@@ -1,13 +1,13 @@
 # Матрица разрешений
 
-Для функций RFC §12, §13 и §17 при targetSdk 37. Если targetSdk останется 36, `ACCESS_LOCAL_NETWORK` [не объявлять и не запрашивать](https://developer.android.com/privacy-and-security/local-network-permission): доступ к LAN даёт `INTERNET`. Сверено с документацией 2026-12-31. Это план: манифест здесь не меняется, права добавляются вместе с функцией (AGENTS §4). «Манифест» значит, что запроса пользователю нет.
+Для функций RFC §12, §13 и §17 при targetSdk 37. Сверено с документацией 2026-12-31. Это план: манифест здесь не меняется, права добавляются вместе с функцией (AGENTS §4). «Манифест» значит, что запроса пользователю нет.
 
 ## M1: автономная станция
 
 | Функция | Разрешение | С API | Выдача | Поведение и отказ |
 |---|---|---|---|---|
-| Точный сигнал, `setAlarmClock` | `SCHEDULE_EXACT_ALARM` | 31 | Специальный доступ в настройках. [Не выдан при новой установке](https://developer.android.com/develop/background-work/services/alarms/schedule) | Проверять `canScheduleExactAlarms()`. При отзыве приложение останавливается, точные сигналы удаляются. После выдачи приходит broadcast, план ставится заново |
-| То же, вариант | `USE_EXACT_ALARM` | 33 | Автоматически, отозвать нельзя | Ограничено правилами Google Play. Решение оставить для M11 |
+| Точный сигнал, отклонённый вариант | `SCHEDULE_EXACT_ALARM` | 31 | Специальный доступ в настройках. [Не выдан при новой установке](https://developer.android.com/develop/background-work/services/alarms/schedule) | Проверять `canScheduleExactAlarms()`. При отзыве приложение останавливается, точные сигналы удаляются. После выдачи приходит broadcast, план ставится заново. При targetSdk 37 звонок в фоне беззвучен ([ADR-006](../adr/006-core-process-and-ipc.md)) |
+| Точный сигнал, `setAlarmClock` и звук в фоне | `USE_EXACT_ALARM` | 33 | Автоматически, отозвать нельзя | Ограничено правилами Google Play: приложение-будильник, заявить при публикации |
 | Уведомления | `POST_NOTIFICATIONS` | 33 | [Runtime](https://developer.android.com/develop/ui/views/notifications/notification-permission), изначально выключены | FGS работает и без него, но его уведомления нет в шторке |
 | Экран звонка поверх блокировки | `USE_FULL_SCREEN_INTENT` | 29 | Манифест. С API 34 [Play может отозвать](https://source.android.com/docs/core/permissions/fsi-limits) у приложений без звонков и будильников | Проверять `canUseFullScreenIntent()`, открыть `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT`. При отказе показать заметное уведомление |
 | Сервис звонка | `FOREGROUND_SERVICE` и право типа | 28 / 34 | Манифест | Тип выбрать ниже |
