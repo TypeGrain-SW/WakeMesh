@@ -69,7 +69,7 @@ internal fun Reduction.settle(occurrence: Occurrence) {
     val trigger = localPlan(occurrence)?.triggerUtcMs ?: return
     when {
         trigger > now.utcMs -> arm(occurrence)
-        now.utcMs - trigger <= Limits.LATE_MS -> due(occurrence)
+        now.utcMs - trigger <= Limits.LATE_MS || isSnoozeCutShort(occurrence, trigger) -> due(occurrence)
         else -> close(occurrence, Phase.MISSED, Notice.MISSED)
     }
 }
@@ -150,19 +150,26 @@ internal fun Reduction.mergeSnooze(occurrence: Occurrence, vector: SnoozeVector)
     val trigger = localPlan(occurrence)?.let { vector.resumeUtcMs + it.offsetSec * 1000L }
     val live = trigger != null && now.utcMs - trigger <= Limits.LATE_MS
     when {
-        occurrence.isWaiting -> settle(release(occurrence).postponed(vector))
+        occurrence.isWaiting -> settle(release(occurrence).postponed(vector, now))
         occurrence.phase == Phase.RINGING ->
             // The new time has already passed: the sound that is on now is that ring.
             if (trigger != null && trigger <= now.utcMs) {
-                put(occurrence.postponed(vector))
+                put(occurrence.postponed(vector, now))
             } else {
-                settle(stopSound(occurrence).postponed(vector))
+                settle(stopSound(occurrence).postponed(vector, now))
             }
         occurrence.phase in REOPENABLE && live ->
-            settle(occurrence.postponed(vector).copy(phase = Phase.SNOOZED, closedUtcMs = null))
-        else -> put(occurrence.postponed(vector))
+            settle(occurrence.postponed(vector, now).copy(phase = Phase.SNOOZED, closedUtcMs = null))
+        else -> put(occurrence.postponed(vector, now))
     }
     return true
+}
+
+/** The wall clock jumped over the end of a snooze that has not really ended: ring now, do not miss it. */
+private fun Reduction.isSnoozeCutShort(occurrence: Occurrence, triggerUtcMs: Long): Boolean {
+    val accepted = occurrence.snoozedAt ?: return false
+    if (accepted.bootId != now.bootId || now.utcMs > occurrence.baseUtcMs + Limits.WINDOW_MS) return false
+    return now.monotonicMs - accepted.monotonicMs <= triggerUtcMs - accepted.utcMs + Limits.LATE_MS
 }
 
 internal fun Reduction.ringElapsedMs(started: TimeSample): Long {
@@ -171,8 +178,9 @@ internal fun Reduction.ringElapsedMs(started: TimeSample): Long {
     return elapsed.coerceIn(0, Limits.RING_MS)
 }
 
-private fun Occurrence.postponed(vector: SnoozeVector): Occurrence = copy(
+private fun Occurrence.postponed(vector: SnoozeVector, now: TimeSample): Occurrence = copy(
     snooze = vector,
+    snoozedAt = now,
     targets = targets.mapValues { (_, plan) ->
         plan.copy(triggerUtcMs = vector.resumeUtcMs + plan.offsetSec * 1000L, armState = ArmState.IDLE)
     },

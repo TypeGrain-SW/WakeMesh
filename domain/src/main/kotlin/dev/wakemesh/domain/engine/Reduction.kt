@@ -39,6 +39,12 @@ internal class Reduction(var state: State, val now: TimeSample) {
         state = state.copy(alarms = state.alarms + (record.alarmId to record))
     }
 
+    /** Stable order: the result must not depend on how a store restored the maps. */
+    fun orderedAlarms(): List<AlarmRecord> = state.alarms.values.sortedBy { it.alarmId.value }
+
+    fun orderedOccurrences(): List<Occurrence> =
+        state.occurrences.values.sortedWith(compareBy({ it.baseUtcMs }, { it.id.alarmId.value }, { it.id.date }))
+
     fun occurrencesOf(alarmId: AlarmId): List<Occurrence> =
         state.occurrences.values.filter { it.id.alarmId == alarmId }.sortedBy { it.id.date }
 
@@ -55,7 +61,7 @@ internal class Reduction(var state: State, val now: TimeSample) {
     }
 
     fun replayPending() {
-        state.pendingEffects.values.toList().forEach(::emit)
+        state.pendingEffects.values.sortedBy { it.id.value }.forEach(::emit)
     }
 
     fun broadcast(messageId: MessageId, version: EffectVersion, recipients: Set<DeviceId>, message: Outbound) {

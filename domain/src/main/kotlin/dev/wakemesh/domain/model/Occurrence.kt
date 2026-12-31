@@ -87,6 +87,8 @@ data class Occurrence(
     val dismissal: Dismissal? = null,
     val delivery: Delivery? = null,
     val closedUtcMs: Long? = null,
+    /** When this node accepted the current snooze; measures it across wall clock changes. */
+    val snoozedAt: TimeSample? = null,
 ) {
     init {
         require((phase == Phase.RINGING) == (ringing != null)) { "ringing is set only in RINGING" }

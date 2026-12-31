@@ -15,7 +15,8 @@ import dev.wakemesh.domain.model.TargetPlan
 import java.time.LocalDate
 
 /** Brings future occurrences in line with the record. Started ones keep their own revision. */
-internal fun Reduction.materialize(record: AlarmRecord) {
+internal fun Reduction.materialize(stored: AlarmRecord) {
+    var record = withCorrectedStart(stored)
     val planned = plannedDates(record)
     val existing = occurrencesOf(record.alarmId)
     val hadMismatch = existing.any { it.tzMismatch }
@@ -23,6 +24,7 @@ internal fun Reduction.materialize(record: AlarmRecord) {
         if (!occurrence.isStarted(now.utcMs) && occurrence.id.date !in planned) {
             release(occurrence)
             remove(occurrence.id)
+            record = record.copy(lastGeneration = maxOf(record.lastGeneration, occurrence.generation))
         }
     }
     val spec = record.spec
@@ -38,21 +40,57 @@ internal fun Reduction.materialize(record: AlarmRecord) {
     }
 }
 
+/**
+ * A plan written under a fast clock starts too late: its first label lies behind real dates. Once the
+ * author's clock is known to be ahead, the plan covers the time from now on (R1).
+ */
+private fun Reduction.withCorrectedStart(record: AlarmRecord): AlarmRecord {
+    if (record.authoredUtcMs <= now.utcMs + Limits.SKEW_MS) return record
+    return record.copy(effectiveFromUtcMs = minOf(record.effectiveFromUtcMs, now.utcMs), authoredUtcMs = now.utcMs)
+}
+
 /** Extends horizons on a new local day and makes sure that the nearest signal of every alarm is armed. */
 internal fun Reduction.ensureArmed() {
-    for (record in state.alarms.values.toList()) {
+    reopenClosedTooEarly()
+    for (record in orderedAlarms()) {
         val spec = record.spec
         if (spec != null && record.materializedOn != AlarmCalendar.localDate(now.utcMs, spec.zoneId)) {
             materialize(record)
         }
     }
-    val waiting = state.occurrences.values.filter { it.isWaiting }
-    waiting.filter { it.baseUtcMs <= now.utcMs && isIdle(it) }.forEach(::settle)
+    val waiting = orderedOccurrences().filter { it.isWaiting }
+    waiting.filter { it.baseUtcMs <= now.utcMs && isIdle(it) || isDueWithoutTimer(it) }.forEach(::settle)
     waiting.filter { it.baseUtcMs > now.utcMs }
         .groupBy { it.id.alarmId }
         .mapNotNull { (_, future) -> future.minByOrNull { it.baseUtcMs } }
         .filter(::isIdle)
         .forEach(::arm)
+}
+
+/**
+ * A wrong clock may have closed or started an occurrence before its real time. Once the clock is corrected and
+ * the time is ahead again, the occurrence is planned anew (R1). A Stop is never reopened.
+ */
+private fun Reduction.reopenClosedTooEarly() {
+    val premature = orderedOccurrences().filter(::isClosedTooEarly)
+    for (occurrence in premature) {
+        val phase = if (occurrence.round > 0) Phase.SNOOZED else Phase.PENDING_ARM
+        val reopened = withArmState(stopSound(occurrence), ArmState.IDLE)
+        put(reopened.copy(phase = phase, generation = occurrence.generation + 1, closedUtcMs = null))
+    }
+    // The plan may have changed while the occurrence looked finished.
+    premature.map { it.id.alarmId }.distinct().mapNotNull { state.alarms[it] }.forEach(::materialize)
+}
+
+private fun Reduction.isClosedTooEarly(occurrence: Occurrence): Boolean {
+    val plan = localPlan(occurrence) ?: return false
+    val latest = now.utcMs + Limits.SKEW_MS
+    return when (occurrence.phase) {
+        Phase.MISSED, Phase.TIMED_OUT, Phase.RINGING -> plan.triggerUtcMs > latest
+        // A snooze moves the trigger of a suppressed target too, and it must stay silent then.
+        Phase.SUPPRESSED -> occurrence.baseUtcMs > latest
+        else -> false
+    }
 }
 
 internal fun Reduction.prune() {
@@ -62,10 +100,21 @@ internal fun Reduction.prune() {
             it.phase == Phase.RINGING || maxOf(it.baseUtcMs, it.closedUtcMs ?: 0) >= oldest
         },
         inbox = state.inbox.filterValues { it.receivedUtcMs >= oldest },
+        alarms = state.alarms.mapValues { (_, record) ->
+            val zone = record.spec?.zoneId ?: return@mapValues record
+            val oldestDate = AlarmCalendar.localDate(oldest, zone)
+            record.copy(skips = record.skips.filterKeys { it >= oldestDate })
+        },
     )
 }
 
 private fun Reduction.isIdle(occurrence: Occurrence) = localPlan(occurrence)?.armState == ArmState.IDLE
+
+/** The scheduler refused this signal and its time has come, so any input starts it. */
+private fun Reduction.isDueWithoutTimer(occurrence: Occurrence): Boolean {
+    val plan = localPlan(occurrence) ?: return false
+    return plan.armState == ArmState.FAILED && plan.triggerUtcMs <= now.utcMs
+}
 
 /** Dates to keep planned, with the author's labels first and local tzdata beyond them. */
 private fun Reduction.plannedDates(record: AlarmRecord): Map<LocalDate, Long> {
@@ -108,7 +157,7 @@ private fun Reduction.syncDate(record: AlarmRecord, spec: AlarmSpec, date: Local
                 else -> Phase.PENDING_ARM
             },
             tzMismatch = baseUtcMs != AlarmCalendar.baseUtcMs(spec, date),
-            generation = (old?.generation ?: 0) + 1,
+            generation = maxOf(old?.generation ?: 0, record.lastGeneration) + 1,
         ),
     )
 }

@@ -48,7 +48,7 @@ internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
 
 internal fun Reduction.remoteStop(input: Input.RemoteStop): Reply {
     val occurrence = state.occurrences[input.occurrenceId]
-        ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
+        ?: return unknownOccurrence(input.origin, input.occurrenceId, input.planRevision)
     refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
     dismiss(occurrence, Dismissal(input.origin.senderId, input.origin.messageId))
     return APPLIED
@@ -56,7 +56,7 @@ internal fun Reduction.remoteStop(input: Input.RemoteStop): Reply {
 
 internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
     val occurrence = state.occurrences[input.occurrenceId]
-        ?: return unknownOccurrence(input.occurrenceId, input.planRevision)
+        ?: return unknownOccurrence(input.origin, input.occurrenceId, input.planRevision)
     refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
     val movedByEdit = input.planRevision < occurrence.planRevision &&
         occurrence.baseUtcMs != occurrence.firstBaseUtcMs
@@ -91,7 +91,8 @@ internal fun Reduction.peerAck(input: Input.PeerAck): Reply {
     val occurrence = state.occurrences.values.firstOrNull { it.delivery?.messageId == input.inReplyTo }
     val delivery = occurrence?.delivery ?: return stale(Reason.OUTDATED)
     // A refusal means that the peer may still ring, so it stays unconfirmed.
-    if (input.code == ResultCode.REJECTED || input.code == ResultCode.FAILED) return APPLIED
+    val verdict = if (input.code == ResultCode.DUPLICATE) input.original else input.code
+    if (verdict == null || verdict == ResultCode.REJECTED || verdict == ResultCode.FAILED) return APPLIED
     put(occurrence.copy(delivery = delivery.copy(unconfirmed = delivery.unconfirmed - input.origin.senderId)))
     return APPLIED
 }
@@ -109,23 +110,31 @@ private fun Reduction.refuseLocalAction(origin: Origin.Local, occurrence: Occurr
 }
 
 private fun Reduction.refuseRemoteAction(origin: Origin.Remote, occurrence: Occurrence, planRevision: Long): Reply? {
+    // The action refers to a plan that is still on its way: its rights and times are unknown here.
+    val known = maxOf(occurrence.planRevision, state.alarms[occurrence.id.alarmId]?.revision ?: 0)
+    if (planRevision > known) return failed(Reason.UNKNOWN_PLAN)
     if (!mayControl(origin.senderId, occurrence)) return rejected(Reason.FORBIDDEN)
     val start = if (planRevision < occurrence.planRevision) occurrence.firstBaseUtcMs else occurrence.baseUtcMs
     val early = start - now.utcMs
     return when {
         occurrence.round > 0 || early <= Limits.SKEW_MS -> null
-        early <= Limits.EARLY_RETRY_MS -> failed(Reason.CLOCK_SKEW)
+        early <= Limits.EARLY_RETRY_MS || startedForSender(origin, start) -> failed(Reason.CLOCK_SKEW)
         else -> rejected(Reason.INVALID_STATE)
     }
 }
 
+/** By the sender's clock the signal had started, so ours may be slow and the action must be retried. */
+private fun startedForSender(origin: Origin.Remote, startUtcMs: Long) = origin.sentUtcMs >= startUtcMs - Limits.SKEW_MS
+
 /** An unknown date is never created by an action. FAILED lets the sender retry after the plan arrives. */
-private fun Reduction.unknownOccurrence(id: OccurrenceId, planRevision: Long): Reply {
+private fun Reduction.unknownOccurrence(origin: Origin.Remote, id: OccurrenceId, planRevision: Long): Reply {
     val record = state.alarms[id.alarmId] ?: return failed(Reason.UNKNOWN_PLAN)
     val spec = record.spec ?: return stale(Reason.OUTDATED)
+    val start = AlarmCalendar.baseUtcMs(spec, id.date)
     return when {
         planRevision > record.revision -> failed(Reason.UNKNOWN_PLAN)
-        AlarmCalendar.baseUtcMs(spec, id.date) > now.utcMs -> rejected(Reason.INVALID_STATE)
+        start > now.utcMs && startedForSender(origin, start) -> failed(Reason.CLOCK_SKEW)
+        start > now.utcMs -> rejected(Reason.INVALID_STATE)
         else -> stale(Reason.OUTDATED)
     }
 }

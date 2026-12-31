@@ -34,6 +34,10 @@ data class AlarmRecord(
     val skips: Map<LocalDate, SkipMark> = emptyMap(),
     val effectiveFromUtcMs: Long = 0,
     val materializedOn: LocalDate? = null,
+    /** Author's clock when the plan was written. A value in the future reveals a wrong clock. */
+    val authoredUtcMs: Long = 0,
+    /** Highest generation of removed occurrences, so that a recreated one never repeats a version. */
+    val lastGeneration: Long = 0,
 ) {
     val deleted: Boolean get() = spec == null
 

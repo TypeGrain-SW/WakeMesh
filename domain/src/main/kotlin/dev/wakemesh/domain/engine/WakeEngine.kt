@@ -1,6 +1,7 @@
 package dev.wakemesh.domain.engine
 
 import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
@@ -14,7 +15,11 @@ class WakeEngine : Engine {
         val rebooted = state.bootId != now.bootId
         if (rebooted) reduction.state = state.copy(bootId = now.bootId)
         if (rebooted || input is Input.Reconcile) {
-            reduction.reconcile(rebooted || (input as Input.Reconcile).reason.processLost)
+            val reason = (input as? Input.Reconcile)?.reason
+            reduction.reconcile(
+                processLost = rebooted || reason?.processLost == true,
+                prunes = !rebooted && reason == ReconcileReason.PERIODIC,
+            )
         }
         val reply = reduction.handle(input)
         reduction.ensureArmed()

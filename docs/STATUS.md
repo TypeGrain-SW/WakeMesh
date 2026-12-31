@@ -45,7 +45,7 @@
 | A01 | — | субагент | tools/device-audit, docs/hardware | PASS | self-test 13 OK, серийных номеров в файлах 0. Пробы возможностей из приложения NOT-RUN |
 | A02 | A00 | субагент | protocol | PASS | 6e132c8, `:protocol:test --rerun-tasks`: 158 тестов, 0 ошибок (включая fuzz 500 000 кадров). Схема и валидаторы просмотрены оркестратором. Работа на ART NOT-RUN |
 | A03 | A00 | субагент | domain, кроме publicapi | RUNNING | Типы a16ae6e и reducer a9a8495 опубликованы, ждём тесты и ADR-002 |
-| A05 | A00 | субагент | app/src/**/ui, строки ресурсов | RUNNING | |
+| A05 | A00 | субагент | app/src/**/ui, строки ресурсов | VERIFYING | Код принят: `:app:testDebugUnitTest` 37 тестов, lint 0 замечаний, предел Snooze исправлен на 15 мин. T11 (5) и T20 (24) написаны, NOT-RUN: нужен эмулятор или планшет. Редактор не подключён до A07, переводы не вычитаны |
 | A04 | A03 (типы) | субагент | runtime-android: storage, scheduling, audio, receiver | RUNNING | База включает a9a8495 |
 | A06 | A02 | субагент | runtime-android: security, ADR-004 | RUNNING | |
 | A07 | A03, A04, A06 | — | runtime, AIDL, манифест | PENDING | |
@@ -62,3 +62,5 @@ T01–T20: NOT-RUN.
 - applicationId `dev.wakemesh.app`, временный до релиза.
 - targetSdk 36, переход на 37 до начала M2 ([ADR-001](adr/001-sdk-and-modules.md)).
 - Fixtures WM/1 попадают в APK как ресурсы. Исключить из release при интеграции A07.
+- A07: предупреждение о недоставке должно жить в Core (`PublicStationState`), сейчас его держит UI и оно теряется при действии на следующем звонке.
+- Удаления будильника в UI нет, добавить в A07.
