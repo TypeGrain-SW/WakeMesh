@@ -10,12 +10,12 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import kotlin.concurrent.thread
 
-/** Called on the threads of the listener. */
+/** Called on the threads of the listener, one at a time. Do not block. */
 interface PairingListenerEvents {
     /** At most once: a peer took the invitation and waits for the owner. */
     fun onSession(session: StationSession)
 
-    /** Once, after everything is closed. */
+    /** Once and last, after everything is closed. */
     fun onEnd(end: InvitationEnd)
 }
 
@@ -45,6 +45,9 @@ class PairingListener(
     private val visitors = mutableSetOf<Visitor>()
     private val failures = mutableMapOf<InetAddress, Int>()
     private var isClosed = false
+
+    private val delivery = Any()
+    private var hasToldEnd = false
 
     init {
         require(!address.isAnyLocalAddress) { "not an address of one network" }
@@ -86,7 +89,7 @@ class PairingListener(
         // While a composition is being saved the pairing has not ended yet.
         while (true) {
             val stage = pairing.stage
-            if (stage is InvitationStage.Closed) return events.onEnd(stage.end)
+            if (stage is InvitationStage.Closed) return tell(isEnd = true) { events.onEnd(stage.end) }
             Thread.sleep(SAVING_POLL_MS)
         }
     }
@@ -112,13 +115,23 @@ class PairingListener(
             null
         }
         val isLeft = synchronized(this) {
-            if (session == null && failures.size < MAX_KNOWN_ADDRESSES) failures.merge(visitor.address, 1, Int::plus)
+            if (session == null && mayCount(visitor.address)) failures.merge(visitor.address, 1, Int::plus)
             visitors.remove(visitor)
         }
         when {
             session == null -> visitor.socket.closeQuietly()
             // Closed in the meantime, and the invitation with it.
-            isLeft -> events.onSession(session)
+            isLeft -> tell { events.onSession(session) }
+        }
+    }
+
+    private fun mayCount(address: InetAddress) = address in failures || failures.size < MAX_KNOWN_ADDRESSES
+
+    /** Nothing is told after the end. */
+    private fun tell(isEnd: Boolean = false, event: () -> Unit) = synchronized(delivery) {
+        if (!hasToldEnd) {
+            hasToldEnd = isEnd
+            event()
         }
     }
 

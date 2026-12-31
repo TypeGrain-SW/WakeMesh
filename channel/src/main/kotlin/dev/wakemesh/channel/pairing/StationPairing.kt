@@ -60,6 +60,9 @@ class StationPairing internal constructor(
     /** The peer that took the invitation. */
     private var claimed: PairingLink? = null
 
+    /** The owner has decided about [claimed]. Whoever sets it is the only one that uses the link from then on. */
+    private val isAnswered = AtomicBoolean()
+
     /** Set while the composition is being saved: until then the pairing is not complete for anybody. */
     private var saving: InvitationStage? = null
 
@@ -73,15 +76,16 @@ class StationPairing internal constructor(
     }
 
     /**
-     * Also disconnects the peer that took the invitation. Too late when the composition is being saved or is
-     * saved: the peer then still gets its answer.
+     * Also disconnects the peer that took the invitation. Too late when the composition is being saved or the
+     * pairing has ended by itself: a running confirmation then still tells the peer the result.
+     * Does not block, so a screen may call it.
      */
     @Synchronized
     fun cancel() {
         if (saving != null) return
+        val hasEnded = invitation.at(nowMs()).stage is InvitationStage.Closed
         invitation = invitation.cancel(nowMs())
-        val isCompleted = (invitation.stage as? InvitationStage.Closed)?.end == InvitationEnd.COMPLETED
-        if (!isCompleted) claimed?.close()
+        if (!hasEnded || !isAnswered.get()) claimed?.abort()
     }
 
     /**
@@ -114,8 +118,6 @@ class StationPairing internal constructor(
         override val offer: StationOffer,
         override val check: PairingCheck,
     ) : StationSession {
-        private val isAnswered = AtomicBoolean()
-
         override fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             // A second tap must not disturb the first one.
             if (!isAnswered.compareAndSet(false, true)) throw PairingException(PairingFailure.ALREADY_USED)
@@ -138,8 +140,11 @@ class StationPairing internal constructor(
 
         override fun decline() {
             // While confirm() is running the connection is its own, and closing it is the only safe answer.
-            if (isAnswered.compareAndSet(false, true)) link.refuse(PairingFailure.DECLINED)
-            cancel()
+            try {
+                if (isAnswered.compareAndSet(false, true)) link.refuse(PairingFailure.DECLINED)
+            } finally {
+                cancel()
+            }
         }
 
         /** Exactly what the owner saw on this screen, signed by the key from this very connection. */
@@ -253,6 +258,7 @@ interface StationSession {
      */
     fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership
 
+    /** Tells the phone, so it may block like [confirm]: never on the main thread. */
     fun decline()
 }
 

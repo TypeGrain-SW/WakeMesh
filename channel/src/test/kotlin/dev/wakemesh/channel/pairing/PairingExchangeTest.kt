@@ -347,6 +347,26 @@ class PairingExchangeTest {
     }
 
     @Test
+    fun `a running confirmation tells the phone that the time is over`() {
+        val (onPhone, onStation) = shown()
+        val confirmed = onStation.confirmLater()
+        onPhone.awaitAccepted()
+        clock.addAndGet(PairingInvitation.LIFETIME_MS)
+        pairing.cancel()
+        assertEquals(PairingFailure.CLOSED, failureOf { onPhone.finish(owner.found(GROUP, 2, member(station))) {} })
+        assertEquals(PairingFailure.CLOSED, failureOf { confirmed.result() })
+        assertEquals(InvitationStage.Closed(InvitationEnd.EXPIRED), pairing.stage)
+    }
+
+    @Test
+    fun `an expired session without an answer is disconnected`() {
+        val (onPhone, _) = shown()
+        clock.addAndGet(PairingInvitation.LIFETIME_MS)
+        pairing.cancel()
+        assertEquals(PairingFailure.CONNECTION, failureOf { onPhone.awaitAccepted() })
+    }
+
+    @Test
     fun `an identity that does not belong to the connection is refused`() {
         val served = serve()
         connect().use { assertThrows<IllegalArgumentException> { PhonePairing.start(it, thief.identity, ticket) } }

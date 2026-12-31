@@ -68,7 +68,7 @@ class PhonePairing private constructor(
         link.close()
     }
 
-    /** The owner said no on the phone. */
+    /** The owner said no on the phone. Blocks like the other calls. */
     fun decline() = link.refuse(PairingFailure.DECLINED)
 
     override fun close() = link.close()
