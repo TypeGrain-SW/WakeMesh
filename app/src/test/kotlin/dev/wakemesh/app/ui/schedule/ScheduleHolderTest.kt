@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui.schedule
 
+import dev.wakemesh.runtime.core.EditResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -100,7 +102,7 @@ class ScheduleHolderTest {
         holder.save()
         holder.save()
         await<ScheduleUi.Editing> { it.isSaving }
-        session.answer.complete(SaveResult.SAVED)
+        session.answer.complete(EditResult.SAVED)
 
         await<ScheduleUi.Alarms>()
         assertEquals(listOf("Secret"), session.saved.map { it.label })
@@ -111,11 +113,82 @@ class ScheduleHolderTest {
     fun `refused save keeps the draft and shows the reason`() {
         editValidDraft()
         holder.save()
-        session.answer.complete(SaveResult.REVISION_CONFLICT)
+        session.answer.complete(EditResult.CONFLICT)
 
-        val ui = await<ScheduleUi.Editing> { it.saveError == SaveResult.REVISION_CONFLICT }
+        val ui = await<ScheduleUi.Editing> { it.saveError == EditResult.CONFLICT }
         assertEquals("Secret", ui.draft.label)
         assertEquals(false, ui.isSaving)
+    }
+
+    @Test
+    fun `deleting asks first and closes the editor only after Core has agreed`() {
+        holder.edit("alarm-1")
+        holder.askToDelete()
+        await<ScheduleUi.Editing> { it.confirmation == EditorConfirmation.DELETE }
+        assertTrue(session.calls.isEmpty())
+
+        holder.delete()
+        holder.delete()
+        await<ScheduleUi.Editing> { it.isSaving && it.confirmation == null }
+        session.answer.complete(EditResult.SAVED)
+        await<ScheduleUi.Alarms>()
+        assertEquals(listOf("delete:alarm-1:4"), session.calls)
+    }
+
+    @Test
+    fun `a new alarm cannot be deleted`() {
+        holder.create()
+        holder.askToDelete()
+        holder.delete()
+
+        assertEquals(null, await<ScheduleUi.Editing>().confirmation)
+        assertTrue(session.calls.isEmpty())
+    }
+
+    @Test
+    fun `an alarm that has already rung can be saved as a new one`() {
+        editValidDraft()
+        holder.save()
+        session.answer.complete(EditResult.ALREADY_RANG)
+        await<ScheduleUi.Editing> { it.saveError == EditResult.ALREADY_RANG }
+
+        holder.saveAsNew()
+        val copy = session.saved.last()
+        assertEquals(null, copy.alarmId)
+        assertEquals(null, copy.baseRevision)
+        assertEquals("Secret", copy.label)
+    }
+
+    @Test
+    fun `a refused skip explains itself in the list`() {
+        holder.setSkipped("alarm-1", LocalDate.parse("2027-01-04"), true)
+        holder.setSkipped("alarm-1", LocalDate.parse("2027-01-11"), true)
+        await<ScheduleUi.Alarms> { it.isBusy }
+        session.answer.complete(EditResult.SKIP_LIMIT)
+
+        assertEquals(EditResult.SKIP_LIMIT, await<ScheduleUi.Alarms> { !it.isBusy && it.error != null }.error)
+        assertEquals(listOf("skip:alarm-1:2027-01-04:true"), session.calls)
+    }
+
+    @Test
+    fun `editing keeps the session alive`() {
+        editValidDraft()
+        assertTrue(session.touches > 0)
+    }
+
+    @Test
+    fun `the past is judged in the zone of the alarm`() {
+        // 05:00 UTC is 14:00 in Tokyo and 07:00 at the station.
+        holder.edit("alarm-1")
+        holder.change {
+            it.copy(
+                zone = ZoneId.of("Asia/Tokyo"), repeat = RepeatMode.ONCE,
+                oneShotDate = LocalDate.parse("2026-12-31"), time = java.time.LocalTime.of(13, 0),
+            )
+        }
+        holder.save()
+
+        assertEquals(setOf(DraftError.IN_PAST), await<ScheduleUi.Editing> { it.errors.isNotEmpty() }.errors)
     }
 
     @Test
@@ -127,7 +200,7 @@ class ScheduleHolderTest {
 
         editValidDraft()
         holder.close()
-        await<ScheduleUi.Editing> { it.isConfirmingDiscard }
+        await<ScheduleUi.Editing> { it.confirmation == EditorConfirmation.DISCARD }
         holder.discard()
         await<ScheduleUi.Alarms>()
     }
@@ -139,10 +212,12 @@ private class ScriptedSession : PrivateScheduleSession {
         ScheduleSnapshot(ZoneId.of("Asia/Jerusalem"), listOf(Station("b", "Bedroom")), listOf(AlarmItem(alarm, emptyList()))),
     )
     val saved = mutableListOf<AlarmDraft>()
-    val answer = CompletableDeferred<SaveResult>()
+    val answer = CompletableDeferred<EditResult>()
+    val calls = mutableListOf<String>()
+    var touches = 0
     var wasCancelled = false
 
-    override suspend fun save(draft: AlarmDraft): SaveResult {
+    override suspend fun save(draft: AlarmDraft): EditResult {
         saved += draft
         try {
             return answer.await()
@@ -150,5 +225,19 @@ private class ScriptedSession : PrivateScheduleSession {
             wasCancelled = true
             throw e
         }
+    }
+
+    override suspend fun delete(alarmId: String, baseRevision: Long): EditResult {
+        calls += "delete:$alarmId:$baseRevision"
+        return answer.await()
+    }
+
+    override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult {
+        calls += "skip:$alarmId:$date:$skipped"
+        return answer.await()
+    }
+
+    override fun touch() {
+        touches++
     }
 }

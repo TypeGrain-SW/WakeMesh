@@ -20,6 +20,8 @@ data class AlarmDraft(
     val baseRevision: Long? = null,
     val enabled: Boolean = true,
     val time: LocalTime = LocalTime.of(7, 0),
+    /** Zone of a saved alarm. Null takes the zone of the station. */
+    val zone: ZoneId? = null,
     val repeat: RepeatMode = RepeatMode.WEEKLY,
     val isoDays: Set<Int> = emptySet(),
     val oneShotDate: LocalDate? = null,

@@ -14,6 +14,7 @@ import dev.wakemesh.app.ui.publicstation.PublicStationUi
 import dev.wakemesh.app.ui.schedule.AlarmEditorScreen
 import dev.wakemesh.app.ui.schedule.AlarmListScreen
 import dev.wakemesh.app.ui.schedule.EditorActions
+import dev.wakemesh.app.ui.schedule.ListActions
 import dev.wakemesh.app.ui.schedule.ScheduleUi
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicReadiness
@@ -65,13 +66,13 @@ private fun SnoozedPreview() = WakeMeshTheme {
 @StationPreviews
 @Composable
 private fun AlarmListPreview() = WakeMeshTheme {
-    Surface { AlarmListScreen(sampleSnapshot(), previewTick(), {}, {}, {}) }
+    Surface { AlarmListScreen(ScheduleUi.Alarms(sampleSnapshot()), previewTick(), ListActions({}, {}, { _, _, _ -> }, {}, {})) }
 }
 
 @StationPreviews
 @Composable
 private fun EditorPreview() = WakeMeshTheme {
     val snapshot = sampleSnapshot()
-    val ui = ScheduleUi.Editing(snapshot.alarms.first().draft, snapshot, emptySet(), false, null, false)
-    Surface { AlarmEditorScreen(ui, previewTick(), EditorActions({}, {}, {}, {}, {})) }
+    val ui = ScheduleUi.Editing(snapshot.alarms.first().draft, snapshot, emptySet(), false, null, null)
+    Surface { AlarmEditorScreen(ui, previewTick(), EditorActions({}, {}, {}, {}, {}, {}, {}, {})) }
 }

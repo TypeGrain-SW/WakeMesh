@@ -7,6 +7,7 @@ import dev.wakemesh.domain.publicapi.PublicMode
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.domain.publicapi.PublicRinging
 import dev.wakemesh.domain.publicapi.PublicStationState
+import dev.wakemesh.runtime.core.PublicSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ class PublicStationHolderTest {
     private fun holder(timeoutMs: Long = FOREVER, settleMs: Long = FOREVER) = PublicStationHolder(
         client,
         scope,
-        PublicStationTimings(timeoutMs, settleMs, shortNoticeMs = FOREVER, deliveryRiskMs = FOREVER),
+        PublicStationTimings(timeoutMs, settleMs, shortNoticeMs = FOREVER),
     )
 
     private inline fun <reified T : PublicStationUi> PublicStationHolder.await(crossinline condition: (T) -> Boolean): T =
@@ -119,7 +120,7 @@ class PublicStationHolderTest {
     fun `new ring during a request has working buttons and does not get the old answer`() {
         val holder = holder()
         holder.stop("a")
-        client.state.value = ringing("b")
+        client.show(ringing("b"))
         client.answers[0].complete(PublicActionResult.FAILED)
 
         val ui = holder.await<PublicStationUi.Ringing> { it.token == "b" }
@@ -132,13 +133,13 @@ class PublicStationHolderTest {
     }
 
     @Test
-    fun `delivery warning stays after the ring has ended`() {
+    fun `the delivery warning comes and goes with the state of Core, without any tap here`() {
         val holder = holder()
-        holder.stop("a")
-        client.state.value = ambient
-        client.answers[0].complete(PublicActionResult.APPLIED_PARTIAL_DELIVERY)
 
+        client.show(ambient, mayRing = true)
         holder.await<PublicStationUi.Ambient> { it.notice == PublicNotice.OTHER_STATION_MAY_RING }
+        client.show(ambient, mayRing = false)
+        holder.await<PublicStationUi.Ambient> { it.notice == null }
     }
 
     @Test
@@ -146,7 +147,7 @@ class PublicStationHolderTest {
         val holder = holder()
         holder.snooze("a")
         client.answers[0].complete(PublicActionResult.APPLIED_PARTIAL_DELIVERY)
-        client.state.value = ambient.copy(mode = PublicMode.SNOOZED, snoozedUntilUtcMs = 42)
+        client.show(ambient.copy(mode = PublicMode.SNOOZED, snoozedUntilUtcMs = 42), mayRing = true)
 
         val ui = holder.await<PublicStationUi.Snoozed> { it.notice == PublicNotice.OTHER_STATION_MAY_RING }
         assertEquals(42, ui.untilUtcMs)
@@ -167,7 +168,7 @@ class PublicStationHolderTest {
 
     @Test
     fun `action outside allowed actions is never sent`() {
-        client.state.value = ringing("a", setOf(PublicAction.SNOOZE))
+        client.show(ringing("a", setOf(PublicAction.SNOOZE)))
         val holder = holder()
 
         holder.stop("a")
@@ -193,9 +194,13 @@ private fun ringing(token: String, actions: Set<PublicAction> = PublicAction.ent
     ambient.copy(mode = PublicMode.RINGING, ringing = PublicRinging(token, actions, 600))
 
 private class ScriptedClient(initial: PublicStationState?) : PublicStationClient {
-    override val state = MutableStateFlow(initial)
+    override val state = MutableStateFlow(initial?.let { PublicSnapshot(it, false) })
     val calls = mutableListOf<String>()
     val answers = mutableListOf<CompletableDeferred<PublicActionResult>>()
+
+    fun show(station: PublicStationState, mayRing: Boolean = false) {
+        state.value = PublicSnapshot(station, mayRing)
+    }
 
     override suspend fun stop(token: String) = record("stop:$token")
 

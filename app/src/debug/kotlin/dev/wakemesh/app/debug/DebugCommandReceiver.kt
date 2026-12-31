@@ -1,0 +1,109 @@
+package dev.wakemesh.app.debug
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Process
+import dev.wakemesh.app.DebugPlayback
+import dev.wakemesh.app.WakeMeshApp
+import dev.wakemesh.runtime.core.AlarmEdit
+import dev.wakemesh.runtime.core.CoreProcess
+import dev.wakemesh.runtime.core.PrivateEvents
+import dev.wakemesh.runtime.core.PrivateView
+import dev.wakemesh.runtime.security.AuthMethod
+import dev.wakemesh.runtime.security.EndReason
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Commands of the test bench. Only the debug build has them, and only a holder of DUMP (adb shell) may
+ * send them. An alarm goes the ordinary way: a client of the hub, a session and the command gate; the
+ * system dialog alone is skipped.
+ */
+class DebugCommandReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val process = (context.applicationContext as WakeMeshApp).coreProcess
+        val pending = goAsync()
+        process.scope.launch {
+            var mustRestart = false
+            pending.resultCode = Activity.RESULT_OK
+            pending.resultData = try {
+                when (intent.action) {
+                    RING_SOON -> withTimeoutOrNull(LIMIT_MS) { ringSoon(process) } ?: "TIMEOUT"
+                    STATE -> state(context, process)
+                    SILENT, AUDIBLE -> {
+                        DebugPlayback.setAudible(context, intent.action == AUDIBLE)
+                        mustRestart = true
+                        state(context, process)
+                    }
+                    else -> "UNKNOWN_COMMAND"
+                }
+            } finally {
+                pending.finish()
+            }
+            // The player is created with the process. The system timers stay.
+            if (mustRestart) Process.killProcess(Process.myPid())
+        }
+    }
+
+    /** Public facts only, so the answer may appear in a report. */
+    private suspend fun state(context: Context, process: CoreProcess): String {
+        process.core.refresh()
+        val shown = process.core.publicState.value?.station
+        val sound = if (DebugPlayback.isAudible(context)) "AUDIBLE" else "SILENT"
+        return "mode=${shown?.mode} readiness=${shown?.readiness} sound=$sound " +
+            "playing=${process.audio.state.value.phases.size}"
+    }
+
+    /** One-shot at the next whole minute that is at least [MIN_LEAD_SEC] away. */
+    private suspend fun ringSoon(process: CoreProcess): String {
+        val first = CompletableDeferred<PrivateView>()
+        val uid = Process.myUid()
+        val client = process.hub.openPrivate(
+            uid,
+            object : PrivateEvents {
+                override fun onSchedule(sessionId: String, view: PrivateView) {
+                    first.complete(view)
+                }
+
+                override fun onSessionEnded(reason: EndReason) = Unit
+            },
+        )
+        return try {
+            val session = client.beginAuth(uid)?.let { client.finishAuth(uid, it, AuthMethod.DEVICE_CREDENTIAL) }
+            if (session == null) "NO_SESSION" else client.edit(uid, session, oneShot(first.await())).name
+        } finally {
+            client.close()
+        }
+    }
+
+    private fun oneShot(view: PrivateView): AlarmEdit.Save {
+        val time = Instant.now().plusSeconds(MIN_LEAD_SEC + 60).atZone(view.zone).truncatedTo(ChronoUnit.MINUTES)
+        return AlarmEdit.Save(
+            alarmId = null,
+            baseRevision = 0,
+            enabled = true,
+            time = time.toLocalTime(),
+            zone = null,
+            weekdays = emptySet(),
+            oneShotDate = time.toLocalDate(),
+            offsetsSec = mapOf(view.selfId to 0),
+            snoozeSec = 60,
+            label = "Debug",
+        )
+    }
+
+    private companion object {
+        const val PREFIX = "dev.wakemesh.debug"
+        const val RING_SOON = "$PREFIX.RING_SOON"
+        const val STATE = "$PREFIX.STATE"
+        const val SILENT = "$PREFIX.SILENT"
+        const val AUDIBLE = "$PREFIX.AUDIBLE"
+        const val LIMIT_MS = 8_000L
+        const val MIN_LEAD_SEC = 15L
+    }
+}

@@ -4,9 +4,9 @@
     <string name="runtime_ring_title">שעון מעורר</string>
     <string name="runtime_ring_stop">עצירה</string>
     <plurals name="runtime_ring_snooze">
-        <item quantity="one">נודניק לדקה אחת (%d)</item>
-        <item quantity="two">נודניק ל-%d דקות</item>
-        <item quantity="other">נודניק ל-%d דקות</item>
+        <item quantity="one">דחייה בדקה (%d)</item>
+        <item quantity="two">דחייה ב־%d דקות</item>
+        <item quantity="other">דחייה ב־%d דקות</item>
     </plurals>
     <string name="runtime_notice_channel">בעיות בשעון המעורר</string>
     <string name="runtime_notice_missed">צלצול של שעון מעורר הוחמץ</string>

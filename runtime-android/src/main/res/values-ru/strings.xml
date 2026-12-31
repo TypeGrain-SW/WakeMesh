@@ -2,7 +2,7 @@
 <resources>
     <string name="runtime_ring_channel">Звонок будильника</string>
     <string name="runtime_ring_title">Будильник</string>
-    <string name="runtime_ring_stop">Стоп</string>
+    <string name="runtime_ring_stop">Остановить</string>
     <plurals name="runtime_ring_snooze">
         <item quantity="one">Отложить на %d минуту</item>
         <item quantity="few">Отложить на %d минуты</item>

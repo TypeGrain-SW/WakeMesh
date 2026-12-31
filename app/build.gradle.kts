@@ -33,6 +33,13 @@ android {
     }
 }
 
+androidComponents {
+    // The WM/1 fixtures and schemas come as Java resources of :protocol. They are test data.
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.resources.excludes.addAll("fixtures/**", "**/*.proto")
+    }
+}
+
 dependencies {
     implementation(project(":domain"))
     implementation(project(":runtime-android"))
