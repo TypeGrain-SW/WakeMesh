@@ -1,9 +1,11 @@
 package dev.wakemesh.domain.engine
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
+import dev.wakemesh.domain.model.AlarmRecord
 import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
+import java.time.LocalDate
 
 /*
  * A date that has already started may be moved to a later time of the same day. The author marks such an edit
@@ -31,9 +33,16 @@ private fun Reduction.movedRing(old: Occurrence): Occurrence? {
     val record = state.alarms[old.id.alarmId] ?: return null
     val spec = record.spec ?: return null
     if (spec.movedRevision <= maxOf(old.planRevision, old.dismissal?.planRevision ?: 0)) return null
-    val base = plannedDates(record)[old.id.date] ?: return null
+    val base = plannedDates(record)[old.id.date] ?: labelled(record, spec, old.id.date) ?: return null
     return if (base > old.baseUtcMs) newOccurrence(record, spec, old.id.date, base, old) else null
 }
+
+/**
+ * The author's own label of a date that a late plan does not cover any more, for example because the new time
+ * has been skipped since. It still tells that the old time is over.
+ */
+private fun Reduction.labelled(record: AlarmRecord, spec: AlarmSpec, date: LocalDate): Long? =
+    record.stamps[date]?.takeIf { spec.enabled && spec.target(self) != null && it >= now.utcMs - Limits.WINDOW_MS }
 
 /** Everything but an audible ring gives way to the new time. The sound goes on until Stop or its limit. */
 internal fun Reduction.replaceMoved() {
