@@ -5,7 +5,10 @@
 
 # WakeMesh
 
-Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Правила: [AGENTS.md](AGENTS.md).
+[![CI](https://github.com/TypeGrain-SW/WakeMesh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TypeGrain-SW/WakeMesh/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-00796E)](LICENSE)
+
+Распределённый будильник для Android без обязательного сервера. Спецификация: [RFC 0001](WakeMesh-RFC-0001-RU.md). Состояние работ: [docs/STATUS.md](docs/STATUS.md). Планы: [этапы](https://github.com/TypeGrain-SW/WakeMesh/milestones) и [задачи](https://github.com/TypeGrain-SW/WakeMesh/issues). Участие: [CONTRIBUTING.md](CONTRIBUTING.md), правила: [AGENTS.md](AGENTS.md), уязвимости: [SECURITY.md](SECURITY.md).
 
 ## Сборка
 
