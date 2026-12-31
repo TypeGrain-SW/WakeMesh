@@ -20,13 +20,17 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -50,13 +54,13 @@ class PairingExchangeTest {
     }
 
     private val clock = AtomicLong(1_000)
-    private val nonce = PairingTicket.newNonce()
-    private val pairing = StationPairing(station.identity, "SM-X130", nonce, clock::get)
+    private val pairing = StationPairing(station.identity, "SM-X130", hasCode = true, clock::get)
     private val executor = Executors.newCachedThreadPool()
     private val listener = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
-    private val ticket = PairingTicket("127.0.0.1", listener.localPort, KeyFingerprint.of(station.tls.key), nonce, 5)
+    private val ticket = pairing.ticket("127.0.0.1", listener.localPort, nowUtcMs = 5)
     private val owner = GroupOwner(phone.identity, phone.node.signer)
-    private val stored = mutableListOf<VerifiedMembership>()
+    private val stored = CopyOnWriteArrayList<VerifiedMembership>()
+    private val onPhoneStored = mutableListOf<VerifiedMembership>()
 
     @AfterEach
     fun close() {
@@ -112,7 +116,11 @@ class PairingExchangeTest {
         onPhone.awaitAccepted()
         assertTrue(stored.isEmpty(), "nothing is saved before the phone agrees")
         val composition = owner.found(GROUP, 2, onPhone.station.asMember(DeviceRole.BEDROOM, rights))
-        onPhone.finish(composition)
+        onPhone.finish(composition) {
+            assertTrue(stored.isEmpty(), "the phone saves before it sends")
+            onPhoneStored += it
+        }
+        assertEquals(listOf(composition), onPhoneStored)
         assertEquals(composition.document, confirmed.result().document)
         assertEquals(listOf(composition.message), stored.map { it.message })
         assertInstanceOf(InvitationStage.Closed::class.java, pairing.stage)
@@ -120,7 +128,7 @@ class PairingExchangeTest {
 
     @Test
     fun `without a code both screens show the whole fingerprints`() {
-        val manual = StationPairing(station.identity, "SM-X130", nonce = null, clock::get)
+        val manual = StationPairing(station.identity, "SM-X130", hasCode = false, clock::get)
         val served = serve(manual)
         val onPhone = begin(code = null).apply { offer(GROUP, DeviceRole.OFFICE, emptySet()) }
         val expected = PairingCheck.Fingerprints(KeyFingerprint.of(station.tls.key), KeyFingerprint.of(phone.tls.key))
@@ -141,16 +149,16 @@ class PairingExchangeTest {
     }
 
     @Test
-    fun `a stolen code locks out the owner, but the screens differ`() {
+    fun `a stolen code locks out the owner, whose phone shows an error instead of a code`() {
         val first = serve()
         val stolen = begin(thief).apply { offer(GROUP, DeviceRole.BEDROOM, emptySet()) }
         val onStation = first.result()
         val second = serve()
         assertEquals(PairingFailure.ALREADY_USED, failureOf { begin() })
         assertEquals(PairingFailure.ALREADY_USED, failureOf { second.result() })
-        // The thief has its own code. The phone of the owner never shows this one.
+        // The station does show a code, the one of the thief.
         assertEquals(stolen.check, onStation.check)
-        assertNotEquals(PairingCheck.of(station.tls.key, phone.tls.key, nonce), onStation.check)
+        assertNotEquals(PairingCheck.of(station.tls.key, phone.tls.key, ticket.nonce), onStation.check)
         onStation.decline()
         assertEquals(PairingFailure.DECLINED, failureOf { stolen.awaitAccepted() })
         assertTrue(stored.isEmpty())
@@ -200,7 +208,8 @@ class PairingExchangeTest {
             "another connection" to foreignOwner.found(GROUP, 2, member(station)),
         )
         for ((name, composition) in compositions) {
-            val invitation = StationPairing(station.identity, "", nonce, clock::get)
+            val invitation = StationPairing(station.identity, "", hasCode = true, clock::get)
+            val nonce = invitation.ticket("127.0.0.1", 1, 5).nonce
             val served = serve(invitation)
             val connection = connect()
             val output = DataOutputStream(connection.socket.outputStream)
@@ -237,7 +246,9 @@ class PairingExchangeTest {
             good.toBuilder().setSignKey(ByteString.copyFromUtf8("key")),
         )
         for (offer in offers) {
-            val served = serve(StationPairing(station.identity, "", nonce, clock::get))
+            val invitation = StationPairing(station.identity, "", hasCode = true, clock::get)
+            val nonce = invitation.ticket("127.0.0.1", 1, 5).nonce
+            val served = serve(invitation)
             connect().socket.use { socket ->
                 val output = DataOutputStream(socket.outputStream)
                 val claim = PairingClaim.newBuilder().setVersion(1).setNonce(nonce)
@@ -253,7 +264,7 @@ class PairingExchangeTest {
 
     @Test
     fun `rubbish ends the connection and leaves the invitation open`() {
-        val claimOfTheFuture = PairingMessage.newBuilder().setClaim(PairingClaim.newBuilder().setVersion(2).setNonce(nonce)).build()
+        val claimOfTheFuture = PairingMessage.newBuilder().setClaim(PairingClaim.newBuilder().setVersion(2).setNonce(ticket.nonce)).build()
         val messages = listOf(
             byteArrayOf(-1, -1, -1, -1) to PairingFailure.INVALID,
             byteArrayOf(0, 0, 0, 0) to PairingFailure.INVALID,
@@ -277,30 +288,129 @@ class PairingExchangeTest {
     @Test
     fun `a station that cannot save tells the phone`() {
         val (onPhone, onStation) = shown()
-        val confirmed = executor.submit(Callable { onStation.confirm { error("disk full") } })
+        var whileSaving: InvitationStage? = null
+        val confirmed = executor.submit(
+            Callable {
+                onStation.confirm {
+                    whileSaving = pairing.stage
+                    pairing.cancel()
+                    error("disk full")
+                }
+            },
+        )
         onPhone.awaitAccepted()
         val composition = owner.found(GROUP, 2, member(station))
-        assertEquals(PairingFailure.STORAGE_ERROR, failureOf { onPhone.finish(composition) })
+        assertEquals(PairingFailure.STORAGE_ERROR, failureOf { onPhone.finish(composition) {} })
         assertEquals(PairingFailure.STORAGE_ERROR, failureOf { confirmed.result() })
+        assertFalse(whileSaving is InvitationStage.Closed, "not complete before it is saved")
+        assertEquals(InvitationStage.Closed(InvitationEnd.CANCELLED), pairing.stage)
     }
 
     @Test
     fun `the phone sends only the composition it has offered`() {
         val (onPhone, _) = shown()
-        assertThrows<IllegalArgumentException> { onPhone.finish(owner.found(GROUP, 2, member(station, DeviceRole.OFFICE))) }
+        assertThrows<IllegalArgumentException> { onPhone.finish(owner.found(GROUP, 2, member(station, DeviceRole.OFFICE))) {} }
+    }
+
+    @Test
+    fun `a phone that cannot save sends nothing`() {
+        val (onPhone, onStation) = shown()
+        val confirmed = onStation.confirmLater()
+        onPhone.awaitAccepted()
+        val composition = owner.found(GROUP, 2, member(station))
+        assertEquals(PairingFailure.STORAGE_ERROR, failureOf { onPhone.finish(composition) { error("disk full") } })
+        assertEquals(PairingFailure.STORAGE_ERROR, failureOf { confirmed.result() })
+        assertTrue(stored.isEmpty())
+    }
+
+    @Test
+    fun `a second tap on the station does not disturb the first`() {
+        val (onPhone, onStation) = shown()
+        val confirmed = onStation.confirmLater()
+        onPhone.awaitAccepted()
+        assertEquals(PairingFailure.ALREADY_USED, failureOf { onStation.confirm(stored::add) })
+        onPhone.finish(owner.found(GROUP, 2, member(station))) {}
+        confirmed.result()
+        assertEquals(1, stored.size)
+    }
+
+    @Test
+    fun `closing the screen of the station ends a session that has begun`() {
+        val (onPhone, onStation) = shown()
+        val confirmed = onStation.confirmLater()
+        onPhone.awaitAccepted()
+        pairing.cancel()
+        assertEquals(PairingFailure.CONNECTION, failureOf { confirmed.result() })
+        assertEquals(PairingFailure.CONNECTION, failureOf { onPhone.finish(owner.found(GROUP, 2, member(station))) {} })
+        assertEquals(InvitationStage.Closed(InvitationEnd.CANCELLED), pairing.stage)
+        assertTrue(stored.isEmpty())
+    }
+
+    @Test
+    fun `an identity that does not belong to the connection is refused`() {
+        val served = serve()
+        connect().use { assertThrows<IllegalArgumentException> { PhonePairing.start(it, thief.identity, ticket) } }
+        assertEquals(PairingFailure.CONNECTION, failureOf { served.result() })
+        val other = serve(StationPairing(thief.identity, "", hasCode = true, clock::get))
+        connect().use { assertInstanceOf(IllegalArgumentException::class.java, runCatching { other.result() }.exceptionOrNull()?.cause) }
+    }
+
+    /** Every byte restarts the timeout of the socket, so only the limit for the whole message helps. */
+    @Test
+    fun `a peer that sends byte after byte does not hold the station`() {
+        val slow = StationPairing(station.identity, "", hasCode = true, clock::get, stepTimeoutMs = 200)
+        val isSlow = AtomicBoolean()
+        val isConnected = CountDownLatch(1)
+        val served = executor.submit(
+            Callable {
+                val plain = listener.accept().apply { soTimeout = 5_000 }
+                val connection = PinnedTls(station.tls, anyPeerWhilePairing).accept(plain)
+                isConnected.countDown()
+                val start = System.nanoTime()
+                val failure = failureOf { slow.serve(connection) }
+                failure to TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            },
+        )
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { proxy ->
+            val near = Socket(proxy.inetAddress, proxy.localPort).apply { soTimeout = 5_000 }
+            val inside = proxy.accept()
+            val far = Socket(listener.inetAddress, listener.localPort)
+            executor.execute { val _ = runCatching { far.inputStream.copyTo(inside.outputStream) } }
+            executor.execute {
+                val _ = runCatching {
+                    while (true) {
+                        val byte = inside.inputStream.read()
+                        if (byte < 0) break
+                        if (isSlow.get()) Thread.sleep(100)
+                        far.outputStream.write(byte)
+                    }
+                }
+            }
+            val connection = PinnedTls(phone.tls, ticket.trust).connect(near)
+            assertTrue(isConnected.await(10, TimeUnit.SECONDS))
+            isSlow.set(true)
+            DataOutputStream(connection.socket.outputStream).writeInt(100)
+            val (failure, tookMs) = served.result()
+            assertEquals(PairingFailure.TIMEOUT, failure)
+            assertTrue(tookMs < 2_000, "$tookMs ms")
+            listOf(near, inside, far).forEach { it.close() }
+        }
+        assertEquals(InvitationStage.Open, slow.stage)
     }
 
     @Test
     fun `a second station and a replaced one get a larger epoch`() {
         val first = owner.found(GROUP, 2, member(station))
         val office = Device("20000000-0000-4000-8000-000000000003", "OFFICE", newKeyStore().identity)
-        val second = owner.add(first, member(office, DeviceRole.OFFICE))
+        val second = owner.add(first, member(office, DeviceRole.OFFICE), mayReplace = false)
         assertEquals(3, second.document.epoch)
         assertEquals(3, second.document.membersCount)
         val reset = station.identity.copy(signKey = TestNode("", "").signKey, tlsKey = thief.tls.key).asMember(DeviceRole.BEDROOM)
-        val third = owner.add(second, reset)
+        val existing = assertThrows<MemberExistsException> { owner.add(second, reset, mayReplace = false) }.existing
+        assertEquals(member(station), existing)
+        val third = owner.add(second, reset, mayReplace = true)
         assertEquals(4, third.document.epoch)
         assertEquals(1, third.document.membersList.count { it.deviceId == station.identity.deviceId })
-        assertThrows<CompositionException> { owner.add(first, office.identity.copy(signKey = station.identity.signKey).asMember(DeviceRole.OFFICE)) }
+        assertThrows<CompositionException> { owner.add(first, office.identity.copy(signKey = station.identity.signKey).asMember(DeviceRole.OFFICE), mayReplace = false) }
     }
 }

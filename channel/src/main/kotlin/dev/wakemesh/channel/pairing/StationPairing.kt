@@ -17,6 +17,7 @@ import dev.wakemesh.protocol.v1.PairingOffer
 import dev.wakemesh.protocol.v1.PairingStation
 import dev.wakemesh.protocol.v1.PairingMessage.BodyCase
 import dev.wakemesh.protocol.wireValueOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Any peer, for two places only: the listener of a station while its invitation is open, and a phone whose
@@ -37,25 +38,46 @@ data class StationOffer(
  * The side of the new station. One object is one invitation: the first peer with the right nonce takes it,
  * and a restart of the process ends it.
  *
- * @param nonce null when the owner types the address by hand. Then the first peer takes the invitation,
+ * @param hasCode false when the owner types the address by hand. Then the first peer takes the invitation,
  * and only the comparison of the whole fingerprints tells whether it is the right one.
  * @param nowMs monotonic time
  */
-class StationPairing(
+class StationPairing internal constructor(
     private val self: NodeIdentity,
     private val model: String,
-    private val nonce: ByteString?,
+    private val hasCode: Boolean,
     private val nowMs: () -> Long,
+    private val stepTimeoutMs: Long,
 ) {
-    private val secret = (nonce ?: PairingTicket.newNonce()).toHex()
+    constructor(self: NodeIdentity, model: String, hasCode: Boolean, nowMs: () -> Long) :
+        this(self, model, hasCode, nowMs, STEP_TIMEOUT_MS)
+
+    // Made here, so that no invitation can reuse a nonce that somebody has photographed.
+    private val nonce = PairingTicket.newNonce()
+    private val secret = nonce.toHex()
     private var invitation = PairingInvitation.open(secret, nowMs())
 
-    /** The invitation as of now. */
-    val stage: InvitationStage @Synchronized get() = invitation.at(nowMs()).stage
+    /** The peer that took the invitation. */
+    private var claimed: PairingLink? = null
 
+    /** Set while the composition is being saved: until then the pairing is not complete for anybody. */
+    private var saving: InvitationStage? = null
+
+    /** The invitation as of now. */
+    val stage: InvitationStage @Synchronized get() = saving ?: invitation.at(nowMs()).stage
+
+    /** Content of the QR code. The time on the wall is only for the text of a refusal on the phone. */
+    fun ticket(host: String, port: Int, nowUtcMs: Long): PairingTicket {
+        check(hasCode) { "this invitation has no code" }
+        return PairingTicket(host, port, KeyFingerprint.of(self.tlsKey), nonce, nowUtcMs + PairingInvitation.LIFETIME_MS)
+    }
+
+    /** Also disconnects the peer that took the invitation. Too late when the composition is being saved. */
     @Synchronized
     fun cancel() {
+        if (saving != null) return
         invitation = invitation.cancel(nowMs())
+        claimed?.close()
     }
 
     /**
@@ -65,19 +87,20 @@ class StationPairing(
      * this peer had not taken it.
      */
     fun serve(connection: PinnedConnection): StationSession {
+        require(self.tlsKey == connection.localKey) { "the connection belongs to another identity" }
         val link = PairingLink(connection)
         val fingerprint = KeyFingerprint.of(link.peerKey).hex
         refusing(link) {
-            val claim = link.receive(BodyCase.CLAIM, STEP_TIMEOUT_MS).claim
+            val claim = link.receive(BodyCase.CLAIM, stepTimeoutMs).claim
             if (claim.version != PAIRING_VERSION) throw PairingException(PairingFailure.UNSUPPORTED_VERSION)
             // Without a QR code there is nothing to present. A nonce for no reason is an error of the peer.
-            val presented = if (nonce == null && claim.nonce.isEmpty) secret else claim.nonce.toHex()
-            step { it.claim(presented, fingerprint, nowMs()) }
+            val presented = if (!hasCode && claim.nonce.isEmpty) secret else claim.nonce.toHex()
+            claim(link) { it.claim(presented, fingerprint, nowMs()) }
         }
         return cancelling(link) {
             link.send(PairingMessage.newBuilder().setStation(introduction()).build())
             val offer = link.receive(BodyCase.OFFER, remainingMs()).offer.checked()
-            Session(link, fingerprint, offer, PairingCheck.of(self.tlsKey, link.peerKey, nonce))
+            Session(link, fingerprint, offer, PairingCheck.of(self.tlsKey, link.peerKey, nonce.takeIf { hasCode }))
         }
     }
 
@@ -87,28 +110,32 @@ class StationPairing(
         override val offer: StationOffer,
         override val check: PairingCheck,
     ) : StationSession {
-        override fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership = cancelling(link) {
+        private val isAnswered = AtomicBoolean()
+
+        override fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership {
+            // A second tap must not disturb the first one.
+            if (!isAnswered.compareAndSet(false, true)) throw PairingException(PairingFailure.ALREADY_USED)
+            return cancelling(link) { exchange(store) }
+        }
+
+        private fun exchange(store: (VerifiedMembership) -> Unit): VerifiedMembership {
             step { it.confirmHere(fingerprint, nowMs()) }
             link.send(PairingMessage.newBuilder().setAccepted(PairingAccepted.getDefaultInstance()).build())
             val composition = verified(link.receive(BodyCase.MEMBERSHIP, remainingMs()).membership)
-            step { it.confirmByPeer(fingerprint, nowMs()) }
-            try {
-                store(composition)
-            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                throw PairingException(PairingFailure.STORAGE_ERROR, e)
-            }
+            save(fingerprint) { store(composition) }
             try {
                 link.send(PairingMessage.newBuilder().setDone(PairingDone.getDefaultInstance()).build())
             } catch (_: PairingException) {
                 // The station is a member now. The phone learns it from the first HELLO.
             }
             link.close()
-            composition
+            return composition
         }
 
         override fun decline() {
+            // While confirm() is running the connection is its own, and closing it is the only safe answer.
+            if (isAnswered.compareAndSet(false, true)) link.refuse(PairingFailure.DECLINED)
             cancel()
-            link.refuse(PairingFailure.DECLINED)
         }
 
         /** Exactly what the owner saw on this screen, signed by the key from this very connection. */
@@ -157,6 +184,32 @@ class StationPairing(
     }
 
     @Synchronized
+    private fun claim(link: PairingLink, change: (PairingInvitation) -> InvitationStep) {
+        step(change)
+        claimed = link
+    }
+
+    /** Neither [stage] nor [cancel] may see a completed pairing that is not saved. */
+    private fun save(fingerprint: String, store: () -> Unit) {
+        val before = synchronized(this) {
+            val before = invitation
+            step { it.confirmByPeer(fingerprint, nowMs()) }
+            saving = before.stage
+            before
+        }
+        var isSaved = false
+        try {
+            storing(store)
+            isSaved = true
+        } finally {
+            synchronized(this) {
+                saving = null
+                if (!isSaved) invitation = before.cancel(nowMs())
+            }
+        }
+    }
+
+    @Synchronized
     private fun remainingMs(): Long = invitation.deadlineMs - nowMs()
 
     private inline fun <T> refusing(link: PairingLink, block: () -> T): T = try {
@@ -186,10 +239,13 @@ interface StationSession {
     val check: PairingCheck
 
     /**
-     * The owner compared [check] and agreed on this device. Waits for the composition, gives it to [store]
-     * and returns it. Until then nothing is saved.
+     * The owner compared [check] with the phone and agreed on this device. The screen must say that a phone
+     * which shows an error or no code means "no": somebody else may have used the QR code.
      *
-     * @throws PairingException the station stays unpaired
+     * Waits for the composition, gives it to [store] and returns it. Until then nothing is saved.
+     *
+     * @throws PairingException the station stays unpaired. [PairingFailure.ALREADY_USED]: confirmed twice, the
+     * first call goes on.
      */
     fun confirm(store: (VerifiedMembership) -> Unit): VerifiedMembership
 

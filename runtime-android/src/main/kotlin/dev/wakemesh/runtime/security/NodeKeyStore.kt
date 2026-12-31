@@ -28,6 +28,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 private const val PROVIDER = "AndroidKeyStore"
 
+/** The aliases belong to the whole process, not to one object. */
+private val LOCK = Any()
+
 /**
  * Creates and loads the keys of this node. Keystore calls are slow: do not use it on the main thread.
  * The keys are in the credential encrypted storage, so before the first unlock there is only [NodeKeysState.Locked].
@@ -45,9 +48,9 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
     private val hpkeFile = DurableFile(directory, "hpke", encode = { it: ByteArray -> it }, decode = { it })
     private val keystore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    fun load(): NodeKeysState {
+    fun load(): NodeKeysState = synchronized(LOCK) {
         // A file in the locked storage looks as if it did not exist.
-        return if (isUnlocked()) read() else NodeKeysState.Locked
+        if (isUnlocked()) read() else NodeKeysState.Locked
     }
 
     private fun read(): NodeKeysState = when (val stored = hpkeFile.read()) {
@@ -64,12 +67,17 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
     }
 
     /**
-     * Replaces the identity. The composition that named the previous keys is void after this.
+     * Makes the identity of a node that has none.
      *
+     * @throws IllegalStateException when there is one, also an unusable one. [delete] it first, and only when
+     * the owner gives up the group: on the phone that ends the right to change it.
      * @throws GeneralSecurityException, [ProviderException] or [StorageException], then [load] gives Missing.
      * Before the first unlock nothing changes and it throws a [StorageException].
      */
-    fun create(): NodeKeys {
+    fun create(): NodeKeys = synchronized(LOCK) {
+        val state = load()
+        check(state == NodeKeysState.Missing || state == NodeKeysState.Locked) { "the node has an identity" }
+        // Removes the rest of an interrupted creation.
         delete()
         generateSigning("tls") { setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256) }
         generateSigning("sign") { setDigests(KeyProperties.DIGEST_SHA256) }
@@ -77,11 +85,11 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         val identity = identity()
         val hpke = HpkeKeys.generate()
         hpkeFile.write(hpke.wrapped(wrapper(), identity.binding))
-        return identity.with(hpke)
+        identity.with(hpke)
     }
 
     /** @throws StorageException before the first unlock, nothing is deleted then. */
-    fun delete() {
+    fun delete(): Unit = synchronized(LOCK) {
         if (!isUnlocked()) throw StorageException("The storage is locked")
         hpkeFile.delete()
         listOf("tls", "sign", "wrap").map(::alias).filter(keystore::containsAlias).forEach(keystore::deleteEntry)

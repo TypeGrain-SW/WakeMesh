@@ -51,16 +51,17 @@ class PhonePairing private constructor(
     }
 
     /**
-     * Call it after the owner has agreed on the phone as well, and after [composition] is saved here: if the
-     * answer of the station is lost, it may already use this epoch, so the phone must never use it again for
-     * another composition.
+     * Call it after the owner has agreed on the phone as well. [store] saves [composition] before anything is
+     * sent: if the answer of the station is lost, it may already use this epoch, so the phone must never use it
+     * again for another composition.
      *
      * @throws PairingException the station may or may not have joined. It is safe to pair it again.
      */
-    fun finish(composition: VerifiedMembership) {
+    fun finish(composition: VerifiedMembership, store: (VerifiedMembership) -> Unit) {
         val member = composition.document.membersList.firstOrNull { it.deviceId == station.deviceId }
         require(member != null && member == offered) { "not the composition that was offered" }
         val _ = ending {
+            storing { store(composition) }
             link.send(PairingMessage.newBuilder().setMembership(composition.message).build())
             link.receive(BodyCase.DONE, STEP_TIMEOUT_MS)
         }
@@ -80,6 +81,7 @@ class PhonePairing private constructor(
          * @throws PairingException
          */
         fun start(connection: PinnedConnection, self: NodeIdentity, ticket: PairingTicket?): PhonePairing {
+            require(self.tlsKey == connection.localKey) { "the connection belongs to another identity" }
             val link = PairingLink(connection)
             return ending(link) {
                 // The TLS layer should have refused it already. This is the promise of the QR code.

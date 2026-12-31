@@ -36,6 +36,9 @@ data class NodeIdentity(
 /** The composition would break WM/1, for example it is full or two members share a key. */
 class CompositionException(val error: WireError) : Exception(error.toString())
 
+/** The new station has the `deviceId` of a member. It may be that station after a reset, or a device that pretends. */
+class MemberExistsException(val existing: Member) : Exception("the station is a member already")
+
 /** The phone as the only author of compositions (R2). */
 class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner) {
     /**
@@ -47,11 +50,17 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
     fun found(groupId: String, epoch: Long, station: Member): VerifiedMembership =
         sign(groupId, epoch, listOf(self.asMember(DeviceRole.PHONE), station))
 
-    /** The next composition. A station with the same `deviceId` is replaced, for example after its reset. */
-    fun add(current: VerifiedMembership, station: Member): VerifiedMembership {
+    /**
+     * The next composition.
+     *
+     * @param mayReplace the owner was told that the member with this `deviceId` loses its place, and agreed
+     * @throws MemberExistsException
+     */
+    fun add(current: VerifiedMembership, station: Member, mayReplace: Boolean): VerifiedMembership {
         val document = current.document
         require(document.ownerId == self.deviceId && station.deviceId != self.deviceId) { "not our composition" }
-        val others = document.membersList.filter { it.deviceId != station.deviceId }
+        val (same, others) = document.membersList.partition { it.deviceId == station.deviceId }
+        if (same.isNotEmpty() && !mayReplace) throw MemberExistsException(same.single())
         return sign(document.groupId, document.epoch + 1, others + station)
     }
 

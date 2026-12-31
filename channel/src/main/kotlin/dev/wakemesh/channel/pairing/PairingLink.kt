@@ -2,6 +2,7 @@ package dev.wakemesh.channel.pairing
 
 import com.google.protobuf.InvalidProtocolBufferException
 import dev.wakemesh.channel.PinnedConnection
+import dev.wakemesh.channel.Watchdog
 import dev.wakemesh.protocol.v1.PairingMessage
 import dev.wakemesh.protocol.v1.PairingRefused
 import dev.wakemesh.protocol.wireValueOrNull
@@ -41,13 +42,20 @@ enum class PairingFailure {
 
 class PairingException(val failure: PairingFailure, cause: Throwable? = null) : Exception(failure.name, cause)
 
+/** The storage of the caller may fail in its own way. */
+internal fun storing(store: () -> Unit) = try {
+    store()
+} catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+    throw PairingException(PairingFailure.STORAGE_ERROR, e)
+}
+
 /** Messages of a pairing over one connection. Blocking, not thread-safe except for [close]. */
 internal class PairingLink(private val connection: PinnedConnection) : Closeable {
     val peerKey get() = connection.tlsKey
     private val input = connection.socket.inputStream
     private val output = DataOutputStream(connection.socket.outputStream)
 
-    fun send(message: PairingMessage) = connected {
+    fun send(message: PairingMessage) = connected(SEND_TIMEOUT_MS) {
         val bytes = message.toByteArray()
         output.writeInt(bytes.size)
         output.write(bytes)
@@ -56,8 +64,10 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
 
     /** @throws PairingException also when the peer refuses or sends another message than [expected]. */
     fun receive(expected: PairingMessage.BodyCase, timeoutMs: Long): PairingMessage {
-        val bytes = connected {
-            val deadlineNs = System.nanoTime() + timeoutMs.coerceIn(1, MAX_WAIT_MS) * 1_000_000
+        val waitMs = timeoutMs.coerceIn(1, MAX_WAIT_MS)
+        // The socket reports an ordinary timeout first, and then the peer can still be told.
+        val bytes = connected(waitMs + GRACE_MS) {
+            val deadlineNs = System.nanoTime() + waitMs * 1_000_000
             val size = ByteBuffer.wrap(read(Int.SIZE_BYTES, deadlineNs)).getInt()
             // Checked before the memory is allocated.
             if (size !in 1..MAX_MESSAGE_BYTES) throw PairingException(PairingFailure.INVALID)
@@ -103,8 +113,8 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
     private fun PairingRefused.failure(): PairingFailure =
         wireValueOrNull<PairingFailure>(reason)?.takeIf { it <= PairingFailure.STORAGE_ERROR } ?: PairingFailure.INVALID
 
-    private inline fun <T> connected(block: () -> T): T = try {
-        block()
+    private fun <T> connected(limitMs: Long, block: () -> T): T = try {
+        Watchdog.limit(limitMs, connection::abort, { SocketTimeoutException() }, block)
     } catch (e: SocketTimeoutException) {
         throw PairingException(PairingFailure.TIMEOUT, e)
     } catch (e: IOException) {
@@ -114,6 +124,8 @@ internal class PairingLink(private val connection: PinnedConnection) : Closeable
     private companion object {
         /** The largest message carries a composition: 48 KiB with a signature of 4 KiB. */
         const val MAX_MESSAGE_BYTES = 56 * 1024
+        const val SEND_TIMEOUT_MS = 10_000L
+        const val GRACE_MS = 500L
         const val MAX_WAIT_MS = PairingInvitation.LIFETIME_MS
     }
 }

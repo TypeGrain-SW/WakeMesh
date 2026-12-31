@@ -138,7 +138,7 @@ class PinnedTlsTest {
     @Test
     fun `a revoked node cannot come back with its session ticket`() {
         var isRevoked = false
-        val stationTls = PinnedTls(station) { it == phone.key && !isRevoked }
+        val stationTls = PinnedTls(station, PeerTrust { it == phone.key && !isRevoked })
         val phoneTls = PinnedTls(phone, trusting(station))
         repeat(2) {
             val served = serve(stationTls)
@@ -155,7 +155,7 @@ class PinnedTlsTest {
     fun `the client also forgets a revoked station`() {
         var isRevoked = false
         val stationTls = PinnedTls(station, trusting(phone))
-        val phoneTls = PinnedTls(phone) { it == station.key && !isRevoked }
+        val phoneTls = PinnedTls(phone, PeerTrust { it == station.key && !isRevoked })
         val first = serve(stationTls)
         greet(phoneTls)
         first.result()
@@ -180,6 +180,33 @@ class PinnedTlsTest {
             Callable { PinnedTls(station, trusting(phone)).accept(listener.accept().apply { soTimeout = 200 }) },
         )
         plainSocket().use { assertRefused { served.result() } }
+    }
+
+    /** Every byte restarts the timeout of the socket. */
+    @Test
+    fun `a peer that sends byte after byte ends with the limit of the handshake`() {
+        val served = executor.submit(
+            Callable {
+                val plain = listener.accept().apply { soTimeout = 5_000 }
+                val start = System.nanoTime()
+                assertRefused { PinnedTls(station, trusting(phone), handshakeTimeoutMs = 300).accept(plain) }
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            },
+        )
+        plainSocket().use { socket ->
+            // The header of a long handshake record, and then its content without an end.
+            socket.outputStream.write(byteArrayOf(0x16, 3, 1, 0x40, 0))
+            executor.execute {
+                val _ = runCatching {
+                    while (true) {
+                        socket.outputStream.write(1)
+                        Thread.sleep(50)
+                    }
+                }
+            }
+            val tookMs = served.result()
+            assertTrue(tookMs < 2_000, "$tookMs ms")
+        }
     }
 
     @Test

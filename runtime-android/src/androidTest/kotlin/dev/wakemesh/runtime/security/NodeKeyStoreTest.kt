@@ -11,6 +11,7 @@ import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.PeerTrust
 import dev.wakemesh.channel.PinnedTls
 import dev.wakemesh.channel.SealResult
 import dev.wakemesh.protocol.EncodeResult
@@ -115,6 +116,9 @@ class NodeKeyStoreTest {
         assertEquals(created.tlsPublicKey, loaded.tlsPublicKey)
         assertEquals(created.hpke.publicKey, loaded.hpke.publicKey)
 
+        assertTrue(runCatching { stationStore.create() }.exceptionOrNull() is IllegalStateException)
+        assertEquals(created.signKey, stationStore.ready().signKey)
+        stationStore.delete()
         val replaced = stationStore.create()
         assertNotEquals(created.signKey, replaced.signKey)
         assertNotEquals(created.hpke.publicKey, replaced.hpke.publicKey)
@@ -145,7 +149,9 @@ class NodeKeyStoreTest {
         phoneStore.create()
         File(directory, "phone/hpke").copyTo(File(directory, "station/hpke"), overwrite = true)
         assertTrue(stationStore.load() is NodeKeysState.Unusable)
+        assertTrue(runCatching { stationStore.create() }.exceptionOrNull() is IllegalStateException)
 
+        stationStore.delete()
         stationStore.create()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("wakemesh.test.station.sign")
         assertTrue(stationStore.load() is NodeKeysState.Unusable)
@@ -158,8 +164,11 @@ class NodeKeyStoreTest {
         val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(keys.tls.privateKey, KeyInfo::class.java)
         assertFalse(info.isUserAuthenticationRequired)
         // Neither key is readable in the file.
-        val stored = File(directory, "station/hpke").readBytes()
-        assertTrue(stored.isNotEmpty())
+        val header = 12
+        val stored = File(directory, "station/hpke").readBytes().let { it.copyOfRange(header, it.size) }
+        // The same reader understands a key that is not encrypted, so its refusal means something.
+        val open = keys.hpke.wrapped(PlainWrapper, ByteArray(0))
+        assertEquals(keys.hpke.publicKey, HpkeKeys.unwrap(open, PlainWrapper, ByteArray(0)).publicKey)
         assertThrowsSecurity { HpkeKeys.unwrap(stored, PlainWrapper, ByteArray(0)) }
     }
 
@@ -173,14 +182,14 @@ class NodeKeyStoreTest {
                 fun plain() = Socket(listener.inetAddress, listener.localPort).apply { soTimeout = 5_000 }
                 fun accept(trusted: ByteString) = executor.submit(
                     Callable {
-                        val tls = PinnedTls(station.tls) { it == trusted }
+                        val tls = PinnedTls(station.tls, PeerTrust { it == trusted })
                         tls.accept(listener.accept().apply { soTimeout = 5_000 }).run {
                             socket.use { it.outputStream.write(7) }
                             tlsKey
                         }
                     },
                 )
-                val client = PinnedTls(phone.tls) { it == station.tlsPublicKey }
+                val client = PinnedTls(phone.tls, PeerTrust { it == station.tlsPublicKey })
 
                 val served = accept(phone.tlsPublicKey)
                 client.connect(plain()).socket.use {
@@ -196,7 +205,7 @@ class NodeKeyStoreTest {
                 assertTrue("$failure", failure?.cause is IOException)
 
                 val another = accept(phone.tlsPublicKey)
-                val wrongStation = PinnedTls(phone.tls) { it == phone.tlsPublicKey }
+                val wrongStation = PinnedTls(phone.tls, PeerTrust { it == phone.tlsPublicKey })
                 assertTrue(runCatching { wrongStation.connect(plain()) }.exceptionOrNull() is IOException)
                 assertTrue(runCatching { another.get(10, TimeUnit.SECONDS) }.isFailure)
             }
