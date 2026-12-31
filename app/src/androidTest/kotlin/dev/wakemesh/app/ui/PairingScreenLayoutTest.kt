@@ -1,0 +1,134 @@
+package dev.wakemesh.app.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.LayoutDirection
+import androidx.compose.ui.test.Locales
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import dev.wakemesh.app.R
+import dev.wakemesh.app.ui.common.WakeMeshTheme
+import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.PairingActions
+import dev.wakemesh.app.ui.pairing.PairingForm
+import dev.wakemesh.app.ui.pairing.PairingScreen
+import dev.wakemesh.app.ui.pairing.PairingUi
+import dev.wakemesh.app.ui.pairing.StationRole
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+
+/** The owner compares the keys line by line, so a line must look the same on both devices. */
+@RunWith(Parameterized::class)
+class PairingScreenLayoutTest(private val language: Language, private val screen: Screen, private val fontScale: Float) {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val station = List(16) { "A%03d".format(it) }
+    private val phone = List(16) { "B%03d".format(it) }
+    private val clicks = mutableListOf<String>()
+    private var ui by mutableStateOf<PairingUi>(
+        PairingUi.Comparing(
+            Check.Keys(station, phone), StationRole.BEDROOM, true, "SM-X130",
+            replacesMember = true, leavesGroup = true, isConfirmed = false,
+        ),
+    )
+    private val form = PairingForm()
+    private lateinit var texts: Map<Int, String>
+
+    @Test
+    fun keysAreWholeAndTheAnswersAreNotMixedUp() {
+        show()
+        (station + phone).chunked(2).forEach { pair ->
+            val line = compose.onNodeWithText(pair.joinToString("  "), substring = true)
+            line.performScrollTo().assertIsDisplayed()
+            val layout = mutableListOf<TextLayoutResult>()
+            line.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { val _ = it(layout) }
+            assertEquals(pair.toString(), 1, layout.single().lineCount)
+            // hasVisualOverflow compares with the offered width here, not with the glyphs.
+            val text = layout.single()
+            assertTrue(pair.toString(), text.getLineRight(0) - text.getLineLeft(0) <= text.size.width)
+            assertFalse(pair.toString(), text.didOverflowHeight)
+        }
+        val first = compose.onNodeWithText(station[0], substring = true).getUnclippedBoundsInRoot()
+        val second = compose.onNodeWithText(station[2], substring = true).getUnclippedBoundsInRoot()
+        assertTrue(first.top < second.top)
+        click(R.string.pair_different)
+        click(R.string.pair_same)
+        assertEquals(listOf("decline", "confirm"), clicks)
+    }
+
+    @Test
+    fun theStationShowsItsAddressAndCanStop() {
+        ui = PairingUi.Inviting("192.0.2.123", 41_234, deadlineMs = 0)
+        show()
+        listOf("192.0.2.123", "41234", "0:00").forEach {
+            compose.onNodeWithText(it, substring = true).performScrollTo().assertIsDisplayed()
+        }
+        click(R.string.editor_cancel)
+        assertEquals(listOf("cancel"), clicks)
+    }
+
+    @Test
+    fun theKeyboardConnectsOnlyWithACompleteAddress() {
+        ui = PairingUi.Idle
+        show()
+        val port = compose.onAllNodes(hasSetTextAction())[1]
+        port.performScrollTo().performTextInput("41234")
+        port.performImeAction()
+        assertEquals(emptyList<String>(), clicks)
+        compose.onAllNodes(hasSetTextAction())[0].performScrollTo().performTextInput("192.0.2.1")
+        port.performScrollTo().performImeAction()
+        assertEquals(listOf("join"), clicks)
+    }
+
+    private fun click(text: Int) {
+        val _ = compose.onNodeWithText(texts.getValue(text)).performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    private fun show() {
+        val override = DeviceConfigurationOverride.ForcedSize(DpSize(screen.widthDp.dp, screen.heightDp.dp)) then
+            DeviceConfigurationOverride.FontScale(fontScale) then
+            DeviceConfigurationOverride.Locales(LocaleList(language.tag)) then
+            DeviceConfigurationOverride.LayoutDirection(language.direction)
+        val actions = PairingActions(
+            onInvite = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
+            onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onCancel = { clicks += "cancel" },
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(override) {
+                texts = listOf(R.string.pair_different, R.string.pair_same, R.string.editor_cancel).associateWith { stringResource(it) }
+                WakeMeshTheme { PairingScreen(ui, form, actions) }
+            }
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0} {1} font {2}")
+        fun cases(): List<Array<Any>> = PublicScreenLayoutTest.cases()
+    }
+}

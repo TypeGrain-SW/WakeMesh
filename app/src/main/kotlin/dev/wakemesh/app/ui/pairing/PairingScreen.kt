@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
@@ -136,7 +138,7 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             value = form.address,
             onValueChange = { form.address = it },
             label = { Text(stringResource(R.string.pair_address)) },
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -145,7 +147,9 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             onValueChange = { form.port = it },
             label = { Text(stringResource(R.string.pair_port)) },
             isError = form.port.isNotBlank() && form.portNumber == null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            // The keyboard may cover the button.
+            keyboardActions = KeyboardActions(onDone = { if (form.isComplete) actions.onJoin() else defaultKeyboardAction(ImeAction.Done) }),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

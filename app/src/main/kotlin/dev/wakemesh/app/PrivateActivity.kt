@@ -111,7 +111,8 @@ class PrivateActivity : ComponentActivity() {
 
     private fun showDialog(requestId: String) {
         if (!model.take(requestId)) return
-        val text = AuthPromptText(getString(R.string.auth_title), getString(R.string.auth_subtitle))
+        val title = if (model.area.value == PrivateArea.DEVICES) R.string.devices_title else R.string.auth_title
+        val text = AuthPromptText(getString(title), getString(R.string.auth_subtitle))
         val target = model
         authenticator.authenticate(this, text) { target.onOutcome(requestId, it) }
     }
