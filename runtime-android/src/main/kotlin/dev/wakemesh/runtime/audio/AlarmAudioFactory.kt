@@ -40,7 +40,7 @@ object AlarmAudioFactory {
         val raised = RaisedVolume(device, VolumeFile(context))
         // Also in a silent build: the ring that has left the volume raised may have been an audible one.
         raised.recover()
-        device.onOutputRemoved(raised::recover)
+        device.onMaybeVisible(raised::recover)
         return AlarmAudioController(
             queue = RingQueue(AndroidPlayerFactory(context), events, output, monotonicNow = SystemClock::elapsedRealtime),
             service = SystemPlaybackService(context),

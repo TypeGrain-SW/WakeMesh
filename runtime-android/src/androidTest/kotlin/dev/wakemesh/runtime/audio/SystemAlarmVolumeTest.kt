@@ -3,10 +3,12 @@ package dev.wakemesh.runtime.audio
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,6 +49,39 @@ class SystemAlarmVolumeTest {
         volume.onSilence()
         assertEquals(1, device.level)
         assertNull(VolumeFile(file).load())
+    }
+
+    @Test
+    fun totalSilenceDuringTheRingOnlyDelaysTheReturn() {
+        device.level = 2
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val volume = RaisedVolume(device, VolumeFile(file))
+        instrumentation.runOnMainSync {
+            device.onMaybeVisible(volume::recover)
+            volume.onRinging(40_000)
+        }
+        try {
+            shell("cmd notification set_dnd none")
+            waitUntil { !device.mayRaise }
+            instrumentation.runOnMainSync(volume::onSilence)
+            assertEquals(2, VolumeFile(file).load())
+        } finally {
+            shell("cmd notification set_dnd off")
+        }
+        waitUntil { VolumeFile(file).load() == null }
+        assertEquals(2, device.level)
+    }
+
+    private fun shell(command: String) {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).close()
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        repeat(50) {
+            if (condition()) return
+            Thread.sleep(100)
+        }
+        fail("The condition has not come true in 5 s")
     }
 
     @Test
