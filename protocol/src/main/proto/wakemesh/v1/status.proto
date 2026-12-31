@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+// Payload of HEARTBEAT and DEVICE_STATUS. Its expiry does not mean Away.
+message DeviceStatus {
+  uint64 seq = 1;
+  // EXTERNAL_POWER, BATTERY_BACKUP, LOW_POWER, EMERGENCY, THERMAL_PROTECTION, UNKNOWN.
+  string power_mode = 2;
+  // READY, NOT_READY, UNKNOWN.
+  string readiness = 3;
+  // Absent when the device has never synchronized.
+  optional int64 last_sync_utc_ms = 4;
+}
+
+// Payload of PRESENCE_UPDATE. Addresses and coordinates must never be added here.
+message PresenceUpdate {
+  string owner_id = 1;
+  uint64 seq = 2;
+  // HOME_CONFIRMED, HOME_PROBABLE, OFFLINE_HOME, LEAVING, RETURNING, AWAY_CONFIRMED, UNKNOWN.
+  string state = 3;
+  int64 observed_utc_ms = 4;
+  int64 valid_until_utc_ms = 5;
+  // Set by the owner by hand, takes priority until valid_until_utc_ms.
+  bool manual = 6;
+}

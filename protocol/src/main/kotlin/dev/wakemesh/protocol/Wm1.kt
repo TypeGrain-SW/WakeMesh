@@ -1,0 +1,25 @@
+package dev.wakemesh.protocol
+
+/** Limits and version of WM/1. */
+object Wm1 {
+    const val MAJOR = 1
+    const val MINOR = 0
+
+    /** RFC section 9. The limit is for the protected frame, so A06/A09 must reserve room for its overhead. */
+    const val MAX_FRAME_BYTES = 64 * 1024
+
+    const val MAX_SNOOZE_ROUND = 3
+    const val MAX_SNOOZE_SEC = 15 * 60
+
+    /** The occurrence window is two hours from T, including target offsets. */
+    const val MAX_OFFSET_SEC = 2 * 60 * 60
+
+    /** RFC section 6: a larger clock difference is reported. */
+    const val MAX_CLOCK_SKEW_MS = 5_000L
+
+    // Sanity limits, far above the needs of RFC section 6 (14 days, one alarm per date).
+    const val MAX_OCCURRENCES = 32
+    const val MAX_TARGETS = 16
+    const val MAX_SNAPSHOT_PAGES = 1024
+    const val MAX_CURSOR_CHARS = 256
+}

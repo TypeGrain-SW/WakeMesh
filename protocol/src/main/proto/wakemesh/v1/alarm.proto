@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package wakemesh.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.wakemesh.protocol.v1";
+
+message AlarmTarget {
+  string device_id = 1;
+  // Delay after the base time, 0..7200.
+  uint32 offset_sec = 2;
+  // ALWAYS, HOME_ONLY, AWAY_ONLY.
+  string presence = 3;
+  // Empty means the default profile of the target.
+  string sound_profile = 4;
+}
+
+message AlarmSpec {
+  string alarm_id = 1;
+  uint64 revision = 2;
+  string writer_id = 3;
+  // Explicit presence: a missing value must not silently disable an alarm.
+  optional bool enabled = 4;
+  string zone_id = 5;
+  // HH:MM in zone_id.
+  string local_time = 6;
+  // ISO days, 1 = Monday, 7 = Sunday. Exactly one of weekdays and one_shot_date is set.
+  repeated uint32 weekdays = 7;
+  string one_shot_date = 8;
+  // RING, SILENT: what to do when presence is unknown.
+  string unknown_policy = 9;
+  uint32 snooze_sec = 10;
+  repeated AlarmTarget targets = 11;
+  // Capabilities the receiver must know to apply this alarm correctly.
+  repeated string required_capabilities = 12;
+}
+
+message Occurrence {
+  string occurrence_id = 1;
+  // Base time T, before target offsets.
+  int64 base_utc_ms = 2;
+  bool skipped = 3;
+}
+
+// Payload of ALARM_UPSERT.
+message AlarmUpsert {
+  AlarmSpec spec = 1;
+  // Materialized horizon, strictly ascending.
+  repeated Occurrence occurrences = 2;
+}
+
+// Payload of ALARM_DELETE.
+message AlarmDelete {
+  string alarm_id = 1;
+  uint64 revision = 2;
+}
+
+// Payload of ALARM_ARMED.
+message AlarmArmed {
+  string alarm_id = 1;
+  string occurrence_id = 2;
+  uint64 revision = 3;
+  uint32 round = 4;
+  int64 trigger_utc_ms = 5;
+}
+
+// Payload of ALARM_TRIGGERED.
+message AlarmTriggered {
+  string occurrence_id = 1;
+  uint64 plan_revision = 2;
+  uint32 round = 3;
+  // STARTING, PLAYING, FAILED. PLAYING is the player state, not a proof of audible sound.
+  string audio_state = 4;
+}
+
+// Payload of ALARM_DISMISS and ALARM_SNOOZE. Field numbers are fixed by RFC 0001 section 8.
+message OccurrenceAction {
+  string occurrence_id = 1;
+  uint64 plan_revision = 2;
+  uint32 round = 3;
+  // Required for ALARM_SNOOZE, forbidden for ALARM_DISMISS.
+  optional int64 resume_utc_ms = 4;
+}
+
+// Payload of ALARM_SKIP.
+message AlarmSkip {
+  string occurrence_id = 1;
+  // New revision of the alarm.
+  uint64 revision = 2;
+  // Explicit presence: false means "ring again".
+  optional bool skip = 3;
+}
