@@ -1,5 +1,6 @@
 package dev.wakemesh.domain.engine
 
+import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.AlarmTarget
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
@@ -7,6 +8,7 @@ import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.Reason
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
@@ -51,6 +53,95 @@ class GroupChangeTest {
         assertTrue(phone.playing.isEmpty())
         phone.runTo(at("2026-12-31T07:05:00"))
         assertEquals(setOf(today), phone.playing)
+    }
+
+    /** The phone at [time] of the day of the ring, with an alarm for [targets] only. */
+    private fun phoneAt(time: String, vararg targets: AlarmTarget, spec: AlarmSpec = workAlarm()): TestNode =
+        TestNode(P, FakeClock(evening)).also {
+            it.apply(Input.UpsertAlarm(local("a"), spec.copy(targets = targets.toList())))
+            it.runTo(at("2026-12-31T$time"))
+        }
+
+    @Test
+    fun `a ring still ahead of a date that has started passes to the phone`() {
+        val oneShot = workAlarm().copy(weekdays = emptySet(), oneShotDate = today.date)
+        for (spec in listOf(workAlarm(), oneShot)) {
+            val phone = phoneAt("07:02:00", AlarmTarget(O, 300), spec = spec)
+            assertEquals(Phase.OBSERVED, phone.phase(today))
+            phone.apply(Input.UpdateHousehold(withoutO))
+            phone.runTo(at("2026-12-31T07:04:59"))
+            assertTrue(phone.playing.isEmpty())
+            phone.runTo(at("2026-12-31T07:05:00"))
+            assertEquals(setOf(today), phone.playing)
+        }
+    }
+
+    @Test
+    fun `a snoozed ring of the removed station passes to the phone`() {
+        val phone = phoneAt("07:01:00", AlarmTarget(O))
+        val snooze = Input.RemoteSnooze(remote(O, "snooze", phone.clock.utcMs), today, 42, 1, at("2026-12-31T07:11:00"))
+        assertEquals(ResultCode.APPLIED, phone.apply(snooze).reply.code)
+        phone.runTo(at("2026-12-31T07:03:00"))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        assertEquals(Phase.SNOOZED, phone.phase(today))
+        phone.runTo(at("2026-12-31T07:10:59"))
+        assertTrue(phone.playing.isEmpty())
+        phone.runTo(at("2026-12-31T07:11:00"))
+        assertEquals(setOf(today), phone.playing)
+    }
+
+    @Test
+    fun `a removal long after the ring neither rings nor reports a missed alarm`() {
+        val phone = phoneAt("07:10:01", AlarmTarget(O))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        assertEquals(Phase.OBSERVED, phone.phase(today))
+        assertTrue(phone.notices.isEmpty() && phone.playing.isEmpty())
+    }
+
+    @Test
+    fun `a stopped alarm does not come back with the removal`() {
+        val phone = phoneAt("07:01:00", AlarmTarget(O))
+        phone.apply(Input.LocalStop(local("stop"), today))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        phone.runTo(at("2026-12-31T09:00:00"))
+        assertTrue(phone.rings.isEmpty())
+    }
+
+    @Test
+    fun `a target silent by presence does not stand in for the removed one`() {
+        val away = AlarmTarget(P, presence = PresenceRule.AWAY_ONLY)
+        fun specAfter(vararg targets: AlarmTarget) =
+            phoneAt("06:00:00", *targets).also { it.apply(Input.UpdateHousehold(withoutO)) }
+                .state.alarms.getValue(workAlarm().alarmId).spec?.targets
+        assertEquals(listOf(AlarmTarget(P)), specAfter(away, AlarmTarget(O, 300)))
+        assertEquals(listOf(away), specAfter(away, AlarmTarget(O, presence = PresenceRule.AWAY_ONLY)))
+        assertEquals(listOf(away, AlarmTarget(B)), specAfter(away, AlarmTarget(B), AlarmTarget(O)))
+    }
+
+    @Test
+    fun `a phone already silenced by presence rings instead of the removed station`() {
+        val phone = TestNode(P, FakeClock(evening))
+        val targets = listOf(AlarmTarget(P, presence = PresenceRule.AWAY_ONLY), AlarmTarget(O, 300))
+        phone.apply(Input.UpsertAlarm(local("a"), workAlarm().copy(targets = targets)))
+        phone.runTo(at("2026-12-31T06:59:00"))
+        phone.apply(Input.LocalHomeContact(phone.clock.utcMs, at("2026-12-31T08:00:00")))
+        phone.runTo(at("2026-12-31T07:02:00"))
+        assertEquals(Phase.SUPPRESSED, phone.phase(today))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        phone.runTo(at("2026-12-31T07:05:00"))
+        assertEquals(listOf(today to at("2026-12-31T07:05:00")), phone.rings)
+    }
+
+    @Test
+    fun `the revision after a skip is newer than the skip and keeps it`() {
+        val phone = phoneAt("06:00:00", AlarmTarget(O))
+        phone.apply(Input.SkipOccurrence(local("skip"), today, 43, true))
+        phone.apply(Input.UpdateHousehold(withoutO))
+        val spec = checkNotNull(phone.state.alarms.getValue(workAlarm().alarmId).spec)
+        assertEquals(44, spec.revision)
+        assertEquals(listOf(AlarmTarget(P)), spec.targets)
+        phone.runTo(at("2027-01-03T07:00:00"))
+        assertEquals(listOf(occ("2027-01-03")), phone.rings.map { it.first })
     }
 
     @Test
