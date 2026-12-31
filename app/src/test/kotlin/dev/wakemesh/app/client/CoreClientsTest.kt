@@ -102,6 +102,9 @@ private class FakeCore : ICore.Default(), CoreSource {
             override fun pairByAddress(sessionId: String, address: String, port: Int, role: String, rights: Array<String>) =
                 pair("join:$address:$port:$role:${rights.joinToString()}")
 
+            override fun pairByCode(sessionId: String, code: String, role: String, rights: Array<String>) =
+                pair("code:$code:$role:${rights.joinToString()}")
+
             override fun pairConfirm(sessionId: String) = pair("confirm")
 
             override fun pairDecline(sessionId: String) = pair("decline")
@@ -331,12 +334,14 @@ class CoreClientsTest {
         session.inviteByAddress()
         session.joinByAddress("192.0.2.1", 4_000, StationRole.OFFICE, canControlRing = true)
         session.joinByAddress("192.0.2.1", 4_000, StationRole.BEDROOM, canControlRing = false)
+        session.inviteByCode()
+        session.joinByCode("WM1:x", StationRole.BEDROOM, canControlRing = true)
         session.confirm()
         session.decline()
         session.cancel()
         val expected = listOf(
             "invite:s1:false", "join:192.0.2.1:4000:OFFICE:CONTROL_ACTIVE", "join:192.0.2.1:4000:BEDROOM:",
-            "confirm", "decline", "cancel",
+            "invite:s1:true", "code:WM1:x:BEDROOM:CONTROL_ACTIVE", "confirm", "decline", "cancel",
         )
         eventually { core.calls.size >= expected.size + 2 }
         assertEquals(expected, core.calls.takeLast(expected.size))
@@ -409,6 +414,7 @@ class CoreClientsTest {
         }
         // A defect must not look like a success.
         assertEquals(PairingUi.Failed(PairingProblem.INCOMPATIBLE), ui("NEWER"))
+        assertEquals(PairingUi.Inviting("", 0, 0, "WM1:x"), ui("INVITING") { code = "WM1:x" })
         val comparing = ui("COMPARING") {
             stationKey = arrayOf("a")
             phoneKey = arrayOf("b")

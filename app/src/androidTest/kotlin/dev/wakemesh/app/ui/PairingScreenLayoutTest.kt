@@ -3,6 +3,8 @@ package dev.wakemesh.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -10,10 +12,14 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.LayoutDirection
 import androidx.compose.ui.test.Locales
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -25,6 +31,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.WakeMeshTheme
 import dev.wakemesh.app.ui.pairing.Check
@@ -33,6 +41,7 @@ import dev.wakemesh.app.ui.pairing.PairingForm
 import dev.wakemesh.app.ui.pairing.PairingScreen
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
+import dev.wakemesh.app.ui.pairing.readQr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,6 +104,24 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     }
 
     @Test
+    fun theCodeFitsTheScreenAndIsReadable() {
+        val code = "WM1:" + "Ab3_-Zz9".repeat(20)
+        ui = PairingUi.Inviting("192.0.2.123", 41_234, deadlineMs = 0, code)
+        show()
+        val image = compose.onNodeWithContentDescription(texts.getValue(R.string.pair_code_description)).performScrollTo()
+        val bounds = image.getUnclippedBoundsInRoot()
+        assertEquals(bounds.width.value, bounds.height.value, 1f)
+        assertTrue("${bounds.width}", bounds.width >= 200.dp)
+        val pixels = image.captureToImage().toPixelMap()
+        val luma = ByteArray(pixels.width * pixels.height) {
+            (pixels[it % pixels.width, it / pixels.width].luminance() * 255).toInt().toByte()
+        }
+        assertEquals(code, readQr(luma, pixels.width, pixels.width, pixels.height))
+        // The address belongs to the other way, where the whole keys are compared.
+        compose.onAllNodesWithText("192.0.2.123", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun theKeyboardConnectsOnlyWithACompleteAddress() {
         ui = PairingUi.Idle
         show()
@@ -121,12 +148,12 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
             DeviceConfigurationOverride.Locales(LocaleList(language.tag)) then
             DeviceConfigurationOverride.LayoutDirection(language.direction)
         val actions = PairingActions(
-            onInput = { inputs++ }, onInvite = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
+            onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
             onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_different, R.string.pair_same, R.string.editor_cancel).associateWith { stringResource(it) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel).associateWith { stringResource(it) }
                 WakeMeshTheme { PairingScreen(ui, form, actions) }
             }
         }
