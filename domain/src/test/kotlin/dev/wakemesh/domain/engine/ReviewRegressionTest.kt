@@ -256,16 +256,133 @@ class ReviewRegressionTest {
     }
 
     @Test
-    fun `a Stop received under a slow clock is applied after the correction`() {
-        val station = node(O)
+    fun `a Stop of a false ring on another node never silences the real one`() {
+        val phone = node(P)
+        phone.plan()
+        phone.setTime("2026-12-31T07:01:00")
+        phone.apply(Input.LocalStop(local("stop"), today))
+        val station = node(B)
         station.plan()
-        station.clock.setWallTime(at("2026-12-31T06:01:00"))
-        val stop = Input.RemoteStop(remote(B, "stop", at("2026-12-31T07:01:00")), today, 42, 0)
-        assertEquals(Reply(ResultCode.FAILED, Reason.CLOCK_SKEW), station.apply(stop).reply)
-        station.setTime("2026-12-31T07:02:00")
+        val stop = Input.RemoteStop(remote(P, "stop", phone.clock.utcMs), today, 42, 0)
+        assertEquals(Reply(ResultCode.REJECTED, Reason.INVALID_STATE), station.apply(stop).reply)
+        station.runTo(at("2026-12-31T06:59:56"))
+        assertEquals(ResultCode.DUPLICATE, station.apply(stop).reply.code)
+        station.runTo(sevenToday)
+        assertEquals(1, station.rings.size)
+    }
+
+    @Test
+    fun `an edit after a false ring keeps today on the stations`() {
+        val phone = node(P)
+        phone.plan()
+        val station = node(B)
+        phone.lastUpsert().let { station.plan(it.spec, it.stamps) }
+        phone.setTime("2026-12-31T07:01:00")
+        phone.apply(Input.LocalStop(local("stop"), today))
+        phone.setTime("2026-12-30T22:02:00")
+        phone.plan(workAlarm(43).copy(privateLabel = "x"))
+        station.clock.advanceTo(phone.clock.utcMs)
+        phone.lastUpsert().let { station.plan(it.spec, it.stamps) }
+        station.runTo(sevenToday)
+        assertEquals(1, station.rings.size)
+    }
+
+    @Test
+    fun `an edit that arrives before the clock change event keeps today`() {
+        val phone = node(P)
+        phone.plan()
+        phone.setTime("2026-12-31T12:00:00")
+        phone.clock.setWallTime(at("2026-12-30T22:02:00"))
+        phone.plan(workAlarm(43).copy(privateLabel = "x"))
+        phone.apply(Input.Reconcile(ReconcileReason.TIME_SET))
+        phone.runTo(sevenToday)
+        assertEquals(1, phone.rings.size)
+    }
+
+    @Test
+    fun `a ring goes on after a reboot that lost the time`() {
+        val station = node(B)
+        station.plan()
+        station.runTo(at("2026-12-31T07:01:00"))
+        station.reboot()
+        station.setTime("2020-01-01T00:00:00")
+        assertTrue(today in station.playing)
+        station.setTime("2026-12-31T07:09:00")
+        assertTrue(today in station.playing)
+    }
+
+    @Test
+    fun `a known target stops the ring even if its newer plan has not arrived`() {
+        val station = node(B)
+        station.plan()
+        station.runTo(at("2026-12-31T07:01:00"))
+        val stop = Input.RemoteStop(remote(O, "stop", station.clock.utcMs), today, 43, 0)
         assertEquals(ResultCode.APPLIED, station.apply(stop).reply.code)
-        station.runTo(at("2026-12-31T08:00:00"))
+        assertFalse(today in station.playing)
+    }
+
+    @Test
+    fun `an edit under a fast clock still carries the skip of a real future date`() {
+        val phone = node(P)
+        phone.plan()
+        phone.apply(Input.SkipOccurrence(local("skip"), today, 43, true))
+        phone.setTime("2027-01-02T12:00:00")
+        phone.plan(workAlarm(44).copy(privateLabel = "x"))
+        val upsert = phone.lastUpsert()
+        val station = node(B)
+        station.plan(upsert.spec, upsert.stamps, sentUtcMs = phone.clock.utcMs)
+        phone.setTime("2026-12-30T22:05:00")
+        listOf(phone, station).forEach {
+            it.runTo(at("2027-01-03T08:00:00"))
+            assertEquals(listOf(occ("2027-01-03")), it.rings.map { ring -> ring.first })
+        }
+    }
+
+    @Test
+    fun `a small clock difference does not return a stopped date to a new target`() {
+        val kitchen = DeviceId("C")
+        val household = HOUSEHOLD.copy(members = HOUSEHOLD.members + kitchen)
+        val phone = node(P, household = household)
+        phone.plan()
+        phone.runTo(at("2026-12-31T07:01:00"))
+        phone.apply(Input.LocalStop(local("stop"), today))
+        phone.plan(workAlarm(43, time = "09:00").let { it.copy(targets = it.targets + AlarmTarget(kitchen)) })
+        val upsert = phone.lastUpsert()
+        val added = node(kitchen, "2026-12-31T07:00:50", household)
+        added.plan(upsert.spec, upsert.stamps, sentUtcMs = phone.clock.utcMs)
+        added.runTo(at("2026-12-31T10:00:00"))
+        assertEquals(0, added.rings.size)
+    }
+
+    @Test
+    fun `a periodic check under a fast clock does not forget a skip`() {
+        val station = node(B)
+        station.plan()
+        station.apply(Input.SkipOccurrence(remote(P, "skip", station.clock.utcMs), today, 43, true))
+        station.setTime("2027-02-15T12:00:00")
+        station.apply(Input.Reconcile(ReconcileReason.PERIODIC))
+        station.setTime(eve)
+        station.runTo(at("2026-12-31T12:00:00"))
         assertEquals(0, station.rings.size)
+    }
+
+    @Test
+    fun `skips beyond the limit are refused and the accepted ones survive an edit`() {
+        val daily = workAlarm().copy(weekdays = DayOfWeek.entries.toSet())
+        val phone = node(P)
+        phone.plan(daily)
+        val dates = (20L..40L).map { today.date.plusDays(it) }
+        var revision = 42L
+        val accepted = dates.filter { date ->
+            val skip = Input.SkipOccurrence(local("skip-$date"), today.copy(date = date), ++revision, true)
+            phone.apply(skip).reply.also { if (it.code != ResultCode.APPLIED) assertEquals(Reason.SKIP_LIMIT, it.reason) }
+                .code == ResultCode.APPLIED
+        }
+        assertEquals(Limits.MAX_FUTURE_SKIPS, accepted.size)
+        phone.plan(daily.copy(revision = ++revision, privateLabel = "x"))
+        val stamps = phone.lastUpsert().stamps
+        assertTrue(stamps.size <= Limits.MAX_STAMPS)
+        assertEquals(accepted, stamps.filter { it.skipped }.map { it.date })
     }
 
     @Test
