@@ -80,20 +80,21 @@ class VolumeFile(file: File) : VolumeMemory {
 
     private val file = AtomicFile(file)
 
-    override fun load(): Int? = try {
-        file.readFully().decodeToString().toIntOrNull()
+    override fun load(): SavedVolume? = try {
+        val levels = file.readFully().decodeToString().split(' ').mapNotNull(String::toIntOrNull)
+        if (levels.size == 3) SavedVolume(levels[0], levels[1], levels[2]) else null
     } catch (_: IOException) {
         null
     }
 
-    override fun save(level: Int): Boolean {
+    override fun save(volume: SavedVolume): Boolean {
         val stream = try {
             file.startWrite()
         } catch (_: IOException) {
             return false
         }
         return try {
-            stream.write(level.toString().encodeToByteArray())
+            stream.write("${volume.own} ${volume.from} ${volume.to}".encodeToByteArray())
             file.finishWrite(stream)
             true
         } catch (_: IOException) {

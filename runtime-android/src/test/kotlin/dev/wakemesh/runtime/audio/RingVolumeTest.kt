@@ -25,13 +25,13 @@ private class FakeDevice(initial: Int) : DeviceVolume {
 }
 
 private class FakeMemory : VolumeMemory {
-    var saved: Int? = null
+    var saved: SavedVolume? = null
     var broken = false
 
     override fun load() = saved
 
-    override fun save(level: Int): Boolean {
-        if (!broken) saved = level
+    override fun save(volume: SavedVolume): Boolean {
+        if (!broken) saved = volume
         return !broken
     }
 
@@ -55,7 +55,7 @@ class RingVolumeTest {
 
         volume.ring(fromMs = 20_200, toMs = 40_000)
         assertEquals(listOf(12, 13, 14, 15), device.history)
-        assertEquals(11, memory.saved)
+        assertEquals(11, memory.saved?.own)
 
         volume.onSilence()
         assertEquals(11, device.level)
@@ -119,7 +119,7 @@ class RingVolumeTest {
     @Test
     fun `recovery does not raise a volume that the user has lowered`() {
         val device = FakeDevice(2)
-        memory.saved = 7
+        memory.saved = SavedVolume(own = 7, from = 14, to = 15)
         RaisedVolume(device, memory).recover()
         assertEquals(2, device.level)
         assertNull(memory.saved)
@@ -143,7 +143,7 @@ class RingVolumeTest {
         volume.ring(fromMs = 10_200, toMs = 60_000)
         volume.onSilence()
         assertEquals(listOf(9), device.history)
-        assertEquals(5, memory.saved)
+        assertEquals(5, memory.saved?.own)
 
         device.headphones = false
         volume.recover()
@@ -201,7 +201,7 @@ class RingVolumeTest {
         val next = RaisedVolume(device, memory)
         device.ignores = true
         next.recover()
-        assertEquals(11, memory.saved)
+        assertEquals(11, memory.saved?.own)
 
         device.ignores = false
         next.ring(toMs = 5_000)
@@ -218,11 +218,49 @@ class RingVolumeTest {
         volume.ring(toMs = 40_000)
         device.ignores = true
         volume.onSilence()
-        assertEquals(11, memory.saved)
+        assertEquals(11, memory.saved?.own)
 
         device.ignores = false
         volume.recover()
         assertEquals(11, device.level)
+        assertNull(memory.saved)
+    }
+
+    @Test
+    fun `an old saved level does not override what the user has set since`() {
+        val device = FakeDevice(11)
+        RaisedVolume(device, memory).ring(toMs = 40_000)
+        val next = RaisedVolume(device, memory)
+        device.ignores = true
+        next.recover()
+        device.ignores = false
+
+        device.level = 13
+        next.ring(toMs = 40_000)
+        next.onSilence()
+        assertEquals(13, device.level)
+        assertNull(memory.saved)
+    }
+
+    @Test
+    fun `a process that dies between two levels gives the volume back`() {
+        for (level in listOf(13, 14)) {
+            val device = FakeDevice(level)
+            memory.saved = SavedVolume(own = 11, from = 13, to = 14)
+            RaisedVolume(device, memory).recover()
+            assertEquals(11, device.level)
+            assertNull(memory.saved)
+        }
+    }
+
+    @Test
+    fun `a change right before the end of the ring stays`() {
+        val device = FakeDevice(11)
+        val volume = RaisedVolume(device, memory)
+        volume.ring(toMs = 30_000)
+        device.level = 4
+        volume.onSilence()
+        assertEquals(4, device.level)
         assertNull(memory.saved)
     }
 

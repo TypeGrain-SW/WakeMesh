@@ -16,12 +16,18 @@ interface DeviceVolume {
     var level: Int
 }
 
+/**
+ * A change that is about to be made: the level [own] of the user, and the device goes [from] one level [to]
+ * the next. Any other level found later was set by somebody else.
+ */
+data class SavedVolume(val own: Int, val from: Int, val to: Int)
+
 /** Remembers the volume of the user across the death of the process and a reboot. */
 interface VolumeMemory {
-    fun load(): Int?
+    fun load(): SavedVolume?
 
     /** Returns false when the value has not reached the disk. */
-    fun save(level: Int): Boolean
+    fun save(volume: SavedVolume): Boolean
 
     fun clear()
 }
@@ -100,7 +106,9 @@ class RaisedVolume(
     private fun raise(elapsedMs: Long, now: State.Raising): State {
         val target = ramp.deviceLevelAt(elapsedMs, now.initial, device.max)
         if (target <= now.expected) return now
-        if (now.expected == now.initial && !memory.save(now.initial)) return State.HandsOff(raised = null)
+        if (!memory.save(SavedVolume(now.initial, now.expected, target))) {
+            return if (now.expected == now.initial) State.HandsOff(raised = null) else now
+        }
         device.level = target
         return now.copy(expected = device.level)
     }
@@ -124,7 +132,8 @@ class RaisedVolume(
         if (state != State.Idle) return@guarded
         val saved = memory.load() ?: return@guarded
         if (!device.mayRaise) return@guarded
-        if (device.level <= saved || lowerTo(saved)) memory.clear()
+        val isOurs = device.level == saved.from || device.level == saved.to
+        if (!isOurs || device.level <= saved.own || lowerTo(saved.own)) memory.clear()
     }
 
     /**
