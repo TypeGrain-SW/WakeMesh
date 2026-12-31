@@ -1,0 +1,106 @@
+package dev.wakemesh.runtime.storage
+
+import android.content.Context
+import dev.wakemesh.domain.model.EffectId
+import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TriggerKey
+import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Copy of the local plan that must be current before a timer may be reported as ARMED. */
+interface PlanProjection {
+    /** Returns only after the plan of [stored] is on disk. @throws StorageException otherwise. */
+    suspend fun update(stored: StoredState, nowUtcMs: Long)
+}
+
+/** Before the first unlock the journal of [DirectBootStorage.lockedStore] already holds every change. */
+object LockedProjection : PlanProjection {
+    override suspend fun update(stored: StoredState, nowUtcMs: Long) = Unit
+}
+
+/**
+ * Files in device-protected storage: the plan for Direct Boot and the journal of the locked period.
+ * Call it only from the single Core handler.
+ */
+class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = Dispatchers.IO) : PlanProjection {
+    private val plan = DurableFile(directory, "plan", DirectBootPlan::encode, DirectBootPlan::decode)
+    private val journal = DurableFile(directory, "journal", LockedJournal::encode, LockedJournal::decode)
+
+    override suspend fun update(stored: StoredState, nowUtcMs: Long) = withContext(io) {
+        val next = DirectBootPlan.of(stored, nowUtcMs)
+        val current = plan.read()
+        val upToDate = current is FileContent.Valid && current.damage == null &&
+            current.value.copy(sequence = next.sequence) == next
+        if (!upToDate) plan.write(next)
+    }
+
+    suspend fun readPlan(): FileContent<DirectBootPlan> = withContext(io) { plan.read() }
+
+    suspend fun readJournal(): FileContent<List<LockedEvent>> = withContext(io) { journal.read() }
+
+    /** Store for the engine until the first unlock. */
+    fun lockedStore(): StateStore = LockedStateStore()
+
+    /**
+     * Moves the events of the locked period into the main store. Call it after the first unlock and
+     * on every start, before any input is handled; then reduce `Reconcile`. Repeating it after a
+     * crash is safe.
+     */
+    suspend fun absorb(main: StateStore, stored: StoredState, nowUtcMs: Long): StoredState {
+        val events = (readJournal() as? FileContent.Valid)?.value.orEmpty()
+        if (events.isEmpty()) return stored
+        val merged = LockedMerge.merge(stored.state, events)
+        val result = if (merged == stored.state) stored else main.commit(stored, merged)
+        // The plan must know the outcome before the journal forgets it.
+        update(result, nowUtcMs)
+        withContext(io) { journal.delete() }
+        return result
+    }
+
+    /** State for [EmergencyPlan]; a Stop that is still readable in the journal keeps the node silent. */
+    suspend fun emergencyState(key: TriggerKey, nowUtcMs: Long): StoredState {
+        val events = (readJournal() as? FileContent.Valid)?.value.orEmpty()
+        return StoredState(LockedMerge.merge(EmergencyPlan.stateFor(key, nowUtcMs), events), events.size.toLong())
+    }
+
+    private inner class LockedStateStore : StateStore {
+        override suspend fun load(): LoadResult = withContext(io) {
+            when (val content = plan.read()) {
+                FileContent.Missing -> LoadResult.Empty
+                is FileContent.Corrupt -> LoadResult.Unreadable(content.cause)
+                is FileContent.Valid -> {
+                    val events = journal.read()
+                    val known = (events as? FileContent.Valid)?.value.orEmpty()
+                    val damage = content.damage
+                        ?: (events as? FileContent.Valid)?.damage
+                        ?: (events as? FileContent.Corrupt)?.cause
+                    val state = LockedMerge.merge(content.value.toState(), known)
+                    LoadResult.Loaded(StoredState(state, known.size.toLong()), damage)
+                }
+            }
+        }
+
+        override suspend fun create(state: State): StoredState =
+            throw StorageException("A node cannot be set up before the first unlock")
+
+        /** Only outcomes are saved: timers and sound are rebuilt from the plan and the journal. */
+        override suspend fun commit(base: StoredState, next: State): StoredState = withContext(io) {
+            val events = LockedJournal.between(base.state, next)
+            if (events.isEmpty()) return@withContext base.copy(state = next)
+            val known = (journal.read() as? FileContent.Valid)?.value.orEmpty()
+            if (known.size.toLong() != base.sequence) throw StaleCommitException(base.sequence, known.size.toLong())
+            val all = known + events
+            journal.write(all)
+            StoredState(next, all.size.toLong())
+        }
+
+        override suspend fun countAttempt(id: EffectId) = Unit
+    }
+
+    companion object {
+        fun open(context: Context): DirectBootStorage =
+            DirectBootStorage(File(context.createDeviceProtectedStorageContext().filesDir, "direct-boot"))
+    }
+}

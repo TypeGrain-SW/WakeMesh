@@ -1,0 +1,45 @@
+package dev.wakemesh.runtime.storage
+
+import dev.wakemesh.domain.model.EffectId
+import dev.wakemesh.domain.model.State
+
+/** State together with the number of the commit that produced it. */
+data class StoredState(val state: State, val sequence: Long)
+
+sealed interface LoadResult {
+    /** [damage] is set when a part of the data was lost and an older version is used. */
+    data class Loaded(val stored: StoredState, val damage: Exception? = null) : LoadResult
+
+    /** Nothing was ever saved: the node is not set up. */
+    data object Empty : LoadResult
+
+    /** Data exists but cannot be read. It is kept on disk; it must not be treated as [Empty]. */
+    data class Unreadable(val cause: Exception) : LoadResult
+}
+
+/**
+ * Durable state of one node for the single Core handler:
+ * [load] once, then for every input `reduce` -> [commit] -> run the effects.
+ */
+interface StateStore {
+    suspend fun load(): LoadResult
+
+    /** Saves the first state of a new node. */
+    suspend fun create(state: State): StoredState
+
+    /**
+     * Atomically replaces [base] by [next] together with its Inbox and pending effects.
+     *
+     * @throws StaleCommitException when [base] is not the last commit.
+     * @throws StorageException when nothing was saved; the effects must not run then.
+     */
+    suspend fun commit(base: StoredState, next: State): StoredState
+
+    /** Diagnostic counter of executions of a pending effect. */
+    suspend fun countAttempt(id: EffectId)
+}
+
+open class StorageException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+class StaleCommitException(expected: Long?, actual: Long?) :
+    StorageException("Expected commit $expected, but the last one is $actual")
