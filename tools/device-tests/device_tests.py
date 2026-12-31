@@ -227,6 +227,7 @@ def lock(device: Device) -> None:
     device.key(KEY_HOME)
     device.key(KEY_SLEEP)
     device.expect_ring("rings")
+    device.wait_ring_screen()
     for name, key, limit in (("Home", KEY_HOME, SHOWN_AGAIN_SEC), ("Back", KEY_BACK, REOPENED_AGAIN_SEC)):
         device.check(f"before {name}: Stop above the keyguard", device.offers("Stop") and device.is_locked(), device.focus())
         device.key(key)
