@@ -184,7 +184,12 @@ class CoreProcessTest {
             scenario.onActivity {
                 assertNotEquals(0, it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
             }
-            scenario.moveToState(Lifecycle.State.CREATED)
+            // With a screen lock the cancelled dialog closes the screen, sometimes before the scenario sees it stopped.
+            try {
+                scenario.moveToState(Lifecycle.State.CREATED)
+            } catch (e: AssertionError) {
+                if (scenario.state != Lifecycle.State.DESTROYED) throw e
+            }
         }
         withTimeout(StationOnDevice.LIMIT_MS) { station.app.clients.private.session.first { it == null } }
         assertNull(station.app.clients.private.session.value)
