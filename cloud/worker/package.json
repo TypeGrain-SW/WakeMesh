@@ -1,0 +1,23 @@
+{
+  "name": "wakemesh-relay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "5.20261229.1",
+    "typescript": "7.1.2",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "ws": "8.23.4"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
