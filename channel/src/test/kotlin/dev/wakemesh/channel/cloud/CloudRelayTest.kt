@@ -123,6 +123,7 @@ class CloudRelayTest {
             "cut in the frame" to good.copyOf(good.size - 1),
             "not newer" to page(4L to "a").body,
             "not in order" to page(6L to "a", 5L to "b").body,
+            "a number that the relay itself refuses" to page(9_007_199_254_740_992L to "a").body,
             "an empty frame" to page(5L to "").body,
             "too long for any page" to ByteArray(3_000_000),
         )
@@ -131,6 +132,34 @@ class CloudRelayTest {
                 assertThrows(IOException::class.java, { client(relay).read(CloudPosition(4)) }, name)
             }
         }
+    }
+
+    @Test
+    fun `a position that the relay would refuse is not taken`() {
+        val tooLarge = "9007199254740992"
+        val answers = listOf(
+            json(410, """{"losses":$tooLarge,"resumeAfter":1}"""),
+            json(410, """{"losses":1,"resumeAfter":$tooLarge}"""),
+            page(5L to "a", headers = mapOf("WakeMesh-Losses" to tooLarge)),
+            page(5L to "a", headers = mapOf("WakeMesh-Losses" to "-1")),
+        )
+        for (answer in answers) {
+            ScriptedRelay { if ("mailbox" in it.call) answer else null }.use { relay ->
+                assertThrows(IOException::class.java) { client(relay).read(CloudPosition()) }
+            }
+        }
+        val largest = json(410, """{"losses":1,"resumeAfter":9007199254740991}""")
+        ScriptedRelay { if ("mailbox" in it.call) largest else null }.use { relay ->
+            assertEquals(CloudRead.Lost(CloudPosition(9_007_199_254_740_991, 1)), client(relay).read(CloudPosition()))
+        }
+    }
+
+    @Test
+    fun `a wrong route is not repeated in the error`() {
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            CloudRelay(URI("https://relay.test"), "secret-route", bedroom.id, bedroom.signer)
+        }
+        assertFalse("secret" in error.toString())
     }
 
     @Test

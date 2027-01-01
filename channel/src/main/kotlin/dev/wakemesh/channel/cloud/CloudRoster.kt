@@ -22,8 +22,10 @@ private fun DataOutputStream.writeUuid(id: String) {
     writeLong(uuid.leastSignificantBits)
 }
 
-/** Other spellings are refused: these IDs go into headers, paths and JSON as they are. */
-internal fun requireUuid(id: String): String = id.also { require(UUID.fromString(it).toString() == it) { "not a canonical UUID" } }
+private val CANONICAL_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+/** Other spellings are refused: these IDs go into headers, paths and JSON as they are. The text may be a secret route. */
+internal fun requireUuid(id: String): String = id.also { require(CANONICAL_UUID.matches(it)) { "not a canonical UUID" } }
 
 /**
  * Who may use the group in the cloud. Without roles, rights, names, TLS and HPKE keys: the relay does not need them.

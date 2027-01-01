@@ -125,6 +125,11 @@ class CloudInboxTest {
             assertThrows(IOException::class.java) { inbox(relay, MemoryStore()).pull() }
             assertEquals(4, relay.calls.count { it.startsWith("GET") })
         }
+        relay { query -> page(query.substringAfter("after=").substringBefore('&').toLong() + 1 to "a", headers = more) }.use { relay ->
+            val store = MemoryStore()
+            assertTrue(inbox(relay, store).pull())
+            assertEquals(64, store.frames.size)
+        }
         // An empty page that promises more.
         relay { page(headers = more) }.use { relay ->
             inbox(relay, MemoryStore()).pull()

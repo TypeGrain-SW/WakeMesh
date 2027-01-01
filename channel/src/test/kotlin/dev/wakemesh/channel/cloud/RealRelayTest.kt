@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 
 /** The app against the code of `cloud/worker`. `cloud/worker/test/with-relay.mjs` starts it on this computer. */
-@EnabledIfEnvironmentVariable(named = "WAKEMESH_RELAY_URL", matches = "http://127\\.0\\.0\\.1:\\d+")
+@EnabledIfEnvironmentVariable(named = "WAKEMESH_RELAY_URL", matches = ".+")
 class RealRelayTest {
     private val route = UUID.randomUUID().toString()
 

@@ -91,7 +91,7 @@ class CloudRelay(
         }
         answer.require(OK)
         val newLosses = answer.header("WakeMesh-Losses")?.let { text ->
-            text.toLongOrNull()?.takeIf { it > 0 } ?: throw IOException("bad number of losses")
+            relayNumber(text) ?: throw IOException("bad number of losses")
         }
         return CloudRead.Page(readPage(answer.body, position.cursor), answer.header("WakeMesh-More") == "1", newLosses)
     }
@@ -117,7 +117,7 @@ class CloudRelay(
                 val cursor = buffer.getLong()
                 val size = buffer.getInt()
                 // An old cursor would make the inbox go back, and the same frames would come for ever.
-                if (cursor <= last) throw IOException("the page is not in order")
+                if (cursor <= last || cursor > MAX_RELAY_NUMBER) throw IOException("the page is not in order")
                 if (size !in 1..minOf(SecureFrame.MAX_BYTES, buffer.remaining())) throw IOException("frame of $size bytes")
                 last = cursor
                 add(CloudFrame(cursor, ByteArray(size).also { buffer.get(it) }))

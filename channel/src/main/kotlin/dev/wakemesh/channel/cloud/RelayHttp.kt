@@ -18,13 +18,19 @@ internal class RelayAnswer(val status: Int, val body: ByteArray, private val hea
      *
      * @throws IOException when it is not there
      */
-    fun word(name: String): String = field("\"$name\"\\s*:\\s*\"([\\w-]{1,128})\"") ?: throw IOException("no $name in the answer")
+    fun word(name: String): String = field("\"$name\"\\s*:\\s*\"([A-Za-z0-9_-]{1,128})\"") ?: throw IOException("no $name in the answer")
 
     fun number(name: String): Long =
-        field("\"$name\"\\s*:\\s*(\\d{1,16})[,}\\s]")?.toLong() ?: throw IOException("no $name in the answer")
+        field("\"$name\"\\s*:\\s*([0-9]{1,16})[,}\\s]")?.let(::relayNumber) ?: throw IOException("no $name in the answer")
 
     private fun field(pattern: String): String? = Regex(pattern).find(body.decodeToString())?.groupValues?.get(1)
 }
+
+/** Null for what the relay would refuse. Once such a number is saved, every later request would fail. */
+internal fun relayNumber(text: String): Long? = text.toLongOrNull()?.takeIf { it in 0..MAX_RELAY_NUMBER }
+
+/** The largest whole number that JavaScript counts exactly. */
+internal const val MAX_RELAY_NUMBER = 9_007_199_254_740_991L
 
 /** One request at a time on the calling thread. Follows no redirects: the signature is for this server only. */
 internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
