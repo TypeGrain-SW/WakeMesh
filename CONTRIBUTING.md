@@ -31,6 +31,12 @@
   :runtime-android:lintDebug :app:lintDebug :app:assembleDebug
 ```
 
+Для изменений в `cloud/worker`:
+
+```bash
+cd cloud/worker && npm ci --ignore-scripts && npm run check && npm test
+```
+
 Инструментальные тесты запускайте только на явно выбранном тестовом устройстве.
 
 ## Версии
