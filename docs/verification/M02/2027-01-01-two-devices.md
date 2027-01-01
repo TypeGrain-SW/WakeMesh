@@ -26,6 +26,48 @@
 
 Задержка доставки не измерялась: между командами проходили секунды.
 
+## Как повторить
+
+Нужны две debug-сборки одной ревизии, английский язык и снятая блокировка на обоих устройствах, одна сеть Wi-Fi без изоляции клиентов. `PHONE` и `STATION` — адреса или серийные номера для adb, в репозиторий их не записывать. PIN вводится на устройстве.
+
+```bash
+./gradlew :app:assembleDebug
+P=dev.wakemesh.app.debug; R=$P/dev.wakemesh.app.debug.DebugCommandReceiver
+for D in "$PHONE" "$STATION"; do
+  adb -s "$D" install -r app/build/outputs/apk/debug/app-debug.apk
+  adb -s "$D" shell pm grant $P android.permission.POST_NOTIFICATIONS
+  adb -s "$D" shell am start -W -n $P/dev.wakemesh.app.MainActivity
+  adb -s "$D" shell am broadcast -a dev.wakemesh.debug.SILENT -n $R
+  adb -s "$D" shell am broadcast -a dev.wakemesh.debug.STATE -n $R
+done
+```
+
+Ответ `STATE` обязан содержать `sound=SILENT`, иначе не продолжать.
+
+1. На обоих: Unlock → PIN → Devices → PIN. На станции: Show address. На телефоне: роль Bedroom, адрес и порт станции, кнопка сопряжения. Разрешить доступ к локальной сети. Сравнить ключи и подтвердить на обоих.
+2. Создать на телефоне будильник, `lead_sec` — не меньше скольких секунд до звонка, от 15 до 3600. Срок — ближайшая целая минута:
+
+   ```bash
+   adb -s "$PHONE" shell am broadcast -a dev.wakemesh.debug.RING_SOON -n $R --el lead_sec 300
+   ```
+
+3. На телефоне открыть этот будильник, включить в нём станцию и сохранить. Дождаться «Set on station: yes, current version». Таймер станции:
+
+   ```bash
+   adb -s "$STATION" shell "dumpsys alarm | grep -A 3 $P"
+   ```
+
+4. В срок звонка и после каждого нажатия читать состояние обоих:
+
+   ```bash
+   for D in "$PHONE" "$STATION"; do adb -s "$D" shell am broadcast -a dev.wakemesh.debug.STATE -n $R; done
+   ```
+
+   Ожидается: в срок `mode=RINGING` на обоих. Snooze на станции — станция `SNOOZED`, на телефоне `playing=0`. Через минуту снова `RINGING` на обоих. Stop на телефоне — `AMBIENT` на обоих.
+5. На телефоне: Devices → PIN → удалить станцию. Станция показывает, что её удалили.
+
+В этом испытании телефон получил ту же сборку под отдельным именем пакета, чтобы не задеть другие данные. На поведение это не влияет.
+
 ## Не проверено
 
 - T02 целиком: нужен второй планшет, Stop на B при выключенном P — NOT-RUN.
