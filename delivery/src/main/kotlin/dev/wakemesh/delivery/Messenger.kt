@@ -59,8 +59,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     /** Forgets what nobody can use any more. For the time without connections: otherwise every attempt looks itself. */
     suspend fun sweep() {
         val members = node.state.household.members
-        node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }.forEach { giveUp(it) }
+        val useless = node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }
+        useless.forEach { giveUp(it) }
         plans.retain(members)
+        useless.filter { isMissed(it.payload.kind) }.map { it.key.recipient }.distinct().forEach { sync.request(it, "expired") }
     }
 
     /** Stores the message for every recipient in one transaction, then sends. */
@@ -103,7 +105,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         if (node.utcMs >= entry.expiresUtcMs) {
             node.trace("OUTBOX_EXPIRED", "deadline", entry.corr) { listOf("kind" to entry.payload.kind, "to" to key.recipient) }
             giveUp(entry)
-            if (needsResync(entry.payload.kind) || entry.payload.kind == Kind.ALARM_ARMED) sync.request(key.recipient, "expired")
+            if (isMissed(entry.payload.kind)) sync.request(key.recipient, "expired")
             return
         }
         // Without a link the entry waits for the next one.
@@ -211,10 +213,15 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         if (result == ResultCode.REJECTED) giveUp(entry) else drop(key)
         if (kind == Kind.SNAPSHOT && result != ResultCode.REJECTED) plans.onPageConfirmed(origin.senderId, key.messageId)
         if (result == ResultCode.REJECTED) {
+            // All pages were applied, but not every plan is in force there.
+            if (kind == Kind.SNAPSHOT) plans.onLost(origin.senderId)
             node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to origin.senderId) }
             if (needsResync(kind)) node.later(RESYNC_MS) { sync.request(origin.senderId, "rejected") }
         }
     }
+
+    /** An expired message of this kind leaves the peer with something old. */
+    private fun isMissed(kind: Kind) = needsResync(kind) || kind == Kind.ALARM_ARMED
 
     private fun needsResync(kind: Kind) = DeliveryPolicy.isAction(kind) || DeliveryPolicy.isSchedule(kind)
 

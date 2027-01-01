@@ -7,6 +7,7 @@ import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.knownRights
 import dev.wakemesh.protocol.v1.Member
@@ -33,6 +34,7 @@ data class AlarmView(
     /** Revision to send back with an edit. */
     val revision: Long,
     val targets: List<TargetView>,
+    /** Date of the next ring. Null when there is none or when it has started, so that it cannot be skipped. */
     val nextDate: LocalDate?,
     val nextUtcMs: Long?,
     val skippedDates: List<LocalDate>,
@@ -72,11 +74,19 @@ internal object PrivateViewBuilder {
         zone = zone,
         issues = issues(view),
         alarms = view.state.alarms.values
+            .filter { isShown(it, view.state) }
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
         devices = view.group?.let { devices(it, view.peers) }.orEmpty(),
     )
+
+    /** The author tells only the targets about changes, so a station that was taken out has an outdated copy. */
+    private fun isShown(record: AlarmRecord, state: State): Boolean =
+        record.spec?.target(state.self) != null || state.household.ownerId == state.self || canChange(record, state)
+
+    private fun canChange(record: AlarmRecord, state: State): Boolean =
+        record.writerId == state.self || record.writerId !in state.household.members
 
     private fun devices(node: NodeGroup, peers: Map<String, PeerContact>): List<DeviceView> {
         val document = node.group?.verified()?.document
@@ -112,30 +122,25 @@ internal object PrivateViewBuilder {
         val state = view.state
         // OBSERVED: the alarm of this phone that rings only on other devices.
         val next = state.occurrences.values
-            .filter { it.id.alarmId == spec.alarmId && (it.isWaiting || it.phase == Phase.OBSERVED) && it.baseUtcMs > nowUtcMs }
-            .minByOrNull { it.baseUtcMs }
-        // A station keeps an alarm from which it was taken out, but plans nothing for it.
-        val planned = if (next == null && spec.enabled && spec.target(state.self) == null) {
-            AlarmCalendar.next(spec, nowUtcMs, record::isSkipped)
-        } else {
-            null
-        }
+            .filter { it.id.alarmId == spec.alarmId && (it.isWaiting || it.phase == Phase.OBSERVED) }
+            .mapNotNull { occurrence -> occurrence.nextRing(state.self, nowUtcMs)?.let { occurrence to it } }
+            .minByOrNull { (_, ringUtcMs) -> ringUtcMs }
         return AlarmView(
             spec = spec,
             revision = record.latestRevision,
-            targets = spec.targets.map { target(it.deviceId, next, spec.revision, view) },
-            nextDate = next?.id?.date ?: planned?.date,
-            nextUtcMs = next?.firstRing(state.self) ?: planned?.let { it.baseUtcMs + spec.targets.minOf { target -> target.offsetSec } * MS_PER_SECOND },
+            targets = spec.targets.map { target(it.deviceId, next?.first, spec.revision, view) },
+            nextDate = next?.first?.takeIf { it.baseUtcMs > nowUtcMs }?.id?.date,
+            nextUtcMs = next?.second,
             skippedDates = record.skips.filterValues { it.skipped }.keys
                 .filter { AlarmCalendar.isScheduled(spec, it) && AlarmCalendar.baseUtcMs(spec, it) > nowUtcMs }
                 .sorted(),
-            canChange = record.writerId == state.self || record.writerId !in state.household.members,
+            canChange = canChange(record, state),
         )
     }
 
-    /** On this device, or the earliest one on the others. */
-    private fun Occurrence.firstRing(self: DeviceId): Long =
-        targets[self]?.triggerUtcMs ?: targets.values.minOfOrNull { it.triggerUtcMs } ?: baseUtcMs
+    /** On this device, or the earliest one that is still ahead on the others. */
+    private fun Occurrence.nextRing(self: DeviceId, nowUtcMs: Long): Long? =
+        (targets[self]?.let(::listOf) ?: targets.values).map { it.triggerUtcMs }.filter { it > nowUtcMs }.minOrNull()
 
     private fun target(id: DeviceId, next: Occurrence?, revision: Long, view: CoreView): TargetView {
         val isSelf = id == view.state.self
@@ -167,6 +172,4 @@ internal object PrivateViewBuilder {
             else -> ArmedStatus.ARMED
         }
     }
-
-    private const val MS_PER_SECOND = 1_000L
 }

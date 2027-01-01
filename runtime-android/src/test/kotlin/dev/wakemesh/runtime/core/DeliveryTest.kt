@@ -700,6 +700,55 @@ class DeliveryTest {
         it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
         assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
         assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        // The station learns the skip after the start of the date, so its late ring stays.
+        it.station.clock.advanceTo(at("2027-01-04T07:10"))
+        it.phone.clock.advanceTo(at("2027-01-04T07:10"))
+        it.connect()
+        val late = it.managing(it.phone)
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, late.station().contact?.plans)
+        // Also for a phone that has forgotten what it lost.
+        it.loseLink()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        it.connect()
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a snapshot of several pages is confirmed only when the station has saved all of it`() = onPair {
+        it.start()
+        // More alarms than one page has records.
+        repeat(70) { _ -> it.saveForBoth() }
+        // Their own messages expire, so only the snapshot can confirm them.
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-05T06:30")) }
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        it.station.diskFull = true
+        it.connect()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertNotEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+
+        // The process forgets the pages that it has received.
+        it.station.restartProcess()
+        it.station.core.refresh()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertNotEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+
+        it.station.diskFull = false
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+        assertEquals(70, it.station.memory.saved().state.alarms.size)
     }
 
     @Test
@@ -744,6 +793,21 @@ class DeliveryTest {
         assertEquals(at("2027-01-04T07:05"), alarm.nextUtcMs)
         assertEquals("2027-01-04", alarm.nextDate.toString())
         assertTrue(it.phone.nextTimer == null)
+
+        // The date has started, so it cannot be skipped, but the station rings five minutes later.
+        suspend fun shownAt(local: String): AlarmView {
+            it.phone.clock.advanceTo(at(local))
+            ui.client.touch(OWN_UID, ui.sessionId)
+            advanceTimeBy(10_000)
+            runCurrent()
+            return ui.views.last().alarms.single()
+        }
+        val started = shownAt("2027-01-04T07:01")
+        assertEquals(at("2027-01-04T07:05"), started.nextUtcMs)
+        assertEquals(null, started.nextDate)
+        assertEquals(alarm.targets, started.targets)
+        // Nothing has changed in the core, only the time.
+        assertEquals(at("2027-01-05T07:05"), shownAt("2027-01-04T07:06").nextUtcMs)
     }
 
     @Test
@@ -763,14 +827,12 @@ class DeliveryTest {
         assertEquals(EditResult.SAVED, ui.edit(daily(it.station, "09:00")))
         assertEquals(listOf(false, true), ui.views.last().alarms.map { alarm -> alarm.canChange })
 
-        // Taken out of the alarm, the station still tells when it rings.
+        // Later changes do not come to a station that was taken out, so it does not show the alarm.
         val onPhone = it.managing(it.phone)
         assertTrue(onPhone.views.last().alarms.single().canChange)
-        assertEquals(EditResult.SAVED, onPhone.edit(daily(it.phone, "07:00", id, shown.revision).copy(offsetsSec = mapOf(phone to 60))))
+        assertEquals(EditResult.SAVED, onPhone.edit(daily(it.phone, "07:00", id, shown.revision)))
         runCurrent()
-        val left = ui.views.last().alarms.first()
-        assertEquals(at("2027-01-04T07:01"), left.nextUtcMs)
-        assertEquals(listOf(TargetView(phone, ArmedStatus.UNKNOWN, AlarmRisk.UNKNOWN)), left.targets)
+        assertEquals(listOf(true), ui.views.last().alarms.map { alarm -> alarm.canChange })
     }
 
     @Test

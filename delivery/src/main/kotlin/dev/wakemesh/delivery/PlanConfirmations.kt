@@ -5,7 +5,8 @@ import dev.wakemesh.domain.model.MessageId
 
 /**
  * Which peers are known to have the plans of this node. A plan message that was given up or refused leaves the peer
- * with its old plan, and only a whole snapshot made after that repairs it. Volatile: after a restart nothing is known.
+ * with its old plan, and only a whole snapshot made after that repairs it. A peer that still has a ring of an old plan
+ * ahead refuses the snapshot. Volatile: after a restart nothing is known.
  */
 class PlanConfirmations {
     private val confirmed = HashSet<DeviceId>()

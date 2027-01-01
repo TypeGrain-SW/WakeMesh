@@ -50,7 +50,7 @@ data class ScheduleSnapshot(
 data class AlarmItem(
     val draft: AlarmDraft,
     val status: List<StationStatus>,
-    /** Next date that will ring. Null when the alarm is off or has no dates left. */
+    /** Date of the next ring. Null when there is none or when it has started, so that it cannot be skipped. */
     val nextDate: LocalDate? = null,
     val nextUtcMs: Long? = null,
     /** Future dates that the user has skipped. */

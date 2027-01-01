@@ -6,7 +6,7 @@ import dev.wakemesh.runtime.core.ipc.TargetParcel;
 parcelable AlarmViewParcel {
     AlarmParcel alarm;
     TargetParcel[] targets;
-    /** Next date that will ring, null when there is none. */
+    /** Date of the next ring, null when there is none or when it has started. */
     @nullable String nextDate;
     long nextUtcMs = -1;
     String[] skippedDates;

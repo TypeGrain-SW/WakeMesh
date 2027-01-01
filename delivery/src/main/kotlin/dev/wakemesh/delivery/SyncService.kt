@@ -35,6 +35,12 @@ class SyncService internal constructor(
     /** Unfinished snapshots by ID: pages of two of them may arrive mixed. */
     private val pages = HashMap<DeviceId, LinkedHashMap<String, List<Snapshot>>>()
 
+    /** Answer to the last whole snapshot of each peer, for its pages that come again. */
+    private val answered = HashMap<DeviceId, Pair<String, Reply>>()
+
+    /** When the last ring of an old plan of a peer ends the wait for the next comparison. */
+    private val outdatedUntil = HashMap<DeviceId, Long>()
+
     /** Stop and Snooze results in the last snapshot made for each peer. */
     private val shown = HashMap<DeviceId, List<OccurrenceOutcome>>()
 
@@ -42,6 +48,8 @@ class SyncService internal constructor(
         open.clear()
         lastRequest.clear()
         pages.clear()
+        answered.clear()
+        outdatedUntil.clear()
         shown.clear()
     }
 
@@ -92,30 +100,37 @@ class SyncService internal constructor(
         messenger.plans.onSnapshot(peer, sent.toSet())
     }
 
-    /** Pages are kept in memory: an unfinished snapshot changes nothing and is requested again. */
+    /**
+     * Pages are kept in memory: an unfinished snapshot changes nothing and is requested again. The sender takes the
+     * answers as a confirmation of the whole, so no page is accepted before all of them are applied and saved. Until
+     * then the answer is FAILED, and the page comes again.
+     */
     internal suspend fun onPage(origin: Origin.Remote, page: Snapshot, corr: String): Reply {
         val peer = origin.senderId
         if (page.writerId != peer.value) return Reply(ResultCode.REJECTED, Reason.FORBIDDEN)
+        answered[peer]?.let { (id, reply) -> if (id == page.snapshotId) return reply }
         val unfinished = pages.getOrPut(peer, ::LinkedHashMap)
-        val collected = unfinished.remove(page.snapshotId).orEmpty() + page
+        val collected = (unfinished.remove(page.snapshotId).orEmpty() + page).distinct()
         if (unfinished.size >= MAX_UNFINISHED) unfinished.remove(unfinished.keys.first())
         unfinished[page.snapshotId] = collected
-        when (val assembly = assembleSnapshot(collected)) {
-            is SnapshotAssembly.Incomplete ->
+        return when (val assembly = assembleSnapshot(collected)) {
+            is SnapshotAssembly.Incomplete -> {
                 node.trace("SNAPSHOT_PARTIAL", "page", corr) { listOf("missing" to assembly.missingPages.sorted()) }
+                Reply(ResultCode.FAILED, Reason.INVALID_STATE)
+            }
             is SnapshotAssembly.Inconsistent -> {
                 unfinished.remove(page.snapshotId)
                 request(peer, "bad-snapshot")
+                Reply(ResultCode.REJECTED, Reason.INVALID_STATE)
             }
             is SnapshotAssembly.Complete -> {
                 unfinished.remove(page.snapshotId)
-                complete(origin, assembly, corr)
+                complete(origin, assembly, corr).also { if (it.code != ResultCode.FAILED) answered[peer] = page.snapshotId to it }
             }
         }
-        return Messenger.ACCEPTED
     }
 
-    private suspend fun complete(origin: Origin.Remote, snapshot: SnapshotAssembly.Complete, corr: String) {
+    private suspend fun complete(origin: Origin.Remote, snapshot: SnapshotAssembly.Complete, corr: String): Reply {
         val peer = origin.senderId
         val state = node.state
         val inputs = snapshotInputs(state, peer, snapshot.snapshotId, origin.sentUtcMs, origin.membershipEpoch, snapshot.records)
@@ -124,11 +139,31 @@ class SyncService internal constructor(
             occurrence.delivery?.takeIf { peer in it.unconfirmed && isCovered(occurrence, outcomes) }
         }.map { Input.PeerAck(origin, it.messageId, ResultCode.APPLIED) }
         node.trace("SNAPSHOT_COMPLETE", "sync", corr) { listOf("from" to peer, "records" to snapshot.records.size) }
-        if (inputs.isNotEmpty() || confirmed.isNotEmpty()) node.apply(inputs + confirmed, "sync", corr)
+        val all = inputs + confirmed
+        val replies = if (all.isEmpty()) emptyList() else node.apply(all, "sync", corr)
         open.remove(peer)
         // The peer may wait for a confirmation of its Stop or Snooze. The result could come from a
         // third node after the last snapshot for this peer, so compare with what it was shown.
         if (shown[peer] != node.state.toSnapshotRecords(node.utcMs).outcomes()) sendSnapshot(peer, corr)
+        val plans = all.zip(replies).filter { (input, _) -> input is Input.UpsertAlarm || input is Input.DeleteAlarm }.map { it.second }
+        return answer(peer, plans)
+    }
+
+    /** The peer shows its plans as confirmed after this, so a plan that is not in force here must not be accepted. */
+    private fun answer(peer: DeviceId, plans: List<Reply>): Reply {
+        plans.firstOrNull { it.code == ResultCode.FAILED }?.let { return it }
+        plans.firstOrNull { it.code == ResultCode.REJECTED || it.original == ResultCode.REJECTED }
+            ?.let { return Reply(ResultCode.REJECTED, it.reason) }
+        val until = node.state.lastOutdatedRingUtcMs(peer, node.utcMs)
+        if (until == null) {
+            outdatedUntil.remove(peer)
+            return Messenger.ACCEPTED
+        }
+        // Nothing changes here before that ring, so the next comparison comes after it.
+        if (outdatedUntil.put(peer, until) != until) {
+            node.later(until - node.utcMs + AFTER_RING_MS) { if (outdatedUntil.remove(peer, until)) request(peer, "old-ring-over") }
+        }
+        return Reply(ResultCode.REJECTED, Reason.CLOCK_SKEW)
     }
 
     private fun List<SnapshotRecord>.outcomes(): List<OccurrenceOutcome> = filter { it.hasOutcome() }.map { it.outcome }
@@ -156,6 +191,7 @@ class SyncService internal constructor(
     private companion object {
         const val DEBOUNCE_MS = 30_000L
         const val MAX_UNFINISHED = 3
+        const val AFTER_RING_MS = 5_000L
     }
 }
 
