@@ -63,6 +63,7 @@ class MessageMappingTest {
             Outbound.Skip(id, 44, true) to Input.SkipOccurrence(origin, id, 44, true),
             Outbound.Stop(id, 42, 1) to Input.RemoteStop(origin, id, 42, 1),
             Outbound.Snooze(id, 42, 1, base) to Input.RemoteSnooze(origin, id, 42, 1, base),
+            Outbound.Snooze(id, 42, 2, base, 300) to Input.RemoteSnooze(origin, id, 42, 2, base, 300),
             Outbound.Armed(id, 42, 1, base) to Input.PeerArmed(origin, id, 42, 1, base),
             Outbound.Presence(5, PresenceSource.MANUAL, report) to Input.PresenceUpdate(origin, 5, PresenceSource.MANUAL, report),
         )

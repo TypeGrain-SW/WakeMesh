@@ -32,6 +32,8 @@ message OccurrenceOutcome {
   string state = 4;
   // Required for SNOOZED, forbidden otherwise.
   optional int64 resume_utc_ms = 5;
+  // Only for SNOOZED, see OccurrenceAction.from_offset_sec.
+  optional uint32 from_offset_sec = 6;
 }
 
 message SnapshotRecord {

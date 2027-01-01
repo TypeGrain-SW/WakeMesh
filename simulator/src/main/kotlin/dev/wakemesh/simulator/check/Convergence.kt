@@ -45,7 +45,7 @@ class Convergence(private val world: World, private val checker: InvariantChecke
             }
             val open = known.filter { it.second.phase != Phase.DISMISSED }
             for (sameRevision in open.groupBy { it.second.planRevision }.values) {
-                val snoozes = sameRevision.map { (_, it) -> it.snooze?.let { s -> s.round to s.resumeUtcMs } }.distinct()
+                val snoozes = sameRevision.map { (_, it) -> it.snooze?.let { s -> Triple(s.round, s.resumeUtcMs, s.fromOffsetSec) } }.distinct()
                 if (snoozes.size > 1 && id !in checker.doubtfulSnoozes) {
                     checker.fail("R3", world.node(sameRevision[0].first), "${world.alias(id)} has different snoozes: $snoozes")
                 }

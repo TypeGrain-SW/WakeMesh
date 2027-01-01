@@ -64,7 +64,8 @@ object LockedMerge {
             }
             snooze != null && stop == null && changed.snooze == snooze.vector && before.snooze != snooze.vector -> {
                 val vector = snooze.vector
-                val message = Outbound.Snooze(changed.id, changed.planRevision, vector.round, vector.resumeUtcMs)
+                val message =
+                    Outbound.Snooze(changed.id, changed.planRevision, vector.round, vector.resumeUtcMs, vector.fromOffsetSec)
                 merged.announce(changed, vector.messageId, message)
             }
             else -> merged
@@ -115,7 +116,7 @@ private fun Occurrence.withSnooze(event: LockedEvent.Snoozed, self: DeviceId): O
         snooze = vector,
         snoozedAt = event.at,
         targets = targets.mapValues { (_, plan) ->
-            plan.copy(triggerUtcMs = vector.resumeUtcMs + plan.offsetSec * MS_PER_SECOND, armState = ArmState.IDLE)
+            plan.copy(triggerUtcMs = vector.ringUtcMs(plan.offsetSec), armState = ArmState.IDLE)
         },
     )
     val silent = phase == Phase.SUPPRESSED || phase == Phase.SKIPPED || phase == Phase.OBSERVED || self !in targets
@@ -162,5 +163,3 @@ private fun Occurrence.unarmed(self: DeviceId): Occurrence {
     val plan = targets[self] ?: return this
     return copy(targets = targets + (self to plan.copy(armState = ArmState.IDLE)))
 }
-
-private const val MS_PER_SECOND = 1000L

@@ -119,6 +119,7 @@ private fun FieldWriter.outbound(message: Outbound) = when (message) {
         long(message.planRevision)
         int(message.round)
         long(message.resumeUtcMs)
+        int(message.fromOffsetSec)
     }
     is Outbound.Armed -> {
         text("ARMED")
@@ -149,7 +150,7 @@ private fun FieldReader.outbound(format: Int): Outbound = when (text()) {
     "DELETE" -> Outbound.Delete(AlarmId(text()), long())
     "SKIP" -> Outbound.Skip(occurrenceId(), long(), bool())
     "STOP" -> Outbound.Stop(occurrenceId(), long(), int())
-    "SNOOZE" -> Outbound.Snooze(occurrenceId(), long(), int(), long())
+    "SNOOZE" -> Outbound.Snooze(occurrenceId(), long(), int(), long(), if (format >= SNOOZE_OFFSETS) int() else 0)
     "ARMED" -> Outbound.Armed(occurrenceId(), long(), int(), long())
     "TRIGGERED" -> Outbound.Triggered(occurrenceId(), long(), int())
     "PRESENCE" -> Outbound.Presence(long(), enum(), report())

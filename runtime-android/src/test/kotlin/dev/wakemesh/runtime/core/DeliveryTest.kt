@@ -1046,8 +1046,9 @@ class DeliveryTest {
         assertEquals(PlanDelivery.WAITING, plans())
         it.station.press(PublicAction.SNOOZE)
         assertEquals(PlanDelivery.WAITING, plans())
-        // The delay of the station counts after a snooze too.
-        it.advanceBothTo("2027-01-04T08:10")
+        // The button on the station promises ten minutes, whatever delay the station has.
+        assertEquals(at("2027-01-04T07:40"), it.station.nextTimer)
+        it.advanceBothTo("2027-01-04T07:40")
         it.station.press(PublicAction.STOP)
         assertEquals(PlanDelivery.CONFIRMED, plans())
     }
