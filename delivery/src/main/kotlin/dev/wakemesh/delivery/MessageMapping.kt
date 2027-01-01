@@ -45,8 +45,11 @@ fun Outbound.toPayload(ownerId: DeviceId): Payload = when (this) {
         AlarmSkip.newBuilder().setOccurrenceId(occurrenceId.toString()).setRevision(revision).setSkip(skip).build(),
     )
     is Outbound.Stop -> Payload.AlarmDismiss(action(occurrenceId, planRevision, round).build())
-    is Outbound.Snooze ->
-        Payload.AlarmSnooze(action(occurrenceId, planRevision, round).setResumeUtcMs(resumeUtcMs).build())
+    is Outbound.Snooze -> {
+        val action = action(occurrenceId, planRevision, round).setResumeUtcMs(resumeUtcMs)
+        if (fromOffsetSec > 0) action.setFromOffsetSec(fromOffsetSec)
+        Payload.AlarmSnooze(action.build())
+    }
     is Outbound.Armed -> Payload.AlarmArmed(
         AlarmArmed.newBuilder()
             .setAlarmId(occurrenceId.alarmId.value)
@@ -93,6 +96,7 @@ fun Payload.toInput(origin: Origin.Remote): Input? = when (this) {
         message.planRevision,
         message.round,
         message.resumeUtcMs,
+        message.fromOffsetSec,
     )
     is Payload.AlarmArmed -> Input.PeerArmed(
         origin,

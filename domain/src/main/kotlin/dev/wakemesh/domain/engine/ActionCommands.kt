@@ -38,12 +38,15 @@ internal fun Reduction.localSnooze(input: Input.LocalSnooze): Reply {
     val round = occurrence.round + 1
     if (round > Limits.MAX_SNOOZE_ROUND) return rejected(Reason.SNOOZE_LIMIT)
     val resume = now.utcMs + duration * 1000L
-    if (!fitsWindow(occurrence, resume)) return rejected(Reason.OUT_OF_WINDOW)
-    mergeSnooze(occurrence, SnoozeVector(round, resume, self, input.origin.messageId))
+    // The button promises this delay on this very device. Without an own ring the first target keeps the promise.
+    val fromOffset = localPlan(occurrence)?.offsetSec ?: occurrence.targets.values.minOf { it.offsetSec }
+    val vector = SnoozeVector(round, resume, self, input.origin.messageId, fromOffset)
+    if (!fitsWindow(occurrence, vector)) return rejected(Reason.OUT_OF_WINDOW)
+    mergeSnooze(occurrence, vector)
     announce(
         input.origin,
         known,
-        Outbound.Snooze(occurrence.id, occurrence.planRevision, round, resume),
+        Outbound.Snooze(occurrence.id, occurrence.planRevision, round, resume, fromOffset),
     )
     return APPLIED
 }
@@ -66,10 +69,17 @@ internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
     refuseRemoteAction(input.origin, occurrence, input.planRevision)?.let { return it }
     val movedByEdit = input.planRevision < occurrence.planRevision &&
         occurrence.baseUtcMs != occurrence.firstBaseUtcMs
+    val vector = SnoozeVector(
+        input.round,
+        input.resumeUtcMs,
+        input.origin.senderId,
+        input.origin.messageId,
+        input.fromOffsetSec,
+    )
     val latestResume = input.origin.sentUtcMs + Limits.MAX_SNOOZE_MS + Limits.SKEW_MS
     return when {
         input.round !in 1..Limits.MAX_SNOOZE_ROUND -> rejected(Reason.SNOOZE_LIMIT)
-        !fitsWindow(occurrence, input.resumeUtcMs) -> rejected(Reason.OUT_OF_WINDOW)
+        !fitsWindow(occurrence, vector) -> rejected(Reason.OUT_OF_WINDOW)
         input.resumeUtcMs > latestResume -> rejected(Reason.INVALID_PLAN)
         occurrence.phase == Phase.DISMISSED -> stale(Reason.INVALID_STATE)
         // The snooze refers to a start time that the author has already replaced.
@@ -82,10 +92,7 @@ internal fun Reduction.remoteSnooze(input: Input.RemoteSnooze): Reply {
             } else {
                 stale(Reason.OUTDATED)
             }
-        else -> {
-            val vector = SnoozeVector(input.round, input.resumeUtcMs, input.origin.senderId, input.origin.messageId)
-            if (mergeSnooze(occurrence, vector)) APPLIED else stale(Reason.OUTDATED)
-        }
+        else -> if (mergeSnooze(occurrence, vector)) APPLIED else stale(Reason.OUTDATED)
     }
 }
 
@@ -153,10 +160,9 @@ private fun Reduction.unknownOccurrence(id: OccurrenceId, planRevision: Long): R
 }
 
 /** The same rule on every node: no target may be moved outside the occurrence window. */
-private fun fitsWindow(occurrence: Occurrence, resumeUtcMs: Long): Boolean {
-    val maxOffsetMs = occurrence.targets.values.maxOf { it.offsetSec } * 1000L
-    val end = occurrence.baseUtcMs + Limits.WINDOW_MS
-    return resumeUtcMs >= occurrence.firstBaseUtcMs && resumeUtcMs + maxOffsetMs <= end
+private fun fitsWindow(occurrence: Occurrence, snooze: SnoozeVector): Boolean {
+    val lastRing = snooze.ringUtcMs(occurrence.targets.values.maxOf { it.offsetSec })
+    return snooze.resumeUtcMs >= occurrence.firstBaseUtcMs && lastRing <= occurrence.baseUtcMs + Limits.WINDOW_MS
 }
 
 /** Also reaches the targets of [before], the plan heard until now: a node that the move left out may still sound. */

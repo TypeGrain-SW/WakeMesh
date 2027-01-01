@@ -13,6 +13,7 @@ import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.OccurrenceStamp
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.SnoozeVector
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.OutcomeState
 import dev.wakemesh.protocol.v1.AlarmRevision
@@ -87,7 +88,7 @@ fun isCovered(occurrence: Occurrence, outcomes: List<OccurrenceOutcome>): Boolea
     val snooze = occurrence.snooze ?: return false
     return occurrence.phase != Phase.DISMISSED && outcome.state == OutcomeState.SNOOZED.name &&
         outcome.planRevision >= occurrence.movedRevision &&
-        (outcome.round > snooze.round || outcome.round == snooze.round && outcome.resumeUtcMs >= snooze.resumeUtcMs)
+        outcome.compareMoment(snooze) >= 0
 }
 
 fun State.toSyncRequest(): SyncRequest = SyncRequest.newBuilder()
@@ -131,7 +132,10 @@ private fun Occurrence.toOutcome(): OccurrenceOutcome? {
         .setPlanRevision(dismissal?.planRevision ?: planRevision)
         .setRound(round)
         .setState(state.name)
-    if (state == OutcomeState.SNOOZED && vector != null) builder.setResumeUtcMs(vector.resumeUtcMs)
+    if (state == OutcomeState.SNOOZED && vector != null) {
+        builder.setResumeUtcMs(vector.resumeUtcMs)
+        if (vector.fromOffsetSec > 0) builder.setFromOffsetSec(vector.fromOffsetSec)
+    }
     return builder.build()
 }
 
@@ -145,6 +149,17 @@ private fun OccurrenceOutcome.toInput(state: State, origin: Origin.Remote): Inpu
     }
     if (this.state != OutcomeState.SNOOZED.name) return null
     val vector = known?.snooze
-    val newer = vector == null || planRevision > known.planRevision || round > vector.round || round == vector.round && resumeUtcMs > vector.resumeUtcMs
-    return if (newer) Input.RemoteSnooze(origin, id, planRevision, round, resumeUtcMs) else null
+    val newer = vector == null || planRevision > known.planRevision || compareMoment(vector) > 0
+    return if (newer) Input.RemoteSnooze(origin, id, planRevision, round, resumeUtcMs, fromOffsetSec) else null
 }
+
+/** The order of [SnoozeVector] without the author: a snapshot does not tell who pressed Snooze. */
+private fun OccurrenceOutcome.compareMoment(vector: SnoozeVector): Int =
+    compareValuesBy(
+        Triple(round, resumeUtcMs, fromOffsetSec),
+        Triple(vector.round, vector.resumeUtcMs, vector.fromOffsetSec),
+        { it.first },
+        { it.second },
+        { it.third },
+    )
+

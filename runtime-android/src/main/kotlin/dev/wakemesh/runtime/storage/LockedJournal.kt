@@ -61,7 +61,8 @@ sealed interface LockedEvent {
 
 /** Journal contents. The whole list is one [DurableFile], so a torn write never loses older events. */
 internal object LockedJournal {
-    private const val VERSION = 1
+    /** Version 2 adds the delay that a Snooze counts from. */
+    private const val VERSION = 2
 
     /** Events that turn [before] into [after]; both come from the engine on this node. */
     fun between(before: State, after: State): List<LockedEvent> = after.occurrences.values.flatMap { new ->
@@ -120,13 +121,13 @@ internal object LockedJournal {
     }
 
     fun decode(bytes: ByteArray): List<LockedEvent> = decodePayload(bytes) { version ->
-        if (version != VERSION) unsupportedVersion(version)
+        if (version !in 1..VERSION) unsupportedVersion(version)
         list {
             val kind = text()
             val id = occurrenceId()
             val revision = long()
             when (kind) {
-                "SNOOZED" -> LockedEvent.Snoozed(id, revision, snooze(), time())
+                "SNOOZED" -> LockedEvent.Snoozed(id, revision, snooze(hasOffset = version >= 2), time())
                 "REOPENED" -> LockedEvent.Reopened(id, revision, int())
                 "RING_STARTED" -> LockedEvent.RingStarted(id, revision, int(), time())
                 "CLOSED" -> LockedEvent.Closed(id, revision, int(), enum(), long())

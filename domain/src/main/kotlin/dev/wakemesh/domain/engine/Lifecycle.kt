@@ -147,12 +147,12 @@ internal fun Reduction.dismiss(occurrence: Occurrence, by: Dismissal) {
 internal fun Reduction.mergeSnooze(occurrence: Occurrence, vector: SnoozeVector): Boolean {
     val current = occurrence.snooze
     if (current != null && vector <= current) return false
-    if (current != null && vector.round == current.round && vector.resumeUtcMs == current.resumeUtcMs) {
+    if (current != null && vector.isSameMoment(current)) {
         // The same snooze under another author, for example after a snapshot: its round must not ring again.
         put(occurrence.copy(snooze = vector))
         return true
     }
-    val trigger = localPlan(occurrence)?.let { vector.resumeUtcMs + it.offsetSec * 1000L }
+    val trigger = localPlan(occurrence)?.let { vector.ringUtcMs(it.offsetSec) }
     val live = trigger != null && now.utcMs - trigger <= Limits.LATE_MS
     when {
         occurrence.isWaiting -> settle(release(occurrence).postponed(vector, now))
@@ -187,7 +187,7 @@ private fun Occurrence.postponed(vector: SnoozeVector, now: TimeSample): Occurre
     snooze = vector,
     snoozedAt = now,
     targets = targets.mapValues { (_, plan) ->
-        plan.copy(triggerUtcMs = vector.resumeUtcMs + plan.offsetSec * 1000L, armState = ArmState.IDLE)
+        plan.copy(triggerUtcMs = vector.ringUtcMs(plan.offsetSec), armState = ArmState.IDLE)
     },
 )
 

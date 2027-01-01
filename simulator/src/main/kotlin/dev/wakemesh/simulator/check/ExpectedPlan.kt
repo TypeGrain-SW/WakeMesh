@@ -55,7 +55,7 @@ class ExpectedPlan(private val self: DeviceId) {
     /** A Stop belongs to the time that it has stopped: [revision] of the Stop and the start of the date then. */
     private data class Stopped(val revision: Long, val baseUtcMs: Long)
 
-    private class Snoozed(val round: Int, val resumeUtcMs: Long, val sample: TimeSample, val revision: Long)
+    private class Snoozed(val round: Int, val resumeUtcMs: Long, val pressedOffsetSec: Int, val sample: TimeSample, val revision: Long)
 
     private val alarms = HashMap<AlarmId, Alarm>()
     val rings = LinkedHashMap<OccurrenceId, ExpectedRing>()
@@ -236,7 +236,7 @@ class ExpectedPlan(private val self: DeviceId) {
         val moved = alarm.moved(id.date)
         val ring = ExpectedRing(id, base, target, now, alarm.revision, moved, alarm.policy)
         ring.stopped = stops[id]?.let { it.revision >= moved || base <= it.baseUtcMs } == true
-        snoozes[id]?.takeIf { it.revision >= moved }?.let { ring.postpone(it.round, it.resumeUtcMs, it.sample, now) }
+        snoozes[id]?.takeIf { it.revision >= moved }?.let { ring.postpone(it.round, it.resumeUtcMs, it.pressedOffsetSec, it.sample, now) }
         return ring
     }
 
@@ -305,17 +305,18 @@ class ExpectedPlan(private val self: DeviceId) {
         return own
     }
 
-    fun snooze(id: OccurrenceId, revision: Long?, round: Int?, resumeUtcMs: Long, sample: TimeSample, now: Long) {
+    fun snooze(id: OccurrenceId, revision: Long?, round: Int?, resumeUtcMs: Long, pressedOffsetSec: Int?, sample: TimeSample, now: Long) {
         val ring = addressed(id, revision, sample.utcMs, now)
         if (ring != null && revision != null && isLeftOut(ring)) {
             // Only the old sound is left here, and it ends for good.
             if (ring.isAudible) ring.stopped = true
             return
         }
-        if (ring != null) return ring.postpone(round ?: (ring.round + 1), resumeUtcMs, sample, now)
+        if (ring != null) return ring.postpone(round ?: (ring.round + 1), resumeUtcMs, pressedOffsetSec ?: ring.target.offsetSec, sample, now)
         val known = snoozes[id]
-        val newer = known == null || (round ?: 0) > known.round || round == known.round && resumeUtcMs > known.resumeUtcMs
-        if (round != null && revision != null && newer) snoozes[id] = Snoozed(round, resumeUtcMs, sample, revision)
+        val newer = known == null || (round ?: 0) > known.round || round == known.round && 
+            (resumeUtcMs > known.resumeUtcMs || resumeUtcMs == known.resumeUtcMs && (pressedOffsetSec ?: 0) > known.pressedOffsetSec)
+        if (round != null && revision != null && newer) snoozes[id] = Snoozed(round, resumeUtcMs, pressedOffsetSec ?: 0, sample, revision)
     }
 
     /** What the author is expected to plan: every date whose time is still ahead. */

@@ -130,10 +130,12 @@ class InvariantChecker(private val world: World) : WorldObserver {
                     val id = input.occurrenceId
                     if (abs(node.clock.errorMs) > ExpectedPlan.TOLERANCE_MS) doubtfulSnoozes += id
                     val duration = input.durationSec ?: transition.state.occurrences.getValue(id).snoozeSec
-                    plan.snooze(id, null, null, utc + duration * 1000L, node.clock.sample(), now)
+                    plan.snooze(id, null, null, utc + duration * 1000L, null, node.clock.sample(), now)
                 }
-                is Input.RemoteSnooze ->
-                    plan.snooze(input.occurrenceId, input.planRevision, input.round, input.resumeUtcMs, node.clock.sample(), now)
+                is Input.RemoteSnooze -> {
+                    val sample = node.clock.sample()
+                    plan.snooze(input.occurrenceId, input.planRevision, input.round, input.resumeUtcMs, input.fromOffsetSec, sample, now)
+                }
                 is Input.PeerArmed -> receipt(node, input)
                 is Input.Reconcile -> {
                     plan.clockCorrected(node.clock.bootId, utc)

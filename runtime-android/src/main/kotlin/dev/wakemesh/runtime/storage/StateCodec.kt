@@ -32,9 +32,10 @@ internal data class NodeHeader(val household: Household, val presence: PresenceS
  *
  * Version 2 adds [AlarmSpec.movedRevision], [Occurrence.movedRevision] and [Dismissal.planRevision].
  * Version 3 adds [AlarmRecord.moves] and the same mark in the labels of an unsent plan.
+ * Version 4 adds [SnoozeVector.fromOffsetSec], also in an unsent Snooze.
  */
 internal object StateCodec {
-    const val VERSION = 3
+    const val VERSION = 4
 
     fun encode(value: NodeHeader) = encodePayload(VERSION) {
         with(value.household) {
@@ -142,7 +143,7 @@ internal object StateCodec {
             phase = enum(),
             tzMismatch = bool(),
             generation = long(),
-            snooze = optional(::snooze),
+            snooze = optional { snooze(hasOffset = version >= SNOOZE_OFFSETS) },
             ringing = optional { Ringing(time()) },
             armFailure = optional { enum() },
             dismissal = optional {
@@ -161,6 +162,9 @@ private const val MOVED_DATES = 2
 
 /** First version with that revision for every date. */
 internal const val DATE_MOVES = 3
+
+/** First version with the delay that a Snooze counts from. */
+internal const val SNOOZE_OFFSETS = 4
 
 /** For [StateCodec] and [EffectCodec], which share the format of the schedule and therefore the version. */
 internal fun <T> decodeVersioned(bytes: ByteArray, read: FieldReader.(version: Int) -> T): T = decodePayload(bytes) { version ->
@@ -190,9 +194,11 @@ internal fun FieldWriter.snooze(value: SnoozeVector) {
     long(value.resumeUtcMs)
     text(value.senderId.value)
     text(value.messageId.value)
+    int(value.fromOffsetSec)
 }
 
-internal fun FieldReader.snooze() = SnoozeVector(int(), long(), deviceId(), MessageId(text()))
+internal fun FieldReader.snooze(hasOffset: Boolean) =
+    SnoozeVector(int(), long(), deviceId(), MessageId(text()), if (hasOffset) int() else 0)
 
 internal fun FieldWriter.report(value: PresenceReport) {
     enum(value.status)
