@@ -106,6 +106,11 @@ class ScenarioRunner(private val scenario: Scenario, private val seed: Long, eng
             is Step.Network -> world.network.profile = step.profile
             is Step.Partition -> world.network.setBlocked(step.a, step.b, step.blocked)
             is Step.Isolate -> (Station.entries - step.on).forEach { world.network.setBlocked(step.on, it, step.blocked) }
+            is Step.CloudOn -> {
+                world.relay.limit = step.limit
+                world.turnCloudOn()
+            }
+            is Step.CloudOffline -> world.relay.setOffline(step.on, step.offline)
             is Step.Drop -> world.network.drop(step.kind, step.from, step.to, step.count)
             is Step.Replay -> replay(step)
             is Step.Presence -> asOwner {
@@ -147,6 +152,10 @@ class ScenarioRunner(private val scenario: Scenario, private val seed: Long, eng
                 val entries = world.node(step.on).disk.image.outbox.values
                 check(step, step.on, step.count, entries.count { it.key.recipient == step.to.id && it.payload.kind == step.kind })
             }
+            is Step.ExpectPosts ->
+                if (world.relay.taken > step.count) checker.fail("EXPECT", world.node(Station.P), "$step: the relay took ${world.relay.taken}")
+            is Step.ExpectLosses ->
+                if (world.relay.losses !in step.times) checker.fail("EXPECT", world.node(Station.P), "$step: there were ${world.relay.losses}")
             is Step.ExpectRevision -> {
                 val record = world.node(step.on).state.alarms[World.alarmId(step.alarm)]
                 check(step, step.on, step.revision to step.deleted, record?.revision to (record?.deleted ?: false))

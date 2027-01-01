@@ -239,6 +239,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         trace("PROCESS_START", reason.name, "-") { listOf("boot" to clock.sample().bootId) }
         guarded { apply(Input.Reconcile(reason), "system", "start") }
         world.network.refresh()
+        world.useMailboxes(this)
         later(DAY_MS, ::maintain)
     }
 
@@ -257,6 +258,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         delivery.reset()
         trace(event, cause, "-") { listOf("pendingEffects" to disk.image.journal.size, "outbox" to disk.image.outbox.size) }
         world.observer.soundCut(this, player.cut())
+        world.relay.onProcessEnd(station)
         world.network.refresh()
     }
 

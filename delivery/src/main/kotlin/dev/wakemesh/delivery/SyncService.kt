@@ -32,6 +32,9 @@ class SyncService internal constructor(
     private val open = HashMap<DeviceId, Long>()
     private val lastRequest = HashMap<DeviceId, Long>()
 
+    /** Peers whose open request lies in their mailbox. Its answer will have everything up to then. */
+    private val asked = HashSet<DeviceId>()
+
     /** Unfinished snapshots by ID: pages of two of them may arrive mixed. */
     private val pages = HashMap<DeviceId, LinkedHashMap<String, List<Snapshot>>>()
 
@@ -47,6 +50,7 @@ class SyncService internal constructor(
     internal fun reset() {
         open.clear()
         lastRequest.clear()
+        asked.clear()
         pages.clear()
         answered.clear()
         outdatedUntil.clear()
@@ -55,9 +59,13 @@ class SyncService internal constructor(
 
     suspend fun requestAll(cause: String) = (node.state.household.members - node.state.self).sortedBy { it.value }.forEach { request(it, cause) }
 
-    suspend fun request(peer: DeviceId, cause: String) {
+    /** @param isLost the answer to an earlier request may be lost too */
+    suspend fun request(peer: DeviceId, cause: String, isLost: Boolean = false) {
         // A new link starts a new exchange anyway.
-        if (peer !in node.state.household.members || !node.isConnected(peer)) return
+        if (peer !in node.state.household.members || !messenger.isReachable(peer)) return
+        val isConnected = node.isConnected(peer)
+        if (!isConnected && !isLost && peer in asked && peer in open) return
+        if (isConnected) asked -= peer else asked += peer
         val now = node.monotonicMs
         lastRequest[peer] = now
         open[peer] = now
@@ -65,23 +73,33 @@ class SyncService internal constructor(
         val corr = "sync:${node.state.self.value}-${peer.value}"
         node.trace("SYNC_START", cause, corr) { listOf("with" to peer) }
         messenger.enqueueStatus(peer, Payload.SyncRequest(node.state.toSyncRequest()), corr)
-        node.later(DeliveryPolicy.STATUS_TTL_MS) { if (open[peer] == now) request(peer, "no-snapshot") }
+        node.later(messenger.lifetimeMs(peer)) {
+            if (open[peer] == now) {
+                asked -= peer
+                request(peer, "no-snapshot")
+            }
+        }
     }
 
     internal suspend fun onRequest(peer: DeviceId, corr: String): Reply {
+        val isConnected = node.isConnected(peer)
+        // An answer of the peer may be lost, and nothing else would repeat the question.
+        if (!isConnected) messenger.postCommands(peer)
         sendSnapshot(peer, corr)
         val state = node.state
         sendPresence(peer, corr)
         receipts(peer).forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         // The peer had a reason to compare, so this node compares too, but does not answer forever.
         val last = lastRequest[peer]
-        if (last == null || node.monotonicMs - last > DEBOUNCE_MS) request(peer, "mutual")
+        // Two devices that are never there together would ask each other for ever, so through mailboxes only once a day.
+        val pause = if (isConnected) DEBOUNCE_MS else DeliveryPolicy.MAILBOX_TTL_MS
+        if (last == null || node.monotonicMs - last > pause) request(peer, "mutual")
         return Messenger.ACCEPTED
     }
 
     /** The present one instead of everything that [peer] has not confirmed. Only the owner has something to send. */
     internal suspend fun sendPresence(peer: DeviceId, corr: String) {
-        if (peer !in node.state.household.members || !node.isConnected(peer)) return
+        if (peer !in node.state.household.members || !messenger.isReachable(peer)) return
         val present = presence().ifEmpty { return }
         messenger.dropFor(peer, Kind.PRESENCE_UPDATE)
         present.forEach { messenger.enqueueStatus(peer, it.toPayload(node.state.household.ownerId), corr) }
@@ -150,6 +168,7 @@ class SyncService internal constructor(
         val all = inputs + confirmed
         val replies = if (all.isEmpty()) emptyList() else node.apply(all, "sync", corr)
         open.remove(peer)
+        asked.remove(peer)
         // The peer may wait for a confirmation of its Stop or Snooze. The result could come from a
         // third node after the last snapshot for this peer, so compare with what it was shown.
         if (shown[peer] != node.state.toSnapshotRecords(node.utcMs).outcomes()) sendSnapshot(peer, corr)

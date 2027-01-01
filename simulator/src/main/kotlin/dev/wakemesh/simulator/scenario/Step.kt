@@ -63,6 +63,18 @@ sealed interface Step {
 
     /** Cuts [on] off from everybody, or connects it again. */
     data class Isolate(val on: Station, val blocked: Boolean) : Step
+
+    /** The owner turns the cloud relay on. [limit]: frames of one sender that a mailbox keeps. */
+    data class CloudOn(val limit: Int = 128) : Step
+
+    /** Cuts [on] off from the relay only, or connects it again. */
+    data class CloudOffline(val on: Station, val offline: Boolean) : Step
+
+    /** The relay has taken no more than [count] frames so far. */
+    data class ExpectPosts(val count: Int) : Step
+
+    /** Stations have learned about losses of their mailboxes [times] times so far. */
+    data class ExpectLosses(val times: IntRange) : Step
     data class Drop(val kind: Kind, val from: Station, val to: Station, val count: Int) : Step
 
     /** Sends the bytes of an earlier frame again; [index] counts from the oldest, -1 is the newest. */
