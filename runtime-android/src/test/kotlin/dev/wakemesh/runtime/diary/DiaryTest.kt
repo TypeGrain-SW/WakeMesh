@@ -163,6 +163,17 @@ class DiaryTest {
     }
 
     @Test
+    fun `the whole diary is read from the oldest day`() {
+        val files = DiaryFiles(directory)
+        assertEquals(0, files.read().size)
+        for (day in listOf(1, 0)) files.append(time(day), listOf("alive", "ring"))
+        File(directory, "other").writeText("foreign")
+        val days = files.read().decodeToString().lines().dropLast(1).map { it.substringBefore(' ').toLong() - noon }
+        assertEquals(listOf(0L, 0L, DAY_MS, DAY_MS), days)
+        assertEquals(0, DiaryFiles(File(directory, "none")).read().size)
+    }
+
+    @Test
     fun `a wrong clock after a boot deletes nothing`() {
         val files = DiaryFiles(directory)
         files.append(time(0), listOf("alive"))

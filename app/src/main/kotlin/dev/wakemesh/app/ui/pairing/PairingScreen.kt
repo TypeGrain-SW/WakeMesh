@@ -102,6 +102,8 @@ class PairingActions(
     val onCancel: () -> Unit,
     /** Settings of the application, for a refused permission. */
     val onSettings: () -> Unit,
+    /** Shows the diary of this device. */
+    val onDiary: () -> Unit,
     /** Asks for the person again. */
     val onUnlock: () -> Unit,
     val onClose: () -> Unit,
@@ -239,6 +241,10 @@ private fun Start(form: PairingForm, actions: PairingActions) {
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedButton(actions.onJoin, enabled = form.isComplete) { Text(stringResource(R.string.pair_phone_button)) }
+    }
+    Section(R.string.diary_title) {
+        Text(stringResource(R.string.diary_text))
+        OutlinedButton(actions.onDiary) { Text(stringResource(R.string.diary_open)) }
     }
     OutlinedButton(actions.onClose) { Text(stringResource(R.string.pair_back)) }
 }

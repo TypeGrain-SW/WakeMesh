@@ -1,10 +1,12 @@
 package dev.wakemesh.app.client
 
 import android.os.DeadObjectException
+import android.os.SharedMemory
 import dev.wakemesh.app.ui.access.AccessProblem
 import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
 import dev.wakemesh.app.ui.access.PrivateArea
+import dev.wakemesh.app.ui.diary.DiaryUi
 import dev.wakemesh.app.ui.pairing.Check
 import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingUi
@@ -133,6 +135,11 @@ private class FakeCore : ICore.Default(), CoreSource {
             override fun forgetDevice(sessionId: String, deviceId: String): String? {
                 calls += "forget:$sessionId:$deviceId"
                 return removal
+            }
+
+            override fun readDiary(sessionId: String): SharedMemory? {
+                calls += "diary:$sessionId"
+                return null
             }
 
             override fun replaceKey(sessionId: String): String? {
@@ -393,7 +400,7 @@ class CoreClientsTest {
 
     @Test
     fun `a confirmation is used only while the screen is visible`() {
-        val model = AccessViewModel(access)
+        val model = AccessViewModel(access) { null }
         val request = checkNotNull(model.request.await { it != null })
         model.onOutcome(request, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
         assertTrue(core.calls.none { it.startsWith("finish") })
@@ -412,7 +419,7 @@ class CoreClientsTest {
             AuthOutcome.Cancelled to AccessUi.Closed,
             AuthOutcome.Failed(AuthFailure.LOCKED_OUT) to AccessUi.Refused(AccessProblem.LOCKED_OUT),
         ).forEach { (outcome, expected) ->
-            val model = AccessViewModel(access)
+            val model = AccessViewModel(access) { null }
             model.onOutcome(checkNotNull(model.request.await { it != null }), outcome)
             assertEquals(expected, model.ui.value)
         }
@@ -604,7 +611,7 @@ class CoreClientsTest {
 
     @Test
     fun `the devices need a confirmation of their own`() {
-        val model = AccessViewModel(access)
+        val model = AccessViewModel(access) { null }
         val visible = scope.launch { model.openWhenConfirmed() }
         model.onOutcome(checkNotNull(model.request.await { it != null }), AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
         model.ui.await { it == AccessUi.Open }
@@ -618,8 +625,31 @@ class CoreClientsTest {
     }
 
     @Test
+    fun `the diary opens from the devices and disappears with the session`() {
+        val model = AccessViewModel(access) { null }
+        val visible = scope.launch { model.openWhenConfirmed() }
+        model.onOutcome(checkNotNull(model.request.await { it != null }), AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
+        model.ui.await { it == AccessUi.Open }
+
+        model.openDiary()
+        assertEquals(PrivateArea.DIARY, model.area.value)
+        model.diary.ui.await { it == DiaryUi.Unavailable }
+        assertTrue("diary:s1" in core.calls)
+        model.closeDiary()
+        assertEquals(PrivateArea.DEVICES, model.area.value)
+        assertEquals(DiaryUi.Loading, model.diary.ui.value)
+
+        model.openDiary()
+        model.diary.ui.await { it == DiaryUi.Unavailable }
+        model.hidden()
+        assertEquals(DiaryUi.Loading, model.diary.ui.value)
+        assertEquals(AccessUi.Closed, model.ui.value)
+        visible.cancel()
+    }
+
+    @Test
     fun `the alarms of a station are changed after a managing confirmation`() {
-        val model = AccessViewModel(access)
+        val model = AccessViewModel(access) { null }
         val visible = scope.launch { model.openWhenConfirmed() }
         val first = checkNotNull(model.request.await { it != null })
         model.onOutcome(first, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))
@@ -663,7 +693,7 @@ class CoreClientsTest {
     @Test
     fun `without a grant the private screen stays closed`() {
         core.sessionId = null
-        val model = AccessViewModel(access)
+        val model = AccessViewModel(access) { null }
         val request = checkNotNull(model.request.await { it != null })
         scope.launch { model.openWhenConfirmed() }
         model.onOutcome(request, AuthOutcome.Confirmed(AuthMethod.DEVICE_CREDENTIAL))

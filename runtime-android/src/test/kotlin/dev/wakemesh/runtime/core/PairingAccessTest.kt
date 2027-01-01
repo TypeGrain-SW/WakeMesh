@@ -68,6 +68,19 @@ class PairingAccessTest {
     }
 
     @Test
+    fun `only a live session that manages reads the diary`() = onDevice {
+        assertNull(PrivateUi(it).readDiary())
+        val ui = PrivateUi(it, manages = true)
+        assertEquals(it.diary.joinToString("\n"), ui.readDiary()?.decodeToString())
+        assertThrows<ForeignCallerException> { ui.client.readDiary(OWN_UID + 1, ui.sessionId) }
+        it.isDiaryBroken = true
+        assertNull(ui.readDiary(), "the core goes on")
+        it.isDiaryBroken = false
+        ui.client.hidden(OWN_UID)
+        assertNull(ui.readDiary())
+    }
+
+    @Test
     fun `the code of a station is recognised, other codes are not`() = onDevice {
         val ui = PrivateUi(it, manages = true)
         assertTrue(ui.pair(invite))

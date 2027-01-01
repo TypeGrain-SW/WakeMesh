@@ -3,6 +3,9 @@ package dev.wakemesh.runtime.core.ipc
 import android.os.Binder
 import android.os.IBinder
 import android.os.RemoteException
+import android.os.SharedMemory
+import android.system.ErrnoException
+import android.system.OsConstants
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.runtime.core.AlarmEdit
@@ -172,6 +175,19 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
 
     override fun pairCancel(sessionId: String?): Boolean = pair(sessionId, PairingCommand.Cancel)
 
+    /** It may be larger than a Binder transaction. */
+    override fun readDiary(sessionId: String?): SharedMemory? {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return null
+        val text = blocking(null) { client.readDiary(uid, sessionId) }
+        if (text == null || text.isEmpty()) return null
+        return try {
+            shared(text)
+        } catch (_: ErrnoException) {
+            null
+        }
+    }
+
     override fun removeDevice(sessionId: String?, deviceId: String?): String {
         val uid = Binder.getCallingUid()
         if (sessionId == null) return GroupResult.REFUSED.name
@@ -213,7 +229,17 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
     }
 }
 
-private fun <T : Any> blocking(failure: T, call: suspend () -> T): T = try {
+/** The receiver gets its own descriptor. The one of this process closes with the object. */
+private fun shared(bytes: ByteArray): SharedMemory {
+    val memory = SharedMemory.create("diary", bytes.size)
+    val buffer = memory.mapReadWrite()
+    buffer.put(bytes)
+    SharedMemory.unmap(buffer)
+    memory.setProtect(OsConstants.PROT_READ)
+    return memory
+}
+
+private fun <T> blocking(failure: T, call: suspend () -> T): T = try {
     runBlocking { withTimeoutOrNull(CALL_LIMIT_MS) { call() } } ?: failure
 } catch (_: StorageException) {
     failure

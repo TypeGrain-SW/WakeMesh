@@ -228,4 +228,13 @@
     <string name="away_rings_nowhere">В следующий раз этот будильник не прозвонит нигде: вы в отъезде</string>
     <string name="editor_home_only">Молчать, когда я в отъезде: %1$s</string>
     <string name="editor_home_only_all">Пока вы в отъезде, этот будильник не прозвонит нигде</string>
+    <string name="diary_title">Журнал</string>
+    <string name="diary_text">Устройство 7 дней помнит, когда будильники были поставлены, звонили и были остановлены. По журналу можно понять, почему звонок опоздал или не прозвучал</string>
+    <string name="diary_open">Показать журнал</string>
+    <string name="diary_content">Ниже всё, что будет сохранено. Имён, адресов и названий здесь нет, но по времени видно, когда звонят ваши будильники. Файл попадёт в «Загрузки» на этом устройстве и никуда не отправится. Там его могут открыть другие люди и приложения</string>
+    <string name="diary_save">Сохранить в «Загрузки»</string>
+    <string name="diary_saved">Сохранено в «Загрузках»: %1$s</string>
+    <string name="diary_not_saved">Не сохранено. Проверьте свободное место и повторите</string>
+    <string name="diary_unavailable">Журнал пуст или сейчас недоступен</string>
+    <string name="diary_back">Назад к устройствам</string>
 </resources>

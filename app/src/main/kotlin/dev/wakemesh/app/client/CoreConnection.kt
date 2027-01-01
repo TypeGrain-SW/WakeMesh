@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
+import android.system.ErrnoException
 import android.os.SystemClock
 import dev.wakemesh.runtime.core.CoreService
 import dev.wakemesh.runtime.core.ipc.ICore
@@ -102,6 +103,8 @@ internal suspend fun <T> CoroutineScope.ipc(failure: T, call: () -> T): T = asyn
     try {
         call()
     } catch (_: RemoteException) {
+        failure
+    } catch (_: ErrnoException) {
         failure
     } catch (_: SecurityException) {
         failure

@@ -225,4 +225,13 @@
     <string name="away_rings_nowhere">This alarm will not ring anywhere next time: you are away</string>
     <string name="editor_home_only">Silent while I am away: %1$s</string>
     <string name="editor_home_only_all">While you are away, this alarm will not ring anywhere</string>
+    <string name="diary_title">Diary</string>
+    <string name="diary_text">For 7 days this device remembers when its alarms were set, rang and were stopped. It helps to find out why an alarm was late or silent</string>
+    <string name="diary_open">Show the diary</string>
+    <string name="diary_content">Below is everything that will be saved. There are no names, addresses or labels, but the times show when your alarms ring. The file goes to Downloads on this device and is not sent anywhere. Other people and applications may open it there</string>
+    <string name="diary_save">Save to Downloads</string>
+    <string name="diary_saved">Saved in Downloads: %1$s</string>
+    <string name="diary_not_saved">Not saved. Check the free space and try again</string>
+    <string name="diary_unavailable">The diary is empty or cannot be read now</string>
+    <string name="diary_back">Back to devices</string>
 </resources>
