@@ -1,12 +1,24 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.FrameOpener
+import dev.wakemesh.channel.FrameRefusal
+import dev.wakemesh.channel.FrameSealer
+import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.SealResult
 import dev.wakemesh.channel.pairing.GroupOwner
+import dev.wakemesh.delivery.ack
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
+import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.protocol.AckReason
+import dev.wakemesh.protocol.AckResult
 import dev.wakemesh.protocol.DeviceRole
+import dev.wakemesh.protocol.EnvelopeHeader
+import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.storage.StorageException
@@ -278,6 +290,58 @@ class KeyChangeTest {
         it.replaceKey()
         it.phone.core.onFrame(it.station.state.self, byteArrayOf(1, 2, 3))
         it.phone.core.onFrame(DeviceId(THIRD), byteArrayOf(1, 2, 3))
+        assertEquals(1, it.phone.changes().size)
+    }
+
+    /** What the phone has sent to the station, as a station that does not know the change yet reads it. */
+    private fun DevicePair.asTheStationReads(frames: List<ByteArray>): List<OpenResult> {
+        val opener = FrameOpener(station.state.self.value, station.keys.hpke, WireCodec())
+        return frames.map { frame -> opener.open(frame, composition, station.clock.utcMs) }
+            .filter { it != OpenResult.Rejected(FrameRefusal.NOT_FOR_US) }
+    }
+
+    @Test
+    fun `a station that lags gets nothing but the change`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        it.replaceKey()
+        val frames = mutableListOf<ByteArray>()
+        it.onWay = { frame -> frames += frame; null }
+        it.connect()
+        it.saveForBoth("08:00")
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        val read = it.asTheStationReads(frames)
+        assertTrue(read.isNotEmpty())
+        // Everything else would be signed with a key that it does not know.
+        assertTrue(read.all { result -> (result as? OpenResult.Accepted)?.message?.payload is Payload.Membership }, read.toString())
+        assertTrue(it.phone.outbox.rows.isNotEmpty(), "the plan waits")
+
+        it.onWay = { frame -> frame }
+        it.checkHourly()
+        runCurrent()
+        assertEquals(2, it.station.state.alarms.size)
+    }
+
+    @Test
+    fun `a refusal of the change is not answered with the change`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        it.replaceKey()
+        val frames = mutableListOf<ByteArray>()
+        it.onWay = { frame -> frames += frame; null }
+        it.connect()
+        frames.clear()
+
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val now = it.station.clock.utcMs
+        val header = EnvelopeHeader(PAIR_GROUP, station, phone, "d0000000-0000-4000-8000-000000000001", 2, now, now + 60_000)
+        val refusal = Payload.Ack(ack(MessageId("d0000000-0000-4000-8000-000000000002"), AckResult.REJECTED, AckReason.FORBIDDEN))
+        val sealed = FrameSealer(station, it.station.keys.signer, WireCodec()).seal(header, refusal, it.composition) as SealResult.Sealed
+        it.phone.core.onFrame(it.station.state.self, sealed.frame)
+        runCurrent()
+        assertTrue(it.asTheStationReads(frames).isEmpty())
         assertEquals(1, it.phone.changes().size)
     }
 

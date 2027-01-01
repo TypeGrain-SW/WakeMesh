@@ -58,8 +58,8 @@ class CoreParts(
     val settings: PublicSettings = PublicSettings(),
     /** Throws a [StorageException] when they cannot be used. Asked again after every change of the group. */
     val nodeKeys: () -> NodeKeys = { throw StorageException("No keys") },
-    /** Only the owner of a group uses it. */
-    val signKeys: SignKeys = SignKeys.None,
+    /** Only the owner of a group uses it. Asked at the first use: opening the key store must not delay or stop an alarm. */
+    val signKeys: () -> SignKeys = { SignKeys.None },
     val transport: PeerTransport = PeerTransport.None,
     val linkKeeper: LinkKeeper = LinkKeeper {},
     val storageNotice: StorageNotice = StorageNotice {},

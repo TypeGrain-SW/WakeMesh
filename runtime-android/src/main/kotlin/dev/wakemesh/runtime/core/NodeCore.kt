@@ -315,7 +315,7 @@ class NodeCore(
         // The place of the old key is needed for the next one.
         check(runtime.stored.keyChanges.isEmpty()) { "a station has not confirmed the last key" }
         val keys = signingKeys(runtime, current)
-        val added = parts.signKeys.addSignKey(keys.signKey)
+        val added = parts.signKeys().addSignKey(keys.signKey)
         val next = ownerWith(keys, runtime).replaceSignKey(current, added.signKey)
         putInForce(runtime, next, current.nextTrust, keyChangesTo(next, current, runtime.stored))
         forgetSpareSignKey(runtime)
@@ -353,7 +353,7 @@ class NodeCore(
         try {
             val composition = stored.group.verified() ?: return
             val keys = signingKeys(runtime, composition)
-            if (keys.hasSpareSignKey) parts.signKeys.keepSignKey(keys.signKey)
+            if (keys.hasSpareSignKey) parts.signKeys().keepSignKey(keys.signKey)
         } catch (e: StorageException) {
             spareKeyStays(e)
         } catch (e: GeneralSecurityException) {

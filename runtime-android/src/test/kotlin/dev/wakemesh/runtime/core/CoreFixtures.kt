@@ -1,6 +1,5 @@
 package dev.wakemesh.runtime.core
 
-import com.google.protobuf.ByteString
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.delivery.MessageKey
@@ -27,7 +26,6 @@ import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.security.SequentialTokens
-import dev.wakemesh.runtime.security.SignKeys
 import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.FakeClock
 import dev.wakemesh.runtime.storage.LoadResult
@@ -177,11 +175,7 @@ class CoreDevice(
                 zone = { ZONE },
                 facts = { facts },
                 nodeKeys = { keys },
-                signKeys = object : SignKeys {
-                    override fun addSignKey(current: ByteString) = signKeys.addSignKey(current)
-
-                    override fun keepSignKey(current: ByteString) = signKeys.keepSignKey(current)
-                },
+                signKeys = { signKeys },
                 transport = object : PeerTransport {
                     override fun isConnected(peer: DeviceId) = transport.isConnected(peer)
 
