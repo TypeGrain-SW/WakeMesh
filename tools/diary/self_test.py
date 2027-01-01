@@ -96,7 +96,7 @@ class DiaryReportTest(unittest.TestCase):
         self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze))
         self.assertEqual([], self.missing(*night("B")[2:], snooze, *again))
         twice = line(9_500, f"snooze occ=a round=2 rev=1 resume={DUE + 900_000} by=B msg=t")
-        self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze, twice))
+        self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze, line(9_050, "silent occ=a round=0 rev=1"), twice))
         timed_out = [line(600_000, "closed occ=a round=0 rev=1 phase=TIMED_OUT"), line(600_050, "silent occ=a round=0 rev=1")]
         self.assertEqual([], self.missing(*night("B")[2:], *timed_out, line(601_000, snooze.split(" ", 3)[3])))
         suppressed = line(0, "closed occ=a round=0 rev=1 phase=SUPPRESSED")

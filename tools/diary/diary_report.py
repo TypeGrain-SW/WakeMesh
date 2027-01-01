@@ -159,17 +159,16 @@ def reaction(about: list[Entry], stop: Entry) -> int | None:
     taken = next((i for i, e in enumerate(about) if e.event == "stop" and e.data.get("msg") == stop.data.get("msg")), None)
     until = len(about) if taken is None else taken
     was_on = rings_at(about, stop)
-    # While the Stop was on its way a ring may still begin.
-    limit = stop.utc if taken is None else stop.utc + STOP_LIMIT_MS
-    rang_later = any(
-        e.event == "ring" and e.utc > limit and (e.number("rev") or 0) <= (stop.number("rev") or 0) for e in about[:until]
-    )
-    rang_meanwhile = any(e.event == "ring" and stop.utc < e.utc <= limit for e in about[:until])
-    if not was_on and not rang_later and not rang_meanwhile:
+    after = [
+        e.utc for e in about[:until] if e.event == "ring" and e.utc > stop.utc and (e.number("rev") or 0) <= (stop.number("rev") or 0)
+    ]
+    if not was_on and not after:
         return None
     if taken is not None:
         silent = next((e.utc for e in about[taken:] if e.event == "silent"), None)
-        return LOST if silent is None or rang_later else silent
+        # While the Stop was on its way a ring may still begin.
+        is_late = any(utc > stop.utc + STOP_LIMIT_MS for utc in after)
+        return LOST if silent is None or is_late else silent
     # Two people may press at the same time. A later press means that the first one had not worked.
     together = any(e.event == "stop" and abs(e.utc - stop.utc) <= STOP_LIMIT_MS for e in about)
     return None if together else LOST
