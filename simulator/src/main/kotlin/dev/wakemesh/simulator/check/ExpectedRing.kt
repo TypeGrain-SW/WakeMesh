@@ -27,6 +27,7 @@ class ExpectedRing(
     var round = 0
         private set
     private var resumeUtcMs = 0L
+    private var pressedOffsetSec = 0
     var stopped = false
 
     /** Silenced by a confirmed Away. */
@@ -99,19 +100,25 @@ class ExpectedRing(
     fun wasReachedInTime(now: Long) =
         reachedRound == round && reachedUtcMs - triggerUtcMs <= LATE_MS && now - reachedAt <= LATE_MS
 
-    val triggerUtcMs: Long get() = (if (round == 0) baseUtcMs else resumeUtcMs) + target.offsetSec * 1000L
+    val triggerUtcMs: Long get() = when {
+        round == 0 -> baseUtcMs + target.offsetSec * 1000L
+        // The device where Snooze was pressed rings on time, a later one by the difference, an earlier one with it.
+        target.offsetSec > pressedOffsetSec -> resumeUtcMs + (target.offsetSec - pressedOffsetSec) * 1000L
+        else -> resumeUtcMs
+    }
 
     val isPending: Boolean get() = !stopped && !suppressed && doneRound < round
 
     fun isStarted(utcMs: Long) = utcMs >= baseUtcMs || round > 0 || stopped || suppressed || doneRound >= 0
 
     /** Ignores a snooze that is not newer than the known one. */
-    fun postpone(newRound: Int, resume: Long, sample: TimeSample, now: Long) {
-        if (newRound < round || newRound == round && resume <= resumeUtcMs) return
+    fun postpone(newRound: Int, resume: Long, pressedOffset: Int, sample: TimeSample, now: Long) {
+        if (newRound < round || newRound == round && (resume < resumeUtcMs || resume == resumeUtcMs && pressedOffset <= pressedOffsetSec)) return
         snoozedAt = sample
         optional = false
         round = newRound
         resumeUtcMs = resume
+        pressedOffsetSec = pressedOffset
         since = now
         // The sound that is on now is the ring of a time that has already come.
         val isThatRing = sounding && triggerUtcMs <= sample.utcMs

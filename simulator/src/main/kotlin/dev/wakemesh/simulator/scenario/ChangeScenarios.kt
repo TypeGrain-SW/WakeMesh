@@ -76,6 +76,20 @@ object ChangeScenarios {
         },
     )
 
+    /** The chosen time holds on the device where Snooze was pressed, and nobody rings before it (issue 88). */
+    private val snoozeOnReserve = Scenario(
+        "snooze-on-reserve", "R3", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at(PLAN, SetAlarm(42, "07:00"))
+            at("${TODAY}T07:05:10", Snooze(O, TODAY, 600))
+            at("${TODAY}T07:05:20", ExpectTimers(O, TODAY, listOf("${TODAY}T07:15:10")), ExpectTimers(B, TODAY, listOf("${TODAY}T07:15:10")))
+            at("${TODAY}T07:16:00", Snooze(B, TODAY, 600))
+            at("${TODAY}T07:16:10", ExpectTimers(B, TODAY, listOf("${TODAY}T07:26:00")), ExpectTimers(O, TODAY, listOf("${TODAY}T07:31:00")))
+            at("${TODAY}T07:31:10", ExpectSound(O, true), Stop(O, TODAY))
+            at("${TODAY}T07:31:20", ExpectSound(B, false), ExpectPhase(P, TODAY, Phase.DISMISSED))
+        },
+    )
+
     private val movedAfterStop = Scenario(
         "moved-after-stop", "R1, R3", evening(), "${TODAY}T12:00:00",
         steps = steps {
@@ -107,5 +121,5 @@ object ChangeScenarios {
     )
 
     val all: List<Scenario> =
-        listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain, snoozeRepeated, movedAfterStop, hiddenMove)
+        listOf(justBeforeStart, afterStart, lateUnskip, plannedAgain, snoozeRepeated, snoozeOnReserve, movedAfterStop, hiddenMove)
 }

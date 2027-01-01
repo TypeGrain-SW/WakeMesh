@@ -91,6 +91,9 @@ message OccurrenceAction {
   uint32 round = 3;
   // Required for ALARM_SNOOZE, forbidden for ALARM_DISMISS.
   optional int64 resume_utc_ms = 4;
+  // Only for ALARM_SNOOZE: delay (AlarmTarget.offset_sec) of the device where Snooze was pressed, 0..7200.
+  // A target rings at resume_utc_ms + max(0, offset_sec - from_offset_sec). Missing: 0.
+  optional uint32 from_offset_sec = 5;
 }
 
 // Payload of ALARM_SKIP.

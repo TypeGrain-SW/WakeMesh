@@ -94,6 +94,7 @@ internal class PayloadValidator(private val supportedCapabilities: Set<String>) 
             ?: checkRange(outcome.round, if (snoozed) SNOOZE_ROUNDS else ROUNDS, "${prefix}round")
             ?: checkKnown<OutcomeState>(outcome.state, "${prefix}state")
             ?: checkResume(outcome.hasResumeUtcMs(), outcome.resumeUtcMs, snoozed, "${prefix}resume_utc_ms")
+            ?: checkFromOffset(outcome.hasFromOffsetSec(), outcome.fromOffsetSec, snoozed, "${prefix}from_offset_sec")
     }
 
     private fun alarmDelete(delete: AlarmDelete, prefix: String): WireError? =
@@ -122,12 +123,19 @@ internal class PayloadValidator(private val supportedCapabilities: Set<String>) 
             ?: checkPositive(action.planRevision, "plan_revision")
             ?: checkRange(action.round, rounds, "round")
             ?: checkResume(action.hasResumeUtcMs(), action.resumeUtcMs, resumeRequired, "resume_utc_ms")
+            ?: checkFromOffset(action.hasFromOffsetSec(), action.fromOffsetSec, resumeRequired, "from_offset_sec")
 
     private fun checkResume(present: Boolean, value: Long, required: Boolean, field: String): WireError? = when {
         present && !required -> invalid(field, "is allowed only for a snooze")
         !present && required -> invalid(field, "is missing")
         present -> checkUtcMs(value, field)
         else -> null
+    }
+
+    private fun checkFromOffset(present: Boolean, value: Int, allowed: Boolean, field: String): WireError? = when {
+        !present -> null
+        !allowed -> invalid(field, "is allowed only for a snooze")
+        else -> checkRange(value, 0..Wm1.MAX_OFFSET_SEC, field)
     }
 
     private fun alarmSkip(skip: AlarmSkip): WireError? =

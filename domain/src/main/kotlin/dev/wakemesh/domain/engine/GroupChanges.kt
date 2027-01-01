@@ -79,7 +79,7 @@ private fun Reduction.takeOver(occurrence: Occurrence) {
         offsetSec = offsetSec,
         presenceRule = PresenceRule.ALWAYS,
         soundProfile = own?.soundProfile ?: AlarmTarget.DEFAULT_SOUND,
-        triggerUtcMs = (occurrence.snooze?.resumeUtcMs ?: occurrence.baseUtcMs) + offsetSec * 1000L,
+        triggerUtcMs = occurrence.snooze?.ringUtcMs(offsetSec) ?: (occurrence.baseUtcMs + offsetSec * 1000L),
         armState = ArmState.IDLE,
     )
     val released = release(occurrence)

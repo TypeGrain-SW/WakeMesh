@@ -86,6 +86,8 @@ sealed interface Input {
         val planRevision: Long,
         val round: Int,
         val resumeUtcMs: Long,
+        /** See [SnoozeVector.fromOffsetSec]. */
+        val fromOffsetSec: Int = 0,
     ) : Input
 
     /** ALARM_ARMED receipt of another target. */
