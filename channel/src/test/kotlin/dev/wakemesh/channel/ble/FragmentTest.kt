@@ -162,6 +162,30 @@ class FragmentTest {
     }
 
     @Test
+    fun `an ordinary frame survives a long urgent one`() {
+        val sender = FragmentSender(20)
+        val plan = frame(80)
+        val stop = frame(800)
+        sender.offer(plan, isUrgent = false)
+        val first = checkNotNull(sender.next())
+        sender.offer(stop, isUrgent = true)
+        val frames = (listOf(first) + generateSequence(sender::next)).mapNotNull {
+            now += 200
+            assembler.accept(it)
+        }
+        assertEquals(listOf(stop, plan).map { it.toList() }, frames.map { it.toList() })
+    }
+
+    @Test
+    fun `broken parts do not prolong the wait`() {
+        assembler.accept(part(1, 0, 2, 16, 8))
+        now += 9_999
+        assembler.accept(part(2, 1, 2, 16, 8))
+        now += 1
+        assertNull(assembler.accept(part(1, 1, 2, 16, 8)))
+    }
+
+    @Test
     fun `a third frame takes the place of the one that waits longest`() {
         assertNull(assembler.accept(part(1, 0, 3, 24, 8)))
         assertNull(assembler.accept(part(2, 0, 2, 16, 8)))
