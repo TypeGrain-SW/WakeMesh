@@ -97,6 +97,18 @@ class SimDelivery(private val node: SimNode) : DeliveryNode {
         }
     }
 
+    override fun hasMailbox(peer: DeviceId): Boolean = world.relay.isOn && Station.of(peer) != null
+
+    override fun post(message: QueuedMessage, bytes: ByteArray) {
+        val peer = Station.of(message.key.recipient) ?: return
+        val kind = message.payload.kind
+        world.observer.frameSent(node, message.payload, bytes)
+        // The relay gets the time that is left, not a time of the sender's clock.
+        val expires = world.loop.now + message.expiresUtcMs - node.clock.utcMs
+        world.relay.post(Frame(node.station, peer, kind, message.corr, bytes), expires)
+        trace("POST", "mailbox", message.corr) { listOf("kind" to kind, "to" to peer, "bytes" to bytes.size) }
+    }
+
     override fun later(delayMs: Long, work: suspend () -> Unit) = node.later(delayMs) { run { work() } }
 
     /** Devices and alarms appear under their short names. */

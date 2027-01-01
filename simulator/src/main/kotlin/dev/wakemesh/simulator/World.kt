@@ -15,6 +15,7 @@ import dev.wakemesh.simulator.core.SimRandom
 import dev.wakemesh.simulator.core.VirtualClock
 import dev.wakemesh.simulator.net.LinkProfile
 import dev.wakemesh.simulator.net.Network
+import dev.wakemesh.simulator.net.Relay
 import dev.wakemesh.simulator.net.Station
 import dev.wakemesh.simulator.node.SimNode
 import dev.wakemesh.simulator.trace.Trace
@@ -49,6 +50,25 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
         },
     ).also { it.profile = settings.profile }
 
+    val relay = Relay(
+        loop,
+        isRunning = { node(it).running },
+        deliver = { node(it.to).delivery.receive(it) },
+        onLoss = { station -> node(station).run { guarded { delivery.run { onMailboxLoss() } } } },
+    )
+
+    /** The owner turns the cloud on for all nodes. */
+    fun turnCloudOn() {
+        relay.turnOn()
+        nodes.values.forEach(::useMailboxes)
+    }
+
+    /** A little later: a connection in the home may come up first. */
+    fun useMailboxes(node: SimNode) {
+        if (relay.isOn && node.running) node.later(MAILBOX_PAUSE_MS) { node.delivery.run { onMailboxes() } }
+        relay.refresh()
+    }
+
     private val aliases = HashMap<AlarmId, String>()
 
     val nodes: Map<Station, SimNode> = Station.entries.associateWith { station ->
@@ -71,7 +91,11 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
     /** The security layer hands a verified composition to one node. */
     fun updateHousehold(station: Station, household: Household) {
         val node = node(station)
-        node.guarded { node.apply(Input.UpdateHousehold(household), "security", "household") }
+        node.guarded {
+            node.apply(Input.UpdateHousehold(household), "security", "household")
+            relay.onMembers(station)
+            if (relay.isOn) node.delivery.run { onMailboxes() }
+        }
     }
 
     fun alias(id: AlarmId): String = aliases.getOrPut(id) { "alarm-${id.value.takeLast(4).trimStart('0')}" }
@@ -79,6 +103,7 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
     fun alias(id: OccurrenceId): String = "${alias(id.alarmId)}/${id.date}"
 
     companion object {
+        private const val MAILBOX_PAUSE_MS = 2_000L
         const val GROUP_ID = "10000000-0000-4000-8000-000000000001"
         val HOUSEHOLD = Household(Station.P.id, membershipEpoch = 1, members = Station.entries.map { it.id }.toSet())
 

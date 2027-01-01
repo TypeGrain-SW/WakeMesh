@@ -11,6 +11,18 @@ object DeliveryPolicy {
     private const val MINUTE_MS = 60_000L
     const val STATUS_TTL_MS = 5 * MINUTE_MS
     const val SCHEDULE_TTL_MS = 24 * 60 * MINUTE_MS
+
+    /**
+     * For what describes the present state: an older one never replaces a newer one. The recipient of a mailbox may
+     * sleep for hours, and every message that ends there costs a comparison of everything.
+     */
+    const val MAILBOX_TTL_MS = SCHEDULE_TTL_MS
+
+    /** The mailbox repeats nothing. Only after an answer that asks for it the message goes there again. */
+    const val MAILBOX_RETRY_MS = MINUTE_MS
+
+    /** Between two comparisons because of a loss: an answer that does not fit into the mailbox is lost again. */
+    const val MAILBOX_LOSS_PAUSE_MS = 10 * MINUTE_MS
     private const val ACTION_WINDOW_MS = 2 * 60 * MINUTE_MS
 
     /** Without an answer for this long the user sees a partial delivery. */

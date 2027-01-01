@@ -26,7 +26,7 @@ import dev.wakemesh.protocol.v1.Envelope
 /**
  * Outbox and inbound checks of one node. Delivery is at least once until the deadline: an entry
  * leaves the Outbox on a final answer only, FAILED is retried. While there is no link the entries
- * wait, and a new link sends them at once.
+ * wait, and a new link sends them at once. With a mailbox they go there instead, each only once.
  */
 class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     val sync = SyncService(node, this, snapshotPageRecords)
@@ -39,6 +39,16 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
 
     /** Bytes of the last attempt: a retry in the same epoch is the same frame. */
     private val encoded = HashMap<MessageKey, Pair<Long, ByteArray>>()
+
+    /** What is in the mailbox of the recipient, with the epoch of the frame. */
+    private val posted = HashMap<MessageKey, Long>()
+
+    /** Sent over the connection that is there now. */
+    private val sentDirectly = HashSet<MessageKey>()
+
+    /** Monotonic time. */
+    private var lossPauseUntil = 0L
+    private var isLossWaiting = false
 
     /** Peers whose clock is ahead of ours, to report the change and not every message. */
     private val ahead = HashSet<DeviceId>()
@@ -53,6 +63,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     fun reset() {
         loops.clear()
         encoded.clear()
+        posted.clear()
+        sentDirectly.clear()
+        lossPauseUntil = 0L
+        isLossWaiting = false
         ahead.clear()
         statusRepeats.clear()
         presenceRepeats.clear()
@@ -70,6 +84,62 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         sync.request(peer, "link-up")
     }
 
+    /**
+     * The mailboxes can be used from now on: after the start of the process, because the owner has turned the cloud on,
+     * or after a change of the composition, when the node has dropped the frames that the relay did not have yet. Not
+     * for every new connection to the relay.
+     */
+    suspend fun onMailboxes() = mailboxPeers().forEach { peer ->
+        postAll(peer)
+        sync.request(peer, "mailbox")
+    }
+
+    /**
+     * Messages for this node were lost in its mailbox. Everybody is asked, because nobody knows who sent them. At most
+     * once in [DeliveryPolicy.MAILBOX_LOSS_PAUSE_MS]: a later loss waits for the end of the pause, only in memory.
+     */
+    suspend fun onMailboxLoss() {
+        val wait = lossPauseUntil - node.monotonicMs
+        if (wait > 0) {
+            if (!isLossWaiting) node.later(wait) {
+                isLossWaiting = false
+                onMailboxLoss()
+            }
+            isLossWaiting = true
+            return
+        }
+        lossPauseUntil = node.monotonicMs + DeliveryPolicy.MAILBOX_LOSS_PAUSE_MS
+        val peers = node.state.household.members.filter { it != node.state.self && hasMailbox(it) }
+        peers.sortedBy { it.value }.forEach { sync.request(it, "mailbox-loss", isLost = true) }
+    }
+
+    private fun mailboxPeers() = node.state.household.members
+        .filter { it != node.state.self && !node.isConnected(it) && hasMailbox(it) }.sortedBy { it.value }
+
+    /** Also what is there already: [peer] may have lost it. */
+    private suspend fun postAll(peer: DeviceId) = postAgain(node.queue.all().filter { it.key.recipient == peer })
+
+    /**
+     * The mailbox of [peer] may have lost them. Only what a comparison does not send anyway: two requests that wait for
+     * their answers would call each other for ever.
+     */
+    internal suspend fun postCommands(peer: DeviceId) =
+        postAgain(node.queue.all().filter { it.key.recipient == peer && needsResync(it.payload.kind) })
+
+    private suspend fun postAgain(waiting: List<QueuedMessage>) {
+        posted -= waiting.map { it.key }.toSet()
+        waiting.sortedBy { if (DeliveryPolicy.isAction(it.payload.kind)) 0 else 1 }.forEach { start(it.key) }
+    }
+
+    /** A removed station has no access any more. */
+    private fun hasMailbox(peer: DeviceId) = peer in node.state.household.members && node.hasMailbox(peer)
+
+    internal fun isReachable(peer: DeviceId) = node.isConnected(peer) || hasMailbox(peer)
+
+    /** Of a message that tells the present state. */
+    internal fun lifetimeMs(peer: DeviceId) =
+        if (!node.isConnected(peer) && hasMailbox(peer)) DeliveryPolicy.MAILBOX_TTL_MS else DeliveryPolicy.STATUS_TTL_MS
+
     /** Forgets what nobody can use any more. For the time without connections: otherwise every attempt looks itself. */
     suspend fun sweep() {
         val members = node.state.household.members
@@ -81,10 +151,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         useless.filter { it.payload.kind == Kind.PRESENCE_UPDATE }.map { it.key.recipient }.distinct().forEach { sync.sendPresence(it, "expired") }
     }
 
-    /** Replaces a status that [peer] has not confirmed yet. Without a connection nothing is sent: the next one needs a new status. */
+    /** Replaces a status that [peer] has not confirmed yet. Without a way to the peer nothing is sent: the next connection needs a new status. */
     suspend fun sendStatus(peer: DeviceId, status: DeviceStatus) {
         dropFor(peer, Kind.DEVICE_STATUS)
-        if (node.isConnected(peer)) enqueueStatus(peer, Payload.DeviceStatus(status), "status")
+        if (isReachable(peer)) enqueueStatus(peer, Payload.DeviceStatus(status), "status")
     }
 
     /** Stores the message for every recipient in one transaction, then sends. */
@@ -104,7 +174,9 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
 
     private suspend fun enqueue(id: MessageId, recipients: Set<DeviceId>, payload: Payload, expiresUtcMs: Long, corr: String) {
         val entries = recipients.sortedBy { it.value }.map {
-            QueuedMessage(MessageKey(id, it), payload, node.utcMs, expiresUtcMs, corr)
+            val isState = !DeliveryPolicy.isAction(payload.kind) && !DeliveryPolicy.isSchedule(payload.kind)
+            val expires = if (isState) maxOf(expiresUtcMs, node.utcMs + lifetimeMs(it)) else expiresUtcMs
+            QueuedMessage(MessageKey(id, it), payload, node.utcMs, expires, corr)
         }
         if (payload is Payload.AlarmArmed) recipients.forEach { dropReceipts(it, payload.message.occurrenceId, except = id) }
         node.queue.put(entries)
@@ -113,7 +185,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
 
     internal suspend fun enqueueStatus(peer: DeviceId, payload: Payload, corr: String): MessageId {
         val id = node.newId()
-        enqueue(id, setOf(peer), payload, node.utcMs + DeliveryPolicy.STATUS_TTL_MS, corr)
+        enqueue(id, setOf(peer), payload, node.utcMs + lifetimeMs(peer), corr)
         return id
     }
 
@@ -133,19 +205,49 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
             if (entry.payload.kind == Kind.PRESENCE_UPDATE) sync.sendPresence(key.recipient, "expired")
             return
         }
+        val isConnected = node.isConnected(key.recipient)
+        // The peer may have taken the copy from its mailbox and answered over the connection that broke.
+        if (!isConnected && sentDirectly.remove(key)) posted.remove(key)
+        // An action takes both ways at once: a connection may be dead without knowing it (RFC section 9).
+        if (hasMailbox(key.recipient) && (!isConnected || DeliveryPolicy.isAction(entry.payload.kind))) post(entry, loop, number)
         // Without a link the entry waits for the next one.
-        if (!node.isConnected(key.recipient)) return
+        if (!isConnected) return
+        sentDirectly += key
         transmit(entry, number)
         node.later(DeliveryPolicy.retryDelayMs(number, node::jitter)) { attempt(key, loop, number + 1) }
     }
 
-    /** The epoch is current at every attempt: a member keeps its messages after a change of the group. */
-    private fun transmit(message: QueuedMessage, number: Int) {
+    private fun post(entry: QueuedMessage, loop: Int, number: Int) {
         val epoch = node.state.household.membershipEpoch
-        val known = encoded[message.key]?.takeIf { it.first == epoch }?.second
-        val bytes = known ?: node.encode(message, epoch) ?: return
-        if (known == null && message.key in loops) encoded[message.key] = epoch to bytes
-        node.send(message, bytes, number)
+        if (posted[entry.key] != epoch) {
+            bytesOf(entry)?.let {
+                posted[entry.key] = epoch
+                node.post(entry, it)
+            }
+        }
+        // The connection has its own repetitions. They also look at the deadline.
+        if (node.isConnected(entry.key.recipient)) return
+        val pause = if (posted[entry.key] == epoch) entry.expiresUtcMs - node.utcMs else DeliveryPolicy.MAILBOX_RETRY_MS
+        node.later(pause) { attempt(entry.key, loop, number + 1) }
+    }
+
+    /** The answer of the peer asks for the same message once more. A connection repeats it anyway. */
+    private fun postAgainLater(key: MessageKey) {
+        if (key !in posted) return
+        node.later(DeliveryPolicy.MAILBOX_RETRY_MS) { if (posted.remove(key) != null && !node.isConnected(key.recipient)) start(key) }
+    }
+
+    private fun transmit(message: QueuedMessage, number: Int) {
+        bytesOf(message)?.let { node.send(message, it, number) }
+    }
+
+    /** The epoch is current at every attempt: a member keeps its messages after a change of the group. */
+    private fun bytesOf(message: QueuedMessage): ByteArray? {
+        val epoch = node.state.household.membershipEpoch
+        encoded[message.key]?.takeIf { it.first == epoch }?.let { return it.second }
+        val bytes = node.encode(message, epoch) ?: return null
+        if (message.key in loops) encoded[message.key] = epoch to bytes
+        return bytes
     }
 
     /**
@@ -243,11 +345,11 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val entry = node.queue.find(key) ?: return
         val result = ack.originalResult()
         val kind = entry.payload.kind
-        if (result == ResultCode.FAILED) return
+        if (result == ResultCode.FAILED) return postAgainLater(key)
         // The compositions are being brought together. The next attempt has the epoch in force by then (ADR-004).
-        if (ack.reason == AckReason.WRONG_EPOCH.name) return
+        if (ack.reason == AckReason.WRONG_EPOCH.name) return postAgainLater(key)
         // By our clock the action is still valid, so the clock of the peer is wrong: it may be corrected.
-        if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return
+        if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return postAgainLater(key)
         if (DeliveryPolicy.isAction(kind)) node.apply(listOf(Input.PeerAck(origin, key.messageId, result)), "ack", corr)
         if (result == ResultCode.REJECTED) giveUp(entry) else drop(key)
         if (kind == Kind.SNAPSHOT && result != ResultCode.REJECTED) plans.onPageConfirmed(origin.senderId, key.messageId)
@@ -290,9 +392,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         reply(to, Payload.Ack(ack(id, result, reason)), id.value)
 
     private fun reply(to: DeviceId, payload: Payload, corr: String) {
-        if (!node.isConnected(to)) return
+        if (!isReachable(to)) return
         val now = node.utcMs
-        transmit(QueuedMessage(MessageKey(node.newId(), to), payload, now, now + DeliveryPolicy.STATUS_TTL_MS, corr), number = 0)
+        val message = QueuedMessage(MessageKey(node.newId(), to), payload, now, now + lifetimeMs(to), corr)
+        if (node.isConnected(to)) transmit(message, number = 0) else bytesOf(message)?.let { node.post(message, it) }
     }
 
     /** The recipient has not accepted [entry] and will not get it again. */
@@ -304,6 +407,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     private suspend fun drop(key: MessageKey) {
         loops.remove(key)
         encoded.remove(key)
+        posted.remove(key)
+        sentDirectly.remove(key)
         node.queue.remove(key)
     }
 

@@ -76,8 +76,18 @@ interface DeliveryNode {
     /** [peer] has refused the last status because of its time. Sends the present one if there is still a connection. */
     suspend fun repeatStatus(peer: DeviceId) = Unit
 
-    /** Whether there is a connection now. A message for any other peer waits. */
+    /** Whether there is a connection now. A message for any other peer waits, or goes to its mailbox. */
     fun isConnected(peer: DeviceId): Boolean
+
+    /** Whether [post] works for [peer]: the owner has turned the cloud on. Says nothing about the present network. */
+    fun hasMailbox(peer: DeviceId): Boolean = false
+
+    /**
+     * Gives the message to the mailbox of its recipient, which keeps the order (ADR-009). Neither waits nor throws.
+     * The node holds the [bytes] until the mailbox has them or the deadline passes. What is lost later, for example
+     * in a full mailbox, the recipient learns: then it asks for a comparison.
+     */
+    fun post(message: QueuedMessage, bytes: ByteArray) = Unit
 
     /**
      * Bytes for the wire, valid as long as the composition of the group has this [epoch]. Null when the message

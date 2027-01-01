@@ -36,6 +36,10 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
 
     /** Rarer presence rules, apart from the other choices of the night. */
     private val rules = SimRandom(seed).fork("rules")
+
+    /** Half of the nights have the relay, and some of them end without the home network. */
+    private val cloud = SimRandom(seed).fork("cloud")
+    private val hasCloud = cloud.chance(50)
     private val trace = Trace(traced)
     private val world = World(settings(), seed, trace, engine)
     private val checker = InvariantChecker(world)
@@ -53,6 +57,7 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         trace.header("scenario" to NAME, "seed" to seed)
         world.observer = checker
         world.start()
+        if (hasCloud) world.turnCloudOn()
         world.loop.runTo(at("${EVENING}T22:00:00"))
         if (random.chance(5)) jumpClock(world.node(Station.P))
         alarms.forEach { edit(it, time = if (it == 1) "07:00" else "07:0${random.nextInt(0, 5)}") }
@@ -60,11 +65,13 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         repeat(random.nextInt(0, 4)) {
             world.loop.runTo(random.nextLong(world.loop.now, at("${TODAY}T06:50:00")))
             night()
+            if (hasCloud) cloudFault()
         }
         world.loop.runTo(maxOf(world.loop.now, at("${TODAY}T06:58:00")))
         repeat(random.nextInt(4, 18)) {
             world.loop.runTo(world.loop.now + random.nextLong(4 * MINUTE_MS))
             morning()
+            if (hasCloud) cloudFault()
         }
         repair()
         world.loop.runTo(maxOf(world.loop.now + 20 * MINUTE_MS, at("${TODAY}T10:00:00")))
@@ -202,11 +209,21 @@ class Reliability(private val seed: Long, engine: Engine = WakeEngine(), traced:
         world.node(station).setClock(world.loop.now + random.nextLong(-1_000, 1_001))
     }
 
+    private fun cloudFault() {
+        val station = Station.entries.random(cloud)
+        if (cloud.chance(30)) world.relay.setOffline(station, !world.relay.isOffline(station))
+    }
+
     private fun repair() {
         world.network.profile = LinkProfile(minDelayMs = 5, maxDelayMs = 100)
         world.nodes.values.forEach { it.crashPlan = null }
         jumps.keys.toList().sorted().forEach(::correct)
         for (a in Station.entries) for (b in Station.entries.filter { it > a }) world.network.setBlocked(a, b, false)
+        Station.entries.forEach { world.relay.setOffline(it, false) }
+        if (hasCloud && cloud.chance(40)) {
+            val away = Station.entries.random(cloud)
+            (Station.entries - away).forEach { world.network.setBlocked(away, it, true) }
+        }
         world.network.drop(Kind.ALARM_UPSERT, Station.P, Station.B, 0)
         world.network.drop(Kind.ALARM_UPSERT, Station.P, Station.O, 0)
         world.nodes.values.forEach { it.powerOn() }
