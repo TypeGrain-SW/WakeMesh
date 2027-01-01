@@ -22,6 +22,8 @@ export interface Env {
   GROUPS: DurableObjectNamespace<GroupRelay>;
   /** Without it nobody can create a group. */
   ENROLL_KEY?: string;
+  /** Where groups live. It is part of their address: after a change the earlier groups are not found. */
+  JURISDICTION?: DurableObjectJurisdiction;
 }
 
 /** Codes of a closed stream. The device must not read any of them as its removal from the group, see ADR-008. */

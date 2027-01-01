@@ -12,6 +12,7 @@ export default {
   async fetch(request, env): Promise<Response> {
     const route = request.headers.get("WakeMesh-Route");
     if (!isUuid(route)) return new ApiError(400, "BAD_ROUTE").toResponse();
-    return env.GROUPS.getByName(route).fetch(request);
+    const groups = env.JURISDICTION ? env.GROUPS.jurisdiction(env.JURISDICTION) : env.GROUPS;
+    return groups.getByName(route).fetch(request);
   },
 } satisfies ExportedHandler<Env>;

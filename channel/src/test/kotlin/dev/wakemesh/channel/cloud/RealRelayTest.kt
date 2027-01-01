@@ -25,7 +25,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 
-/** The app against the code of `cloud/worker`. `cloud/worker/test/with-relay.mjs` starts it on this computer. */
+/**
+ * The app against the code of `cloud/worker`. `cloud/worker/test/with-relay.mjs` starts it on this computer. For a
+ * deployed relay its key comes in `WAKEMESH_ENROLL_KEY`.
+ */
 @EnabledIfEnvironmentVariable(named = "WAKEMESH_RELAY_URL", matches = ".+")
 class RealRelayTest {
     private val route = UUID.randomUUID().toString()
@@ -36,7 +39,8 @@ class RealRelayTest {
         CloudRoster(route, GROUP, epoch, phone.id, members.associate { it.id to it.signKey })
 
     private fun enroll() = client(phone).apply {
-        repeat(2) { createGroup("test-enroll-key", roster(1, phone, bedroom, office).sign(phone.signer)) }
+        val key = System.getenv("WAKEMESH_ENROLL_KEY") ?: "test-enroll-key"
+        repeat(2) { createGroup(key, roster(1, phone, bedroom, office).sign(phone.signer)) }
     }
 
     private fun CloudRelay.send(frame: ByteArray, ttlSeconds: Long = 60) = send(frame, UUID.randomUUID().toString(), ttlSeconds)
