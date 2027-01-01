@@ -63,6 +63,33 @@ class PeerReadinessTest {
     }
 
     @Test
+    fun `an unreadable disk leaves the risk open and is read again`() = runTest {
+        val other = DeviceId("b0000000-0000-4000-8000-000000000002")
+        val members = setOf(station, other)
+        store.rows += listOf(station.value, other.value)
+        store.isBroken = true
+        val started = PeerReadiness(store, saved = null) {}
+        assertEquals(setOf(station.value, other.value), started.unclear(members))
+        started.onStatus(station, DeviceStatus.newBuilder().setSeq(1).setReadiness(Readiness.READY.name).build())
+        assertEquals(setOf(other.value), started.unclear(members))
+
+        store.isBroken = false
+        started.retain(members)
+        assertEquals(setOf(other.value), store.rows)
+        assertEquals(setOf(other.value), started.notReady(members))
+        assertEquals(emptySet<String>(), started.unclear(members))
+    }
+
+    @Test
+    fun `a device that has left is forgotten also when its row is read late`() = runTest {
+        store.rows += station.value
+        val started = PeerReadiness(store, saved = null) {}
+        started.retain(emptySet())
+        assertEquals(emptySet<String>(), store.rows)
+        assertEquals(emptySet<String>(), started.notReady(setOf(station)))
+    }
+
+    @Test
     fun `an expired status is unclear until a later one comes`() = runTest {
         readiness.onExpired(station)
         assertEquals(setOf(station.value), readiness.unclear(setOf(station)))

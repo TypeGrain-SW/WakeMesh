@@ -536,12 +536,12 @@ class NodeCore(
         emptyList()
     }
 
-    /** Without it the receipts of these devices look valid until they connect. */
-    private suspend fun storedNotReady(): Set<String> = try {
+    /** Null if it is unreadable: the periodic check reads it again. */
+    private suspend fun storedNotReady(): Set<String>? = try {
         main.notReady.load()
     } catch (_: StorageException) {
         parts.log("The readiness of the devices is unreadable")
-        emptySet()
+        null
     }
 
     private suspend fun openProjection(mode: StorageMode): NodeRuntime {

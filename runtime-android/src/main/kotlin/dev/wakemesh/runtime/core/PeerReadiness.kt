@@ -11,14 +11,22 @@ import dev.wakemesh.runtime.storage.StorageException
  * later or when "Do not disturb" mutes it, so the peer tells that itself. Every connection brings it again, and only
  * the bad news is also in [store]: until the next connection nothing else would take back the receipts.
  *
- * @param saved what [store] had at the start
+ * @param saved what [store] had at the start, null if it could not be read
  */
-internal class PeerReadiness(private val store: NotReadyStore, saved: Set<String>, private val log: (String) -> Unit) {
+internal class PeerReadiness(private val store: NotReadyStore, saved: Set<String>?, private val log: (String) -> Unit) {
     private class Known(val seq: Long, val isReady: Boolean?, val isOfThisLink: Boolean)
 
-    private val known = saved.associateTo(HashMap()) { DeviceId(it) to Known(seq = 0, isReady = false, isOfThisLink = false) }
-    private val onDisk = saved.toMutableSet()
+    private val known = HashMap<DeviceId, Known>()
     private val unclear = HashSet<DeviceId>()
+
+    /** Null until the disk could be read: nobody knows then which rows are out of date. */
+    private var onDisk: MutableSet<String>? = saved?.let(::withSaved)
+
+    /** What a device has told meanwhile is newer than its row. */
+    private fun withSaved(rows: Set<String>): MutableSet<String> {
+        rows.forEach { known.putIfAbsent(DeviceId(it), Known(seq = 0, isReady = false, isOfThisLink = false)) }
+        return rows.toMutableSet()
+    }
 
     /** The peer may have started again with a smaller number. What it has told stays true until it tells something else. */
     fun onLinkUp(peer: DeviceId) {
@@ -45,22 +53,31 @@ internal class PeerReadiness(private val store: NotReadyStore, saved: Set<String
 
     /** Forgets everybody else and repeats what the disk has refused. */
     suspend fun retain(members: Set<DeviceId>) {
+        rows()
         known.keys.retainAll(members)
         unclear.retainAll(members)
         save()
     }
 
+    private suspend fun rows(): MutableSet<String>? = onDisk ?: try {
+        withSaved(store.load()).also { onDisk = it }
+    } catch (_: StorageException) {
+        log("The readiness of the devices is still unreadable")
+        null
+    }
+
     /** A full disk must not hold up the messages of the peer: the next check tries again. */
     private suspend fun save() {
+        val rows = rows() ?: return
         val wanted = known.filterValues { it.isReady == false }.keys.map { it.value }.toSet()
         try {
-            (wanted - onDisk).forEach {
+            (wanted - rows).forEach {
                 store.add(it)
-                onDisk += it
+                rows += it
             }
-            (onDisk - wanted).forEach {
+            (rows - wanted).forEach {
                 store.remove(it)
-                onDisk -= it
+                rows -= it
             }
         } catch (_: StorageException) {
             log("The readiness of a device was not saved")
@@ -70,5 +87,7 @@ internal class PeerReadiness(private val store: NotReadyStore, saved: Set<String
     fun notReady(members: Set<DeviceId>): Set<String> =
         known.filter { (peer, last) -> peer in members && last.isReady == false }.map { it.key.value }.toSet()
 
-    fun unclear(members: Set<DeviceId>): Set<String> = unclear.filter { it in members }.map { it.value }.toSet()
+    /** While the disk is unreadable, also everybody who has not told anything since the start. */
+    fun unclear(members: Set<DeviceId>): Set<String> =
+        members.filter { it in unclear || onDisk == null && it !in known }.map { it.value }.toSet()
 }

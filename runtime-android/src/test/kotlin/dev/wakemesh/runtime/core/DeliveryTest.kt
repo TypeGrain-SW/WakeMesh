@@ -625,6 +625,35 @@ class DeliveryTest {
     }
 
     @Test
+    fun `the periodic check repeats what the disk has refused about a station`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        // Right after a boot the check does less.
+        it.advanceBothTo("2027-01-04T06:30")
+        val station = it.station.state.self.value
+        it.phone.notReady.isBroken = true
+        it.station.facts = PlatformFacts(audible = false)
+        it.station.core.refreshIfOpen()
+        runCurrent()
+        assertTrue(it.phone.notReady.rows.isEmpty())
+        it.loseLink()
+
+        it.phone.notReady.isBroken = false
+        it.phone.core.reconcilePeriodically()
+        assertEquals(setOf(station), it.phone.notReady.rows)
+
+        // The rows cannot be read at the start, so the receipt alone proves nothing until the next check.
+        it.phone.notReady.isBroken = true
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        assertEquals(AlarmRisk.UNKNOWN, it.managing(it.phone).onStation().risk)
+        it.phone.notReady.isBroken = false
+        it.phone.core.reconcilePeriodically()
+        assertEquals(AlarmRisk.MAY_NOT_RING, it.managing(it.phone).onStation().risk)
+    }
+
+    @Test
     fun `a status with a wrong time leaves the risk open and comes again when the clock is right`() = onPair {
         it.start()
         it.connect()
@@ -637,6 +666,12 @@ class DeliveryTest {
         it.station.core.refreshIfOpen()
         runCurrent()
         assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.UNKNOWN), ui.onStation())
+        // Two more refusals within the same pause.
+        listOf(true, false).forEach { audible ->
+            it.station.facts = PlatformFacts(audible = audible)
+            it.station.core.refreshIfOpen()
+            runCurrent()
+        }
 
         var statuses = 0
         it.onWay = { frame -> frame.also { _ -> statuses++ } }
