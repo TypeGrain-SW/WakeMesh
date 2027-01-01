@@ -138,7 +138,7 @@
     <string name="linked_forget">Forget</string>
     <string name="linked_forget_description">Forget: %1$s</string>
     <string name="linked_forget_question">Forget %1$s?</string>
-    <string name="linked_forget_text">This phone will stop waiting for the station and will never tell it that it was removed. If the station still works, it will keep ringing by the old plan until you pair it again or erase the WakeMesh data on it. If you have replaced the key, until then it will also believe the old one. Forget it only if the station is gone or already reset</string>
+    <string name="linked_forget_text">This phone will stop waiting for the station and will never tell it that it was removed. If the station still works, it will keep ringing by the old plan until you pair it again or erase the WakeMesh data on it. If it has not confirmed the new key, until then it will go on believing the old one. Forget it only if the station is gone or already reset</string>
     <string name="key_title">Key of this phone</string>
     <string name="key_text">With this key the phone signs its commands, and the stations follow only them. Replace it if you suspect that somebody else has got it</string>
     <string name="key_awaited">The key has been replaced, but not every station in the list has confirmed it. You can replace it again after that. If a station is gone, remove it and then choose “Forget”</string>
