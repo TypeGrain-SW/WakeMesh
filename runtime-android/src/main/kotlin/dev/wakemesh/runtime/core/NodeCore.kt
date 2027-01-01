@@ -294,8 +294,9 @@ class NodeCore(
     private suspend fun removeMember(runtime: NodeRuntime, deviceId: String) {
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
         val current = requireNotNull(runtime.stored.group?.verified()) { "no group" }
-        val keys = parts.nodeKeys()
-        val self = NodeIdentity(runtime.stored.state.self.value, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
+        val selfId = runtime.stored.state.self.value
+        val keys = parts.nodeKeys().signingIn(current, selfId) ?: throw StorageException("The signing key is lost")
+        val self = NodeIdentity(selfId, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
         val next = GroupOwner(self, keys.signer).remove(current, deviceId)
         putInForce(runtime, next, current.nextTrust)
     }

@@ -382,7 +382,7 @@ internal class NodeDelivery(
 
     private fun protect(record: GroupRecord): Protection? {
         val composition = record.verified()
-        val keys = if (composition == null) null else nodeKeys()
+        val keys = composition?.let { nodeKeys()?.signingIn(it, state.self.value) }
         if (composition == null || keys == null) {
             parts.log("No messages: the composition or the keys cannot be used")
             return null

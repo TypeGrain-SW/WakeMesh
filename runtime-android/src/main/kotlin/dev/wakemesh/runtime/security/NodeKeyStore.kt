@@ -110,8 +110,9 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
     fun addSignKey(current: ByteString): NodeKeys = synchronized(LOCK) {
         val keys = require()
         val used = placeOf(current)
-        // From now on the file does not depend on a signing key, so the old one can go later.
-        hpkeFile.write(keys.hpke.wrapped(wrapper(), identity().binding))
+        // From now on the file does not depend on a signing key, so the old one can go later. Twice: the previous
+        // version stays as a fallback and has to open without that key too.
+        repeat(2) { hpkeFile.write(keys.hpke.wrapped(wrapper(), identity().binding)) }
         val free = SIGN.first { it != used }
         deleteKey(free)
         generateSign(free)

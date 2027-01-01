@@ -193,6 +193,10 @@ class NodeKeyStoreTest {
         assertEquals(created.hpke.publicKey, renewed.hpke.publicKey)
         assertNull(renewed.signingWith(created.signKey))
 
+        // The previous version of the file opens without the old key too.
+        assertTrue(File(directory, "phone/hpke").delete())
+        assertEquals(created.hpke.publicKey, store("phone").ready().hpke.publicKey)
+
         // And once more, back into the first place.
         val third = phoneStore.addSignKey(added.signKey)
         phoneStore.keepSignKey(third.signKey)

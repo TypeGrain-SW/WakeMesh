@@ -178,6 +178,13 @@ class PairingManager(
             runBlocking { host.changeGroup(composition, composition.nextTrust) }
         }
 
+        /** A member goes on with the keys that the others know. */
+        protected fun keysOf(node: NodeGroup): NodeKeys {
+            val record = node.group ?: return host.keys(mayReplace = true)
+            val composition = record.verified() ?: throw Problem(PairingProblem.STORAGE)
+            return host.keys(mayReplace = false).signingIn(composition, node.deviceId) ?: throw Problem(PairingProblem.STORAGE)
+        }
+
         protected fun NodeKeys.identity(node: NodeGroup) = NodeIdentity(node.deviceId, tlsPublicKey, signKey, hpke.publicKey)
     }
 
@@ -207,7 +214,7 @@ class PairingManager(
             if (node.group?.trust?.ownerId == node.deviceId) throw Problem(PairingProblem.OWNS_GROUP)
             if (!host.mayUseNetwork) throw Problem(PairingProblem.NO_PERMISSION)
             val address = host.localAddress() ?: throw Problem(PairingProblem.NO_NETWORK)
-            val keys = host.keys(mayReplace = node.group == null)
+            val keys = keysOf(node)
             val pairing = StationPairing(keys.identity(node), host.model, withCode, host::monotonicMs)
             this.pairing = pairing
             formerOwner = node.group?.trust?.ownerId
@@ -281,7 +288,7 @@ class PairingManager(
             if (target == null) throw Problem(PairingProblem.BAD_CODE)
             val node = host.nodeGroup()
             val current = node.ownGroup()
-            val keys = host.keys(mayReplace = node.group == null)
+            val keys = keysOf(node)
             val self = keys.identity(node)
             if (!host.mayUseNetwork) throw Problem(PairingProblem.NO_PERMISSION)
             val address = InetAddress.getByName(target.address)
