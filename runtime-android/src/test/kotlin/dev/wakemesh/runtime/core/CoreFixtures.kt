@@ -133,6 +133,7 @@ class CoreDevice(
     val signKeys by lazy { TestSignKeys(testKeys(newKeyStore().identity)) }
     val keys get() = signKeys.keys
     val logs = mutableListOf<String>()
+    val diary = mutableListOf<String>()
 
     /** What the keeper was told, and whether something played at that moment. */
     val kept = mutableListOf<Pair<Boolean, Boolean>>()
@@ -210,6 +211,7 @@ class CoreDevice(
                     override fun connectTo(peer: DeviceId, address: String) = transport.connectTo(peer, address)
                 },
                 log = { logs += it },
+                diary = { _, describe -> diary += describe() },
                 linkKeeper = { kept += it to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },
                 storageNotice = { storageNotices += it },
             ),

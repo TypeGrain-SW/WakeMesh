@@ -22,6 +22,7 @@ import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.runtime.diary.DiaryEvents
 import dev.wakemesh.runtime.receiver.CoreEntryPoint
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.scheduling.EffectExecutor
@@ -131,8 +132,16 @@ class NodeCore(
                 runtime.delivery?.sweep()
                 forgetSpareSignKey(runtime)
                 publishPeers(runtime)
+                noteHour(runtime)
             }
         }
+    }
+
+    /** Without this line nobody could tell a quiet night from a process that was not there. */
+    private fun noteHour(runtime: NodeRuntime) {
+        val facts = parts.facts()
+        val canRing = runtime.canRing(facts)
+        parts.diary.add(parts.now()) { listOf("alive ready=$canRing battery=${facts.batteryPercent} power=${facts.externalPower}") }
     }
 
     /** Opening the main storage merges the locked period and reconciles, see [runtime]. */
@@ -419,6 +428,7 @@ class NodeCore(
         // With the composition goes the trust in the former owner: an old one that comes again finds no group.
         runtime.commit(transition.state, mustPersist = true, group = null, emptyMap(), emptyMap(), wasRemoved = true)
         parts.log("Removed from the group")
+        parts.diary.add(parts.now()) { listOf("left-group") }
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
         publishPeers(runtime)
@@ -438,6 +448,9 @@ class NodeCore(
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
         runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership), keyChanges, wasRemoved = false)
+        parts.diary.add(parts.now()) {
+            listOf("group epoch=${household.membershipEpoch} members=${household.members.size}") + DiaryEvents.between(state, transition.state)
+        }
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
         publishPeers(runtime)
@@ -506,6 +519,9 @@ class NodeCore(
     private suspend fun enter(next: NodeRuntime, source: WakeSource): NodeRuntime {
         val wasRinging = node?.ringing().orEmpty()
         node = next
+        val mode = next.mode
+        val self = next.stored.state.self.value
+        parts.diary.add(parts.now()) { listOf("open mode=$mode source=$source self=${DiaryEvents.alias(self)}") }
         if (next.mode != StorageMode.LOCKED) parts.storageNotice.onStorage(isDamaged = next.mode == StorageMode.DAMAGED)
         reduce(next, Input.Reconcile(ReconcileReason.PROCESS_RESTART), source)
         // The main storage may know an outcome that the plan copy did not: nobody else would end that sound.
@@ -609,8 +625,11 @@ class NodeCore(
         source: WakeSource,
         mustPersist: Boolean = false,
     ): Reply {
-        val transition = engine.reduce(runtime.stored.state, input, parts.now())
+        val before = runtime.stored.state
+        val now = parts.now()
+        val transition = engine.reduce(before, input, now)
         runtime.commit(transition.state, mustPersist)
+        parts.diary.add(now) { DiaryEvents.between(before, transition.state, input) }
         carryOut(runtime, transition.effects, source)
         return transition.reply
     }
@@ -643,7 +662,8 @@ class NodeCore(
          */
         override suspend fun apply(inputs: List<Input>): List<Reply> {
             val now = parts.now()
-            var next = state
+            val before = state
+            var next = before
             val effects = mutableListOf<Effect>()
             val replies = inputs.map { input ->
                 val transition = engine.reduce(next, input, now)
@@ -652,6 +672,8 @@ class NodeCore(
                 transition.reply
             }
             runtime.commit(next, mustPersist = false)
+            val after = next
+            parts.diary.add(now) { DiaryEvents.between(before, after) }
             carryOut(runtime, silenceFirst(effects), WakeSource.SYSTEM)
             if (!runtime.isSaved) throw StorageException("Not saved, so not confirmed")
             return replies
@@ -695,8 +717,11 @@ class NodeCore(
         override val current get() = runtime.stored
 
         override suspend fun complete(result: Input.EffectCompleted): List<Effect> {
-            val transition = engine.reduce(current.state, result, parts.now())
+            val before = current.state
+            val now = parts.now()
+            val transition = engine.reduce(before, result, now)
             runtime.commit(transition.state, mustPersist = false)
+            parts.diary.add(now) { DiaryEvents.between(before, transition.state, result) }
             return transition.effects
         }
     }
