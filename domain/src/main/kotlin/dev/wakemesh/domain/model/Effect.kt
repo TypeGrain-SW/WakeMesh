@@ -77,6 +77,7 @@ sealed interface Outbound {
         val planRevision: Long,
         val round: Int,
         val resumeUtcMs: Long,
+        val fromOffsetSec: Int = 0,
     ) : Outbound
 
     data class Armed(

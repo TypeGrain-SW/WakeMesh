@@ -280,7 +280,7 @@ class SimNode(val station: Station, val world: World, val clock: VirtualClock, s
         is Input.RemoteStop ->
             listOf("occ" to alias(input.occurrenceId), "from" to Station.alias(input.origin.senderId), "revision" to input.planRevision)
         is Input.RemoteSnooze ->
-            listOf("occ" to alias(input.occurrenceId), "round" to input.round, "resume" to input.resumeUtcMs)
+            listOf("occ" to alias(input.occurrenceId), "round" to input.round, "resume" to input.resumeUtcMs, "fromOffset" to input.fromOffsetSec)
         is Input.PeerArmed -> listOf(
             "occ" to alias(input.occurrenceId),
             "from" to Station.alias(input.origin.senderId),

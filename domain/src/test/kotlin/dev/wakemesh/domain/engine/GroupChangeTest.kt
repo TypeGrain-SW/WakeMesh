@@ -113,6 +113,15 @@ class GroupChangeTest {
     }
 
     @Test
+    fun `a ring snoozed on a delayed station keeps its time when it passes to the phone`() {
+        val phone = phoneAt("07:05:00", AlarmTarget(O, 300))
+        val snooze = Input.RemoteSnooze(remote(O, "snooze", phone.clock.utcMs), today, 42, 1, at("2026-12-31T07:15:00"), 300)
+        assertEquals(ResultCode.APPLIED, phone.apply(snooze).reply.code)
+        phone.apply(Input.UpdateHousehold(withoutO))
+        assertEquals(listOf(at("2026-12-31T07:15:00")), phone.timersOf(today))
+    }
+
+    @Test
     fun `a removal long after the ring neither rings nor reports a missed alarm`() {
         val phone = phoneAt("07:10:01", AlarmTarget(O))
         phone.apply(Input.UpdateHousehold(withoutO))

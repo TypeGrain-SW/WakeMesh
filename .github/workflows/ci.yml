@@ -34,7 +34,7 @@ jobs:
   cloud:
     name: Cloud relay, local tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run: { working-directory: cloud/worker }
     steps:
@@ -44,3 +44,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
+      # The client of the app against this relay.
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: node test/with-relay.mjs ../../gradlew -p ../.. -Pwakemesh.jvmOnly=true :channel:test --tests 'dev.wakemesh.channel.cloud.*'

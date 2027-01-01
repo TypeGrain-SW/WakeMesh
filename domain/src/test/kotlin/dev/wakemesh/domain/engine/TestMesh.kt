@@ -70,8 +70,9 @@ class TestMesh(start: Long) {
         is Outbound.Delete -> Input.DeleteAlarm(origin, message.alarmId, message.revision)
         is Outbound.Skip -> Input.SkipOccurrence(origin, message.occurrenceId, message.revision, message.skip)
         is Outbound.Stop -> Input.RemoteStop(origin, message.occurrenceId, message.planRevision, message.round)
-        is Outbound.Snooze ->
-            Input.RemoteSnooze(origin, message.occurrenceId, message.planRevision, message.round, message.resumeUtcMs)
+        is Outbound.Snooze -> with(message) {
+            Input.RemoteSnooze(origin, occurrenceId, planRevision, round, resumeUtcMs, fromOffsetSec)
+        }
         is Outbound.Armed ->
             Input.PeerArmed(origin, message.occurrenceId, message.planRevision, message.round, message.triggerUtcMs)
         is Outbound.Presence -> Input.PresenceUpdate(origin, message.seq, message.source, message.report)

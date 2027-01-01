@@ -44,15 +44,33 @@ data class TargetPlan(
     val armState: ArmState = ArmState.IDLE,
 )
 
-/** Snooze register. Concurrent snoozes are resolved by the lexicographic maximum. */
+/**
+ * Snooze register. Concurrent snoozes are resolved by the lexicographic maximum.
+ *
+ * @property fromOffsetSec delay of the device where Snooze was pressed. It rings exactly at [resumeUtcMs], and the
+ * delays of the others count from it.
+ */
 data class SnoozeVector(
     val round: Int,
     val resumeUtcMs: Long,
     val senderId: DeviceId,
     val messageId: MessageId,
+    val fromOffsetSec: Int = 0,
 ) : Comparable<SnoozeVector> {
+    /** When a target with the delay [offsetSec] rings in this round: never before [resumeUtcMs]. */
+    fun ringUtcMs(offsetSec: Int): Long = ringUtcMs(resumeUtcMs, fromOffsetSec, offsetSec)
+
+    /** The same postponement, whoever reports it. */
+    fun isSameMoment(other: SnoozeVector): Boolean =
+        round == other.round && resumeUtcMs == other.resumeUtcMs && fromOffsetSec == other.fromOffsetSec
+
     override fun compareTo(other: SnoozeVector): Int =
-        compareValuesBy(this, other, { it.round }, { it.resumeUtcMs }, { it.senderId.value }, { it.messageId.value })
+        compareValuesBy(this, other, { it.round }, { it.resumeUtcMs }, { it.fromOffsetSec }, { it.senderId.value }, { it.messageId.value })
+
+    companion object {
+        fun ringUtcMs(resumeUtcMs: Long, fromOffsetSec: Int, offsetSec: Int): Long =
+            resumeUtcMs + maxOf(0, offsetSec - fromOffsetSec) * 1000L
+    }
 }
 
 /** Start of the current local sound; the limit is measured monotonically within [started].bootId. */
