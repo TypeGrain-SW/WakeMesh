@@ -177,6 +177,15 @@ class FragmentTest {
     }
 
     @Test
+    fun `a frame in one part also prolongs the wait`() {
+        assembler.accept(part(1, 0, 2, 16, 8))
+        now += 9_000
+        assertEquals(8, assembler.accept(part(2, 0, 1, 8, 8))?.size)
+        now += 9_000
+        assertEquals(16, assembler.accept(part(1, 1, 2, 16, 8))?.size)
+    }
+
+    @Test
     fun `broken parts do not prolong the wait`() {
         assembler.accept(part(1, 0, 2, 16, 8))
         now += 9_999
