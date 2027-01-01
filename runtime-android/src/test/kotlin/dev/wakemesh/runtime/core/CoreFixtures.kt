@@ -9,6 +9,7 @@ import dev.wakemesh.domain.model.Notice
 import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.runtime.audio.AlarmAudio
 import dev.wakemesh.runtime.audio.AudioStart
 import dev.wakemesh.runtime.audio.SoundRequest
@@ -18,6 +19,7 @@ import dev.wakemesh.runtime.scheduling.AlarmClockScheduler
 import dev.wakemesh.runtime.scheduling.FakeAlarms
 import dev.wakemesh.runtime.scheduling.FakeAudio
 import dev.wakemesh.runtime.pairing.LoopbackHost
+import dev.wakemesh.runtime.diary.Diary
 import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.pairing.TestSignKeys
@@ -38,6 +40,7 @@ import dev.wakemesh.runtime.storage.StoredState
 import dev.wakemesh.runtime.storage.ZONE
 import dev.wakemesh.runtime.storage.at
 import java.io.File
+import java.io.IOException
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -134,6 +137,7 @@ class CoreDevice(
     val keys get() = signKeys.keys
     val logs = mutableListOf<String>()
     val diary = mutableListOf<String>()
+    var isDiaryBroken = false
 
     /** What the keeper was told, and whether something played at that moment. */
     val kept = mutableListOf<Pair<Boolean, Boolean>>()
@@ -211,7 +215,13 @@ class CoreDevice(
                     override fun connectTo(peer: DeviceId, address: String) = transport.connectTo(peer, address)
                 },
                 log = { logs += it },
-                diary = { _, describe -> diary += describe() },
+                diary = object : Diary {
+                    override fun add(at: TimeSample, describe: () -> List<String>) {
+                        diary += describe()
+                    }
+
+                    override fun read() = if (isDiaryBroken) throw IOException("disk") else diary.joinToString("\n").toByteArray()
+                },
                 linkKeeper = { kept += it to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },
                 storageNotice = { storageNotices += it },
             ),
@@ -287,6 +297,8 @@ class PrivateUi(private val device: CoreDevice, private val uid: Int = OWN_UID, 
     suspend fun remove(deviceId: String) = client.removeDevice(uid, sessionId, deviceId)
 
     suspend fun forget(deviceId: String) = client.forgetDevice(uid, sessionId, deviceId)
+
+    suspend fun readDiary() = client.readDiary(uid, sessionId)
 
     suspend fun replaceKey() = client.replaceKey(uid, sessionId)
 

@@ -12,6 +12,13 @@ fun interface Diary {
     /** Neither waits nor throws. */
     fun add(at: TimeSample, describe: () -> List<String>)
 
+    /**
+     * All lines from the oldest day. Blocks.
+     *
+     * @throws java.io.IOException when they cannot be read
+     */
+    fun read(): ByteArray = ByteArray(0)
+
     companion object {
         val None = Diary { _, _ -> }
     }

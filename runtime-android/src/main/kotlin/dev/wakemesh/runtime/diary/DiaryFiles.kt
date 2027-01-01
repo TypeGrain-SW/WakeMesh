@@ -17,11 +17,12 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-/** One file for each UTC day. Used by one thread. A lost line is not a problem, a full disk would be. */
+/** One file for each UTC day. Safe for threads. A lost line is not a problem, a full disk would be. */
 internal class DiaryFiles(private val directory: File, private val maxBytesPerDay: Int = MAX_BYTES_PER_DAY) {
     private var fullDay: LocalDate? = null
 
     /** @throws IOException when nothing could be written */
+    @Synchronized
     fun append(at: TimeSample, lines: List<String>) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("no directory")
         val today = Instant.ofEpochMilli(at.utcMs).atOffset(ZoneOffset.UTC).toLocalDate()
@@ -35,11 +36,18 @@ internal class DiaryFiles(private val directory: File, private val maxBytesPerDa
         fullDay = today
     }
 
+    /** @throws IOException when a day cannot be read */
+    @Synchronized
+    fun read(): ByteArray = days().fold(ByteArray(0)) { all, (_, file) -> all + file.readBytes() }
+
+    private fun days(): List<Pair<LocalDate, File>> =
+        directory.listFiles().orEmpty().mapNotNull { file -> dateOf(file)?.let { it to file } }.sortedBy { it.first }
+
     private fun write(file: File, bytes: ByteArray) = FileOutputStream(file, true).use { it.write(bytes) }
 
     /** Right after a boot the clock may still be wrong, and then the whole diary would look old. */
     private fun forgetOld(today: LocalDate, at: TimeSample) {
-        val files = directory.listFiles().orEmpty().mapNotNull { file -> dateOf(file)?.let { it to file } }.sortedBy { it.first }
+        val files = days()
         val isClockSettled = at.monotonicMs >= SETTLED_CLOCK_MS
         // A date in the future comes from a wrong clock, and a diary of yesterday shows that it was not today's.
         val isTodayRight = files.any { (date, _) -> date == today.minusDays(1) }
@@ -84,6 +92,8 @@ internal class FileDiary(
     override fun add(at: TimeSample, describe: () -> List<String>) {
         entries.trySend(Entry(at, describe))
     }
+
+    override fun read(): ByteArray = files.read()
 
     /** Every failure ends here: the diary is never a reason for the core to stop. */
     @Suppress("TooGenericExceptionCaught")

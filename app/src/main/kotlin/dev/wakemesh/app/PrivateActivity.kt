@@ -20,6 +20,8 @@ import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
 import dev.wakemesh.app.ui.access.PrivateArea
 import dev.wakemesh.app.ui.common.WakeMeshTheme
+import dev.wakemesh.app.ui.diary.DiaryDownloads
+import dev.wakemesh.app.ui.diary.DiaryScreen
 import dev.wakemesh.app.ui.pairing.PairingActions
 import dev.wakemesh.app.ui.pairing.PairingScreen
 import dev.wakemesh.app.ui.pairing.PairingSession
@@ -42,7 +44,7 @@ import kotlinx.coroutines.launch
  */
 class PrivateActivity : ComponentActivity() {
     private val model: AccessViewModel by viewModels {
-        viewModelFactory { initializer { AccessViewModel(uiClients.private) } }
+        viewModelFactory { initializer { AccessViewModel(uiClients.private, DiaryDownloads(applicationContext.contentResolver)::save) } }
     }
     private val publicStation: PublicStationViewModel by viewModels {
         viewModelFactory { initializer { PublicStationViewModel(uiClients.public) } }
@@ -86,6 +88,9 @@ class PrivateActivity : ComponentActivity() {
                         val pairing by devices.pairing.collectAsStateWithLifecycle()
                         val schedule by devices.schedule.collectAsStateWithLifecycle()
                         PairingScreen(pairing, model.pairingForm, pairingActions(devices), schedule?.devices.orEmpty(), schedule?.mayNotRing == true)
+                    } else if (ui == AccessUi.Open && area == PrivateArea.DIARY) {
+                        val diary by model.diary.ui.collectAsStateWithLifecycle()
+                        DiaryScreen(diary, model.diary::save, model::closeDiary)
                     } else if (ui == AccessUi.Open) {
                         ScheduleRoute(session, model.schedule, host, onClosed = ::closeAndLock)
                     } else {
@@ -153,6 +158,7 @@ class PrivateActivity : ComponentActivity() {
             onConnect = { deviceId, address -> withNetwork { session.connectTo(deviceId, address) } },
             onCancel = session::cancel,
             onSettings = { SystemSettings.openApplication(this) },
+            onDiary = model::openDiary,
             onUnlock = model::openDevices,
             onClose = model::closeDevices,
         )

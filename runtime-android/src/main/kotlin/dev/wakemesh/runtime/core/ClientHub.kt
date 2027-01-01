@@ -16,14 +16,17 @@ import dev.wakemesh.runtime.security.Role
 import dev.wakemesh.runtime.security.SessionEnded
 import dev.wakemesh.runtime.security.SessionManager
 import dev.wakemesh.runtime.security.TokenSource
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Receives private data. The calls must not block. */
 interface PrivateEvents {
@@ -186,6 +189,18 @@ class ClientHub(
             verify(caller, uid)
             if (!core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return ConnectResult.REFUSED
             return parts.transport.connectTo(DeviceId(deviceId), address)
+        }
+
+        /** The diary of this device (RFC 19), only for a session that manages. Null when it is refused or unreadable. */
+        suspend fun readDiary(uid: Int, sessionId: String): ByteArray? {
+            verify(caller, uid)
+            if (!core.permits(caller, sessionId, Operation.VIEW_DIAGNOSTICS)) return null
+            return try {
+                withContext(Dispatchers.IO) { parts.diary.read() }
+            } catch (e: IOException) {
+                parts.log("The diary cannot be read: ${e.javaClass.simpleName}")
+                null
+            }
         }
 
         fun close() {

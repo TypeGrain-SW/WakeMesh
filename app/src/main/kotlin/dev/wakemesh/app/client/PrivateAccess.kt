@@ -1,5 +1,7 @@
 package dev.wakemesh.app.client
 
+import android.os.SharedMemory
+import dev.wakemesh.app.ui.diary.DiarySession
 import dev.wakemesh.app.ui.pairing.PairingSession
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
@@ -30,10 +32,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything that one confirmation of the person opens. Core checks the rights of each call. */
-interface PrivateSession : PrivateScheduleSession, PairingSession
+interface PrivateSession : PrivateScheduleSession, PairingSession, DiarySession
 
 private const val CONNECT_LIMIT_MS = 5_000L
 private const val TOUCH_INTERVAL_MS = 1_000L
+
+private fun SharedMemory.text(): String {
+    val buffer = mapReadOnly()
+    return try {
+        Charsets.UTF_8.decode(buffer).toString()
+    } finally {
+        SharedMemory.unmap(buffer)
+    }
+}
 
 /** Way to a private session. There is one private channel for the UI process. */
 class PrivateAccess(
@@ -233,6 +244,8 @@ class PrivateAccess(
                 ConnectResult.FAILED, null -> pairing.value = PairingUi.Failed(PairingProblem.CONNECTION)
             }
         }
+
+        override suspend fun readDiary(): String? = scope.ipc(null) { client.channel?.readDiary(id)?.use { it.text() } }
 
         private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
 

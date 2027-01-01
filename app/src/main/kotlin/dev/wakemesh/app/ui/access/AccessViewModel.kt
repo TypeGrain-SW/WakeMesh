@@ -3,6 +3,7 @@ package dev.wakemesh.app.ui.access
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.wakemesh.app.client.PrivateAccess
+import dev.wakemesh.app.ui.diary.DiaryHolder
 import dev.wakemesh.app.ui.pairing.PairingForm
 import dev.wakemesh.app.ui.schedule.ScheduleHolder
 import dev.wakemesh.runtime.security.AuthFailure
@@ -32,12 +33,14 @@ sealed interface AccessUi {
 enum class AccessProblem { LOCKED_OUT, UNAVAILABLE, NO_CORE }
 
 /** What the confirmation opens. */
-enum class PrivateArea { ALARMS, DEVICES }
+enum class PrivateArea { ALARMS, DEVICES, DIARY }
 
 /** Confirmation for one visit of the private screen. It survives a rotation, but never a process. */
-class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
+class AccessViewModel(private val access: PrivateAccess, writeDiary: suspend (String) -> String?) : ViewModel() {
     val session = access.session
     val schedule = ScheduleHolder(access.session, viewModelScope)
+
+    val diary = DiaryHolder(viewModelScope, writeDiary)
 
     val pairingForm = PairingForm()
     private val mutableArea = MutableStateFlow(PrivateArea.ALARMS)
@@ -58,14 +61,20 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     private var shown: String? = null
 
     init {
-        viewModelScope.launch { session.collect { if (it == null) close() } }
+        viewModelScope.launch {
+            session.collect {
+                if (it != null) return@collect
+                diary.clear()
+                close()
+            }
+        }
         begin()
     }
 
     fun begin() {
         mutableUi.value = AccessUi.Confirming
         viewModelScope.launch {
-            when (val id = access.begin(manages = editsStation || area.value == PrivateArea.DEVICES)) {
+            when (val id = access.begin(manages = editsStation || area.value != PrivateArea.ALARMS)) {
                 null -> mutableUi.value = AccessUi.Refused(AccessProblem.NO_CORE)
                 else -> mutableRequest.value = id
             }
@@ -87,6 +96,17 @@ class AccessViewModel(private val access: PrivateAccess) : ViewModel() {
     /** The session of the devices may also see the alarms. */
     fun closeDevices() {
         mutableArea.value = PrivateArea.ALARMS
+    }
+
+    /** From the devices, whose session manages already. */
+    fun openDiary() {
+        diary.open(session.value ?: return)
+        mutableArea.value = PrivateArea.DIARY
+    }
+
+    fun closeDiary() {
+        diary.clear()
+        mutableArea.value = PrivateArea.DEVICES
     }
 
     /** @return false when the dialog of this request has already been started. */

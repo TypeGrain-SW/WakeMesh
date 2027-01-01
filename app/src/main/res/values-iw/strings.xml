@@ -226,4 +226,13 @@
     <string name="away_rings_nowhere">בפעם הבאה השעון המעורר הזה לא יצלצל בשום מקום: אינכם בבית</string>
     <string name="editor_home_only">לשתוק כשאיני בבית: %1$s</string>
     <string name="editor_home_only_all">כל עוד אינכם בבית, השעון המעורר הזה לא יצלצל בשום מקום</string>
+    <string name="diary_title">יומן</string>
+    <string name="diary_text">המכשיר זוכר במשך 7 ימים מתי השעונים המעוררים הופעלו, צלצלו ונעצרו. היומן עוזר להבין למה צלצול איחר או לא נשמע</string>
+    <string name="diary_open">הצגת היומן</string>
+    <string name="diary_content">למטה מופיע כל מה שיישמר. אין כאן שמות, כתובות או תוויות, אבל לפי השעות אפשר לראות מתי השעונים המעוררים מצלצלים. הקובץ יישמר ב\"הורדות\" במכשיר הזה ולא יישלח לשום מקום. אנשים ויישומים אחרים עשויים לפתוח אותו שם</string>
+    <string name="diary_save">שמירה ב\"הורדות\"</string>
+    <string name="diary_saved">נשמר ב\"הורדות\": %1$s</string>
+    <string name="diary_not_saved">לא נשמר. בדקו את המקום הפנוי ונסו שוב</string>
+    <string name="diary_unavailable">היומן ריק או לא זמין כרגע</string>
+    <string name="diary_back">חזרה למכשירים</string>
 </resources>

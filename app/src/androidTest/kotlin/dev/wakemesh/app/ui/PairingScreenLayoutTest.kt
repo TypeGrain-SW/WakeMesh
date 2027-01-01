@@ -319,7 +319,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
             DeviceConfigurationOverride.Locales(LocaleList(language.tag)) then
             DeviceConfigurationOverride.LayoutDirection(language.direction)
         val actions = PairingActions(
-            onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
+            onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onDiary = {}, onUnlock = {}, onClose = {},
             onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" },
             onForget = { clicks += "forget:$it" }, onReplaceKey = { clicks += "key" },
             onConnect = { device, address -> clicks += "connect:$device:$address" }, onCancel = { clicks += "cancel" },

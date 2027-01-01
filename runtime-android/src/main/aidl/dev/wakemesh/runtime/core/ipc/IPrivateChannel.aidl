@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core.ipc;
 
+import android.os.SharedMemory;
 import dev.wakemesh.runtime.core.ipc.AlarmParcel;
 
 /** One private client. Every command needs the live session ID and is checked again by Core. */
@@ -31,6 +32,8 @@ interface IPrivateChannel {
     /** Says no after the comparison. */
     boolean pairDecline(String sessionId);
     boolean pairCancel(String sessionId);
+    /** The diary as UTF-8, only for a session that manages. Null when it is refused, empty or unreadable. */
+    @nullable SharedMemory readDiary(String sessionId);
     /** Takes a station out of the group of this phone. Returns the name of GroupResult. */
     String removeDevice(String sessionId, String deviceId);
     /** No longer waits for a removed station, which may still work. Returns the name of GroupResult. */
