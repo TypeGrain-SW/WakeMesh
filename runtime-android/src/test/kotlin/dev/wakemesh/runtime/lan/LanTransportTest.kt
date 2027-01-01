@@ -17,6 +17,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -33,7 +34,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-private const val GROUP = "10000000-0000-4000-8000-000000000001"
+/** New in every run: the ports follow from it, and another run on this computer must not take them. */
+private val GROUP = UUID.randomUUID().toString()
 
 /** Real sockets and TLS on the test computer. Only the discovery is a list. */
 class LanTransportTest {
@@ -210,7 +212,7 @@ class LanTransportTest {
         pair()
         assertEquals(setOf(lanName(GROUP, phone.id), lanName(GROUP, station.id)), air.services.keys)
         air.services.keys.forEach { assertTrue(it.matches(Regex("[0-9a-f]{16}"))) }
-        assertFalse(lanName(GROUP, phone.id) == lanName(GROUP.replace('1', '2'), phone.id))
+        assertFalse(lanName(GROUP, phone.id) == lanName(UUID.randomUUID().toString(), phone.id))
     }
 
     @Test

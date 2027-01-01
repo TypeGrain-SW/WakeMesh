@@ -111,6 +111,25 @@ class PeerLinksTest {
     }
 
     @Test
+    fun `a guessed port does not replace the known one of the same host`() {
+        val phone = phone()
+        val station = station()
+        phone.links.connectIfMoved(STATION, station.listen())
+        assertEquals("up", phone.next())
+        assertEquals(LOOPBACK, phone.links.addressOf(STATION))
+        val closedPort = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
+        phone.links.connectIfMoved(STATION, InetSocketAddress(LOOPBACK, closedPort))
+
+        val everybody = station.members
+        station.members = everybody - PHONE
+        station.links.onMembersChanged()
+        assertEquals("down", phone.next())
+        assertNull(phone.links.addressOf(STATION))
+        station.members = everybody
+        assertEquals("up", phone.next())
+    }
+
+    @Test
     fun `a stranger gets no connection`() {
         val station = station()
         val address = station.listen()

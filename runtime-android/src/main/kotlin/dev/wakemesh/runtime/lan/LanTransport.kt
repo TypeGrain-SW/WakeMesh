@@ -209,7 +209,7 @@ class LanTransport(
 
         /** The peer has found this node, perhaps from a new address. */
         private fun remember(peer: String) {
-            val address = links.addressOf(peer)?.takeUnless { it.isLinkLocalAddress } ?: return
+            val address = links.addressOf(peer) ?: return
             links.connectIfMoved(peer, InetSocketAddress(address, lanPort(groupId, peer)))
             val name = lanName(groupId, peer)
             if (addresses.find(name) != address) addresses.save(name, address)

@@ -2,6 +2,7 @@ package dev.wakemesh.runtime.lan
 
 import android.content.Context
 import java.net.InetAddress
+import java.net.UnknownHostException
 
 /**
  * Where the members were last seen, by [lanName]. Only a hint for networks that block the discovery: the TLS key
@@ -10,6 +11,7 @@ import java.net.InetAddress
 interface PeerAddresses {
     fun find(name: String): InetAddress?
 
+    /** A link-local address is left out: it means nothing without the interface. */
     fun save(name: String, address: InetAddress)
 
     /** Forgets all but [names]. */
@@ -20,10 +22,16 @@ interface PeerAddresses {
 internal class StoredPeerAddresses(context: Context) : PeerAddresses {
     private val file by lazy { context.getSharedPreferences("peer-addresses", Context.MODE_PRIVATE) }
 
-    /** Only addresses are saved, so this never asks a name server. */
-    override fun find(name: String): InetAddress? = file.getString(name, null)?.let(InetAddress::getByName)
+    /** Only addresses are saved, so this never asks a name server. An IPv6 zone may be gone by now. */
+    override fun find(name: String): InetAddress? = try {
+        file.getString(name, null)?.let(InetAddress::getByName)
+    } catch (_: UnknownHostException) {
+        null
+    }
 
-    override fun save(name: String, address: InetAddress) = file.edit().putString(name, address.hostAddress).apply()
+    override fun save(name: String, address: InetAddress) {
+        if (!address.isLinkLocalAddress) file.edit().putString(name, address.hostAddress).apply()
+    }
 
     override fun keepOnly(names: Set<String>) {
         val old = file.all.keys - names
