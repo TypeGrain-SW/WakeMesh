@@ -672,7 +672,7 @@ class DeliveryTest {
         assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
 
         // After a day the message is given up, but the station may still have the old plan.
-        it.phone.clock.advanceTo(it.phone.clock.utcMs + 25 * 3_600_000L)
+        it.phone.clock.advanceTo(at("2027-01-05T06:30"))
         it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
         assertTrue(it.phone.outbox.rows.isEmpty())
         val later = it.managing(it.phone)
@@ -774,6 +774,53 @@ class DeliveryTest {
         it.station.press(PublicAction.STOP)
         advanceTimeBy(21 * 60_000L)
         runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a deleted alarm that is snoozed on the station is reported until its last ring`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(daily(it.phone).copy(offsetsSec = mapOf(station to 0))))
+        runCurrent()
+        it.loseLink()
+        suspend fun plans(): PlanDelivery? {
+            advanceTimeBy(21 * 60_000L)
+            runCurrent()
+            return it.managing(it.phone).station().contact?.plans
+        }
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.SNOOZE)
+        it.advanceBothTo("2027-01-04T07:02")
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        it.connect()
+        assertEquals(at("2027-01-04T07:10"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, plans())
+
+        it.advanceBothTo("2027-01-04T07:10")
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.station.press(PublicAction.SNOOZE)
+        runCurrent()
+        assertEquals(PlanDelivery.WAITING, plans())
+
+        it.advanceBothTo("2027-01-04T07:20")
+        it.station.press(PublicAction.STOP)
+        assertEquals(PlanDelivery.CONFIRMED, plans())
+    }
+
+    @Test
+    fun `a snoozed alarm that is still planned does not look like an old plan`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.SNOOZE)
+        runCurrent()
+        it.loseLink()
+        it.connect()
         assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
     }
 

@@ -38,7 +38,7 @@ class SyncService internal constructor(
     /** Answer to the last whole snapshot of each peer, for its pages that come again. */
     private val answered = HashMap<DeviceId, Pair<String, Reply>>()
 
-    /** When the last ring of an old plan of a peer ends the wait for the next comparison. */
+    /** Time of the next comparison with a peer, because of rings of its old plans here. */
     private val outdatedUntil = HashMap<DeviceId, Long>()
 
     /** Stop and Snooze results in the last snapshot made for each peer. */
@@ -157,14 +157,14 @@ class SyncService internal constructor(
         return refusalForOldRing(peer) ?: Messenger.ACCEPTED
     }
 
-    /** Not null while a ring of an old plan of [peer] is ahead here, although its changes are saved. */
+    /** Not null while this node rings or will ring by an old plan of [peer], although its changes are saved. */
     internal fun refusalForOldRing(peer: DeviceId): Reply? {
-        val until = node.state.lastOutdatedRingUtcMs(peer, node.utcMs)
+        val until = node.state.outdatedRingUntilUtcMs(peer, node.utcMs)
         if (until == null) {
             outdatedUntil.remove(peer)
             return null
         }
-        // Nothing changes here before that ring, so the next comparison comes after it.
+        // Before that time the answer would be the same.
         if (outdatedUntil.put(peer, until) != until) {
             node.later(until - node.utcMs + AFTER_RING_MS) { if (outdatedUntil.remove(peer, until)) request(peer, "old-ring-over") }
         }
