@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.pairing.PairingInvitation
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.runtime.pairing.PairingManager
@@ -12,6 +13,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+/** Connecting and the first answers, before the comparison is on the screen. */
+private const val SETUP_MS = 15_000L
 
 sealed interface PairingCommand {
     data class Invite(val withCode: Boolean) : PairingCommand
@@ -50,7 +54,10 @@ internal class PairingAccess(
     private val manager by lazy(createManager)
     private var holder: Holder? = null
 
-    /** @return false when the session may not manage members (any more) or the pairing is not its own. */
+    /**
+     * @return false when the session may not manage members (any more), its confirmation is too old to last for
+     * the whole pairing, or the pairing is not its own.
+     */
     suspend fun run(
         caller: Caller,
         sessionId: String,
@@ -62,7 +69,9 @@ internal class PairingAccess(
         if (!isNo && !core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return false
         synchronized(this) {
             // If it ends after this line, onEnded waits for the lock and cancels what is started here.
-            if (sessions.session(caller, sessionId) == null) return false
+            val session = sessions.session(caller, sessionId) ?: return false
+            // Refused before the start, the screen asks for the person again. Later the other device would lose its peer.
+            if (!isNo && !sessions.isFresh(session, command.longestMs())) return false
             when (command) {
                 PairingCommand.Confirm -> if (isOwn(sessionId)) manager.confirm() else return false
                 PairingCommand.Decline -> if (isOwn(sessionId)) manager.decline() else return false
@@ -76,6 +85,13 @@ internal class PairingAccess(
             }
         }
         return true
+    }
+
+    /** How long the confirmation of the person is needed from now on. */
+    private fun PairingCommand.longestMs(): Long = when (this) {
+        is PairingCommand.Invite -> PairingInvitation.LIFETIME_MS * 2 + SETUP_MS
+        is PairingCommand.JoinByCode, is PairingCommand.JoinByAddress -> PairingInvitation.LIFETIME_MS + SETUP_MS
+        PairingCommand.Confirm, PairingCommand.Decline, PairingCommand.Cancel -> 0
     }
 
     private fun isOwn(sessionId: String) = holder?.sessionId == sessionId
@@ -104,7 +120,7 @@ internal class PairingAccess(
      * Only while the confirmation of the person is fresh, and a hidden or dark screen still ends the session.
      */
     private suspend fun keepOpen(caller: Caller, sessionId: String) {
-        while (sessions.session(caller, sessionId)?.let(sessions::isFresh) == true) {
+        while (sessions.session(caller, sessionId)?.let { sessions.isFresh(it) } == true) {
             val _ = sessions.touch(caller, sessionId)
             delay(SessionManager.IDLE_TIMEOUT_MS / 3)
         }

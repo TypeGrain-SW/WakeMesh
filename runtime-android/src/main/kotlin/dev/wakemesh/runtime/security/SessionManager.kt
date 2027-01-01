@@ -99,8 +99,12 @@ class SessionManager(
         }
     }
 
-    /** True while the confirmation is recent enough for membership, protection and service actions. */
-    fun isFresh(session: AccessSession): Boolean = clock.nowMs() - session.authenticatedMs in 0 until FRESH_AUTH_MS
+    /**
+     * True while the confirmation is recent enough for membership, protection and service actions,
+     * and stays so for [forMs] more.
+     */
+    fun isFresh(session: AccessSession, forMs: Long = 0): Boolean =
+        clock.nowMs() - session.authenticatedMs in 0 until FRESH_AUTH_MS - forMs
 
     /** Ends overdue sessions and requests. Returns the next deadline for a Core timer, or null. */
     fun expireIdle(): Long? {
@@ -157,7 +161,7 @@ class SessionManager(
         /** Enough to type a long password, short enough to make a forgotten dialog useless. */
         const val AUTH_TIMEOUT_MS = 120_000L
 
-        /** Covers one pairing: 120 s for the invitation and 120 s for the comparison on both screens. */
+        /** Covers one pairing that starts soon: 120 s for the invitation and 120 s for the comparison on both screens. */
         const val FRESH_AUTH_MS = 300_000L
     }
 }
