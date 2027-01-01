@@ -9,10 +9,14 @@ import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.PresenceRule
+import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.runtime.receiver.WakeSource
+import dev.wakemesh.runtime.security.Role
+import dev.wakemesh.runtime.storage.ZONE
 import dev.wakemesh.runtime.storage.at
 import java.io.File
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -153,6 +157,60 @@ class PresenceTest {
         runCurrent()
         assertEquals(AlarmRisk.NONE, stationOf(it).risk)
         assertEquals(at("2027-01-10T00:00"), view(it.station).awayUntilUtcMs)
+    }
+
+    @Test
+    fun `a message that expires between two attempts is replaced`() = onPair {
+        it.advanceBothTo("2027-01-04T06:30")
+        it.onWay = { null }
+        away(it.phone, "2027-01-10")
+        it.advanceBothTo("2027-01-04T06:36")
+        it.onWay = { frame -> frame }
+        // No attempt is due, only the check of the whole node runs.
+        it.phone.core.reconcilePeriodically()
+        runCurrent()
+        assertEquals(AlarmRisk.NONE, stationOf(it).risk)
+    }
+
+    @Test
+    fun `a station that is paired again has to be told again`() = onPair {
+        away(it.phone, "2027-01-10")
+        val station = it.station.state.self.value
+        fun told() = it.phone.core.view.value?.peers?.get(station)?.presence
+        assertEquals(PlanDelivery.CONFIRMED, told())
+        it.removeStation()
+        it.disconnect()
+
+        val alone = checkNotNull(it.phone.memory.saved().group?.verified())
+        val again = it.owner().add(alone, it.station.identityOf().asMember(DeviceRole.BEDROOM), mayReplace = false)
+        it.phone.core.changeGroup(again, alone.nextTrust)
+        assertEquals(PlanDelivery.UNKNOWN, told())
+    }
+
+    @Test
+    fun `a station that holds an older plan may ring although the owner is away`() = onPair {
+        away(it.phone, "2027-01-10")
+        val view = checkNotNull(it.phone.core.view.value)
+        val older = view.state.occurrences.mapValues { (_, occurrence) -> occurrence.copy(planRevision = 0) }
+        val shown = PrivateViewBuilder.build(view.copy(state = view.state.copy(occurrences = older)), ZONE, it.phone.clock.utcMs, Role.USER) { null }
+        val station = shown.alarms.single().targets.single { target -> target.deviceId == it.station.state.self.value }
+        assertEquals(TargetView(station.deviceId, ArmedStatus.OLDER_REVISION, AlarmRisk.MAY_RING_EXTRA, isSilent = true), station)
+    }
+
+    @Test
+    fun `the day of the return begins where the alarm rings`() = onPair {
+        val phone = it.phone
+        val known = checkNotNull(phone.onlyAlarm().spec)
+        val tokyo = daily(phone, "06:00", alarmId = known.alarmId.value, base = 1).copy(
+            zone = ZoneId.of("Asia/Tokyo"), offsetsSec = known.targets.associate { target -> target.deviceId.value to 0 },
+            homeOnly = setOf(it.station.state.self.value),
+        )
+        assertEquals(EditResult.SAVED, phone.save(tokyo))
+        assertEquals(EditResult.SAVED, away(phone, "2027-01-05"))
+        // 06:00 of January 5 in Tokyo is still January 4 at the phone.
+        it.advanceBothTo("2027-01-04T23:00")
+        assertEquals(setOf(it.station.occurrence("2027-01-05")), it.station.playing)
+        assertEquals(EditResult.IN_PAST, away(phone, "2027-01-05"))
     }
 
     @Test

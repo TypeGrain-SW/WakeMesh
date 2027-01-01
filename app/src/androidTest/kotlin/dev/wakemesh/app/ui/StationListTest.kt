@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
@@ -142,7 +143,8 @@ class StationListTest {
         compose.waitForIdle()
         assertEquals(setOf("station-o"), draft.homeOnly)
         compose.onNodeWithText(text(R.string.editor_home_only_all)).assertExists()
-        compose.onNodeWithText(text(R.string.pair_role_office), substring = false).performScrollTo().performClick()
+        // The first row with this name chooses the station, the second one its silence.
+        val _ = compose.onAllNodes(hasText(text(R.string.pair_role_office), substring = true) and isToggleable())[0].performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(emptySet<String>(), draft.homeOnly)
     }

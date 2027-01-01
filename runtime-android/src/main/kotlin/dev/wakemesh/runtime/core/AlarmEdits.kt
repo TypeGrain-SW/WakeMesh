@@ -98,7 +98,7 @@ internal object AlarmEdits {
         if (spec.oneShotDate == null) EditResult.INVALID else EditResult.IN_PAST
 
     /**
-     * The alarms of the day of the return ring again. Without a date the new word ends at once: after that nothing is
+     * The alarms of the day of the return ring again, also those of another zone than the one of the phone. Without a date the new word ends at once: after that nothing is
      * known about the owner, and then the alarms ring.
      */
     private fun away(returnDate: LocalDate?, state: State, zone: ZoneId, nowUtcMs: Long): PreparedEdit {
@@ -111,7 +111,10 @@ internal object AlarmEdits {
         val today = Instant.ofEpochMilli(nowUtcMs).atZone(zone).toLocalDate()
         if (returnDate <= today) return PreparedEdit.Refused(EditResult.IN_PAST)
         if (returnDate > today.plusDays(MAX_AWAY_DAYS)) return PreparedEdit.Refused(EditResult.INVALID)
-        val until = returnDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val zones = state.alarms.values.mapNotNull { it.spec?.zoneId } + zone
+        val until = zones.minOf { returnDate.atStartOfDay(it).toInstant().toEpochMilli() }
+        // Where the alarm rings that day has begun.
+        if (until <= nowUtcMs) return PreparedEdit.Refused(EditResult.IN_PAST)
         return PreparedEdit.Ready(LocalCommand.SetManualPresence(seq, PresenceReport(PresenceStatus.AWAY_CONFIRMED, nowUtcMs, until)))
     }
 

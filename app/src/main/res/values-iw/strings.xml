@@ -218,7 +218,7 @@
     <string name="away_hint">כשאינכם בבית, המכשירים שבחרתם לכך שותקים</string>
     <string name="away_until">אינכם בבית עד %1$s. עד אז המכשירים שבחרתם שותקים</string>
     <string name="away_no_effect">באף שעון מעורר לא נבחר לשתוק כשאינכם בבית, ולכן כולם יצלצלו</string>
-    <string name="away_start">אני נוסע</string>
+    <string name="away_start">יציאה לנסיעה</string>
     <string name="away_end">חזרתי הביתה</string>
     <string name="away_change">שינוי התאריך</string>
     <string name="away_question">באיזה יום תחזרו? מתחילת אותו יום כל השעונים המעוררים יצלצלו שוב</string>
