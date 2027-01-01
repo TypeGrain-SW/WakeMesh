@@ -671,10 +671,51 @@ class DeliveryTest {
         assertTrue(ui.views.last().alarms.isEmpty())
         assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
 
-        // After a day the message is given up, and the station may still have the old plan.
+        // After a day the message is given up, but the station may still have the old plan.
         it.phone.clock.advanceTo(it.phone.clock.utcMs + 25 * 3_600_000L)
         it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
-        assertEquals(PlanDelivery.UNKNOWN, it.managing(it.phone).station().contact?.plans)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        val later = it.managing(it.phone)
+        assertEquals(PlanDelivery.WAITING, later.station().contact?.plans)
+
+        it.station.clock.advanceTo(it.phone.clock.utcMs)
+        it.connect()
+        assertEquals(PlanDelivery.CONFIRMED, later.station().contact?.plans)
+        assertTrue(it.station.state.alarms.values.all { record -> record.deleted })
+    }
+
+    @Test
+    fun `a skip that did not reach the station is reported until a late ring there`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))))
+        runCurrent()
+        it.loseLink()
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Skip(alarm.spec.alarmId.value, checkNotNull(alarm.nextDate), skip = true)))
+
+        it.phone.advanceTo("2027-01-04T07:05")
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a plan that the station refuses is not confirmed until they compare their states`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        // The clock of the station is far ahead, so every message looks expired to it.
+        val right = it.station.clock.utcMs
+        it.station.clock.advanceTo(right + 30 * 3_600_000L)
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
     }
 
     @Test

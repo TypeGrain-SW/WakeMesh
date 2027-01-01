@@ -78,7 +78,7 @@ class SyncService internal constructor(
         shown[peer] = all.outcomes()
         val chunks = all.pages(pageRecords)
         val id = node.newId().value
-        chunks.forEachIndexed { index, records ->
+        val sent = chunks.mapIndexed { index, records ->
             val page = Snapshot.newBuilder()
                 .setSnapshotId(id)
                 .setWriterId(node.state.self.value)
@@ -89,6 +89,7 @@ class SyncService internal constructor(
                 .build()
             messenger.enqueueStatus(peer, Payload.Snapshot(page), corr)
         }
+        messenger.plans.onSnapshot(peer, sent.toSet())
     }
 
     /** Pages are kept in memory: an unfinished snapshot changes nothing and is requested again. */

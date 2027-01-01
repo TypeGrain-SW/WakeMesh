@@ -28,6 +28,7 @@ import dev.wakemesh.protocol.v1.Envelope
  */
 class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     val sync = SyncService(node, this, snapshotPageRecords)
+    val plans = PlanConfirmations()
 
     /** Volatile: current retry loop of every entry. */
     private val loops = HashMap<MessageKey, Int>()
@@ -44,6 +45,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         loops.clear()
         encoded.clear()
         ahead.clear()
+        plans.reset()
         sync.reset()
     }
 
@@ -57,7 +59,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     /** Forgets what nobody can use any more. For the time without connections: otherwise every attempt looks itself. */
     suspend fun sweep() {
         val members = node.state.household.members
-        node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }.forEach { drop(it.key) }
+        node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }.forEach { giveUp(it) }
+        plans.retain(members)
     }
 
     /** Stores the message for every recipient in one transaction, then sends. */
@@ -82,8 +85,11 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         entries.forEach { start(it.key) }
     }
 
-    internal suspend fun enqueueStatus(peer: DeviceId, payload: Payload, corr: String) =
-        enqueue(node.newId(), setOf(peer), payload, node.utcMs + DeliveryPolicy.STATUS_TTL_MS, corr)
+    internal suspend fun enqueueStatus(peer: DeviceId, payload: Payload, corr: String): MessageId {
+        val id = node.newId()
+        enqueue(id, setOf(peer), payload, node.utcMs + DeliveryPolicy.STATUS_TTL_MS, corr)
+        return id
+    }
 
     private suspend fun start(key: MessageKey) {
         val loop = ++loopCounter
@@ -96,7 +102,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val entry = node.queue.find(key) ?: return
         if (node.utcMs >= entry.expiresUtcMs) {
             node.trace("OUTBOX_EXPIRED", "deadline", entry.corr) { listOf("kind" to entry.payload.kind, "to" to key.recipient) }
-            drop(key)
+            giveUp(entry)
             if (needsResync(entry.payload.kind) || entry.payload.kind == Kind.ALARM_ARMED) sync.request(key.recipient, "expired")
             return
         }
@@ -202,7 +208,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         // By our clock the action is still valid, so the clock of the peer is wrong: it may be corrected.
         if (DeliveryPolicy.isAction(kind) && ack.reason == AckReason.EXPIRED.name) return
         if (DeliveryPolicy.isAction(kind)) node.apply(listOf(Input.PeerAck(origin, key.messageId, result)), "ack", corr)
-        drop(key)
+        if (result == ResultCode.REJECTED) giveUp(entry) else drop(key)
+        if (kind == Kind.SNAPSHOT && result != ResultCode.REJECTED) plans.onPageConfirmed(origin.senderId, key.messageId)
         if (result == ResultCode.REJECTED) {
             node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to origin.senderId) }
             if (needsResync(kind)) node.later(RESYNC_MS) { sync.request(origin.senderId, "rejected") }
@@ -219,6 +226,12 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         if (!node.isConnected(to)) return
         val now = node.utcMs
         transmit(QueuedMessage(MessageKey(node.newId(), to), payload, now, now + DeliveryPolicy.STATUS_TTL_MS, corr), number = 0)
+    }
+
+    /** The recipient has not accepted [entry] and will not get it again. */
+    private suspend fun giveUp(entry: QueuedMessage) {
+        if (DeliveryPolicy.isSchedule(entry.payload.kind)) plans.onLost(entry.key.recipient)
+        drop(entry.key)
     }
 
     private suspend fun drop(key: MessageKey) {

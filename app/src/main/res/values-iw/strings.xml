@@ -39,7 +39,7 @@
     <string name="armed_unknown">אין מידע</string>
     <string name="contact_unknown">אין מידע</string>
     <string name="contact_now">מחובר כעת</string>
-    <string name="plan_waiting">%1$s: השינויים האחרונים עדיין לא אושרו. עד שיתחבר, ייתכן שהמכשיר יצלצל לפי התוכנית הישנה</string>
+    <string name="plan_waiting">%1$s: השינויים האחרונים עדיין לא אושרו. עד שיאושרו, ייתכן שהמכשיר יצלצל לפי התוכנית הישנה</string>
     <string name="plan_unknown">%1$s: אין מידע על התוכנית. עד שיתחבר, ייתכן שהמכשיר יצלצל לפי תוכנית ישנה</string>
     <string name="risk_none">לא נמצא</string>
     <string name="risk_may_not_ring">ייתכן שלא יצלצל</string>
@@ -108,7 +108,7 @@
     <string name="auth_no_core">אין חיבור לשירות השעון המעורר</string>
     <string name="auth_retry">ניסיון נוסף</string>
     <string name="devices_title">מכשירים</string>
-    <string name="pair_done_next">מעכשיו השעונים המעוררים עוברים בין המכשירים. בכל שעון מעורר בוחרים היכן יצלצל: אלה שהוגדרו קודם יצלצלו היכן שצלצלו</string>
+    <string name="pair_done_next">מעכשיו שעונים מעוררים מהטלפון יכולים לצלצל גם בתחנה. בוחרים היכן בכל שעון מעורר בטלפון: אלה שהוגדרו קודם יצלצלו היכן שצלצלו</string>
     <string name="alarm_skipped">דילוג: %1$s</string>
     <string name="schedule_station">המכשיר הזה הוא תחנה. כדי לשנות כאן שעונים מעוררים, אשרו שוב שזה אתם</string>
     <string name="linked_title">מכשירים מקושרים</string>

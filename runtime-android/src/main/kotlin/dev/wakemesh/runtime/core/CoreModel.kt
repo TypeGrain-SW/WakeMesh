@@ -86,10 +86,10 @@ data class NodeGroup(
 enum class PlanDelivery {
     CONFIRMED,
 
-    /** The peer has not confirmed the last changes, so it may ring by its old plan. */
+    /** The peer has not confirmed the last changes or has refused them, so it may ring by its old plan. */
     WAITING,
 
-    /** Nothing was heard for so long that unconfirmed changes may have been given up, or since the start of the process. */
+    /** Since the start of the process the peer has not confirmed anything. */
     UNKNOWN,
 }
 

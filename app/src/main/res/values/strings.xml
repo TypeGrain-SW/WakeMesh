@@ -40,7 +40,7 @@
     <string name="armed_unknown">no information</string>
     <string name="contact_unknown">no information</string>
     <string name="contact_now">connected now</string>
-    <string name="plan_waiting">%1$s has not confirmed the last changes yet. Until it connects, it may ring by its old plan</string>
+    <string name="plan_waiting">%1$s has not confirmed the last changes yet. Until it does, it may ring by its old plan</string>
     <string name="plan_unknown">No information about the plan on %1$s. Until it connects, it may ring by an old one</string>
     <string name="risk_none">none found</string>
     <string name="risk_may_not_ring">may not ring</string>
@@ -109,7 +109,7 @@
     <string name="auth_no_core">No connection to the alarm service</string>
     <string name="auth_retry">Try again</string>
     <string name="devices_title">Devices</string>
-    <string name="pair_done_next">Alarms now go to both devices. Open an alarm to choose where it rings: the ones set before ring where they did</string>
+    <string name="pair_done_next">Alarms set on the phone can now ring on the station too. Choose where in each alarm on the phone. The ones set before ring where they did</string>
     <string name="alarm_skipped">Skipped: %1$s</string>
     <string name="schedule_station">This device is a station. To change alarms here, confirm once more that it is you</string>
     <string name="linked_title">Linked devices</string>

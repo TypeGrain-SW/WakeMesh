@@ -75,6 +75,7 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         }
         if (!snapshot.canEdit) item { StationCard(actions.onUnlockEditing) }
         items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
+        items(snapshot.devices.filter { it.isLeaving }) { LeavingCard(it) }
         // Only the phone sends plans.
         if (!snapshot.isStation) items(snapshot.others.filter { it.contact?.plans != PlanDelivery.CONFIRMED }) { PlanCard(it) }
         ui.error?.let { error ->
@@ -111,6 +112,17 @@ private fun IssueCard(issue: ReadinessIssue, onFix: (ReadinessIssue) -> Unit) {
             if (issue != ReadinessIssue.STORAGE_FAILED) {
                 OutlinedButton({ onFix(issue) }) { Text(stringResource(R.string.issue_open_settings)) }
             }
+        }
+    }
+}
+
+/** A removed station keeps its old plan until it connects. */
+@Composable
+private fun LeavingCard(device: LinkedDevice) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp).semantics(mergeDescendants = true) {}) {
+            Text(deviceName(device), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.linked_leaving), color = MaterialTheme.colorScheme.error)
         }
     }
 }

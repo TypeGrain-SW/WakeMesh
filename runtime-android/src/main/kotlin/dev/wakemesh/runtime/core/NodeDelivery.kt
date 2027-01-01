@@ -82,7 +82,7 @@ internal class WaitingMessages(
         if (messages.remove(key)?.isDurable == true) onDisk { outbox.remove(key) }
     }
 
-    /** They have not confirmed a plan. An expired one counts until it is forgotten. */
+    /** They have not confirmed a plan that is still in the queue. */
     fun peersWithUnconfirmedPlans(): Set<DeviceId> =
         messages.values.filter { DeliveryPolicy.isSchedule(it.payload.kind) }.map { it.key.recipient }.toSet()
 
@@ -172,15 +172,12 @@ internal class NodeDelivery(
     fun contacts(): Map<String, PeerContact> {
         val unconfirmed = queue.peersWithUnconfirmedPlans()
         return (state.household.members - state.self).associate { peer ->
-            val isConnected = isConnected(peer)
-            val last = lastContacts[peer]
             val plans = when {
-                peer in unconfirmed -> PlanDelivery.WAITING
-                // A plan that was not confirmed for so long has left the queue.
-                isConnected || last != null && utcMs - last < DeliveryPolicy.SCHEDULE_TTL_MS -> PlanDelivery.CONFIRMED
+                peer in unconfirmed || messenger.plans.isLost(peer) -> PlanDelivery.WAITING
+                messenger.plans.isConfirmed(peer) -> PlanDelivery.CONFIRMED
                 else -> PlanDelivery.UNKNOWN
             }
-            peer.value to PeerContact(isConnected, last, plans)
+            peer.value to PeerContact(isConnected(peer), lastContacts[peer], plans)
         }
     }
 

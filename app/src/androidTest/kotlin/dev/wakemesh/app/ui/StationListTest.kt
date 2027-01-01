@@ -85,6 +85,19 @@ class StationListTest {
     }
 
     @Test
+    fun aRemovedStationThatMayStillRingIsShown() {
+        val sample = sampleSnapshot().copy(issues = emptySet())
+        val snapshot = sample.copy(
+            devices = sample.devices.filter { it.deviceId == "station-o" }.map { it.copy(isLeaving = true, contact = null) },
+            alarms = emptyList(),
+        )
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+        compose.onNodeWithText(text(R.string.linked_leaving), substring = true).assertExists()
+        compose.onNodeWithText(text(R.string.pair_role_office), substring = true).assertExists()
+    }
+
+    @Test
     fun anAlarmOfThePhoneIsNotChangedOnAStation() {
         val sample = sampleSnapshot().copy(issues = emptySet())
         val snapshot = sample.copy(

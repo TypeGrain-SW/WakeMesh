@@ -39,7 +39,7 @@
     <string name="armed_unknown">нет сведений</string>
     <string name="contact_unknown">нет сведений</string>
     <string name="contact_now">на связи</string>
-    <string name="plan_waiting">%1$s: последние изменения ещё не подтверждены. До соединения это устройство может звонить по старому плану</string>
+    <string name="plan_waiting">%1$s: последние изменения ещё не подтверждены. До подтверждения это устройство может звонить по старому плану</string>
     <string name="plan_unknown">%1$s: нет сведений о плане. До соединения это устройство может звонить по старому плану</string>
     <string name="risk_none">не обнаружен</string>
     <string name="risk_may_not_ring">может не прозвонить</string>
@@ -108,7 +108,7 @@
     <string name="auth_no_core">Нет связи со службой будильника</string>
     <string name="auth_retry">Повторить</string>
     <string name="devices_title">Устройства</string>
-    <string name="pair_done_next">Теперь будильники передаются между устройствами. Где звонить, выбирается в каждом будильнике: поставленные раньше звонят там же, где и раньше</string>
+    <string name="pair_done_next">Теперь будильники с телефона могут звонить и на станции. Где звонить, выбирается на телефоне в каждом будильнике: поставленные раньше звонят там же, где и раньше</string>
     <string name="alarm_skipped">Пропуск: %1$s</string>
     <string name="schedule_station">Это устройство — станция. Чтобы менять здесь будильники, подтвердите ещё раз, что это вы</string>
     <string name="linked_title">Связанные устройства</string>
