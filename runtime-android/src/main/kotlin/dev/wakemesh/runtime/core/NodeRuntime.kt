@@ -72,9 +72,10 @@ internal class NodeRuntime(
         group: GroupRecord? = persisted.group,
         farewells: Map<String, GroupRecord> = persisted.farewells,
         keyChanges: Map<String, KeyChange> = persisted.keyChanges,
+        wasRemoved: Boolean = persisted.wasRemoved,
     ) {
         try {
-            persisted = store.commit(persisted, next, group, farewells, keyChanges)
+            persisted = store.commit(persisted, next, group, farewells, keyChanges, wasRemoved)
             stored = persisted
             writeFailed = false
             clearJournal()

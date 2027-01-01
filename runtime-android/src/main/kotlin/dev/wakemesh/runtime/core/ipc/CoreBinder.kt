@@ -125,6 +125,12 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
         return edit(sessionId, if (alarmId == null || day == null) null else AlarmEdit.Skip(alarmId, day, skip))
     }
 
+    override fun dismissRemoval(sessionId: String?): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return EditResult.SESSION_ENDED.name
+        return blocking(EditResult.FAILED) { client.dismissRemoval(uid, sessionId) }.name
+    }
+
     override fun pairInvite(sessionId: String?, withCode: Boolean): Boolean =
         pair(sessionId, PairingCommand.Invite(withCode))
 

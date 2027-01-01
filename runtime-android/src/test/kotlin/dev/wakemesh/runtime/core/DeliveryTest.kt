@@ -448,6 +448,34 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a removed station tells that until the person has seen it or it is paired again`() = onPair {
+        it.startWithAlarm()
+        suspend fun isTold() = PrivateUi(it.station).run {
+            runCurrent()
+            views.last().wasRemoved
+        }
+        assertFalse(isTold())
+        it.removeStation()
+        assertFalse(PrivateUi(it.phone).run { runCurrent(); views.last().wasRemoved })
+        it.station.restartProcess()
+        it.station.core.refresh()
+        assertTrue(isTold())
+
+        val ui = PrivateUi(it.station)
+        assertEquals(EditResult.SESSION_ENDED, ui.client.dismissRemoval(OWN_UID, "another session"))
+        it.station.diskFull = true
+        assertEquals(EditResult.FAILED, ui.client.dismissRemoval(OWN_UID, ui.sessionId))
+        it.station.diskFull = false
+        assertTrue(isTold())
+        val again = PrivateUi(it.station)
+        assertEquals(EditResult.SAVED, again.client.dismissRemoval(OWN_UID, again.sessionId))
+        assertFalse(isTold())
+        it.station.restartProcess()
+        it.station.core.refresh()
+        assertFalse(isTold())
+    }
+
+    @Test
     fun `a removal that the phone could not save has not happened`() = onPair {
         it.startWithAlarm()
         it.phone.diskFull = true
@@ -493,6 +521,7 @@ class DeliveryTest {
         runCurrent()
 
         assertEquals(4, it.station.epoch)
+        assertFalse(it.station.memory.saved().wasRemoved)
         it.saveForBoth("08:00")
         // The first alarm has moved to the phone, and the station has learned that too.
         val times = it.station.state.alarms.values.filter { record -> record.spec?.target(it.station.state.self) != null }
@@ -643,7 +672,7 @@ class DeliveryTest {
         it.phone.core.reconcilePeriodically()
         assertEquals(setOf(station), it.phone.notReady.rows)
 
-        // The rows cannot be read at the start, so the receipt alone proves nothing until the next check.
+        // The rows are not read at the start but at the next check. PeerReadinessTest covers the time between them.
         it.phone.notReady.isBroken = true
         it.phone.restartProcess()
         it.phone.core.refresh()

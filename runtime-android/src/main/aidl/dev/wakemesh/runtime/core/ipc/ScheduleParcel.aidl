@@ -11,4 +11,6 @@ parcelable ScheduleParcel {
     /** False when this session may only look. */
     boolean canEdit;
     DeviceParcel[] devices;
+    /** The phone has removed this station, and the person has not dismissed the notice. */
+    boolean wasRemoved;
 }

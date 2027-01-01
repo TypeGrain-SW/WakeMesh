@@ -50,6 +50,7 @@ class ListActions(
     val onDevices: () -> Unit,
     val onUnlockEditing: () -> Unit,
     val onClose: () -> Unit,
+    val onRemovalSeen: () -> Unit = {},
 )
 
 @Composable
@@ -73,6 +74,7 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
                 OutlinedButton(actions.onClose) { Text(stringResource(R.string.schedule_close)) }
             }
         }
+        if (snapshot.wasRemoved) item { RemovedCard(ui.isBusy, actions.onRemovalSeen) }
         if (!snapshot.canEdit) item { StationCard(actions.onUnlockEditing) }
         items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
         items(snapshot.devices.filter { it.isLeaving }) { LeavingCard(it) }
@@ -89,6 +91,17 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         }
         if (snapshot.alarms.isEmpty()) item { Text(stringResource(R.string.schedule_empty)) }
         items(snapshot.alarms, key = { it.draft.alarmId.orEmpty() }) { AlarmCard(it, ui, tick, actions) }
+    }
+}
+
+/** Otherwise the alarms of the phone would just be gone from the list. */
+@Composable
+private fun RemovedCard(isBusy: Boolean, onSeen: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.removed_notice), color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onSeen, enabled = !isBusy) { Text(stringResource(R.string.removed_seen)) }
+        }
     }
 }
 

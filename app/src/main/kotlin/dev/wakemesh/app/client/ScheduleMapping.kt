@@ -24,6 +24,7 @@ internal fun ScheduleParcel.toSnapshot() = ScheduleSnapshot(
     issues = issues.map(ReadinessIssue::valueOf).toSet(),
     canEdit = canEdit,
     devices = devices.map { it.toLinked() },
+    wasRemoved = wasRemoved,
 )
 
 private fun AlarmViewParcel.toItem() = AlarmItem(

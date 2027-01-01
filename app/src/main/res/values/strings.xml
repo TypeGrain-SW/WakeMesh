@@ -112,6 +112,8 @@
     <string name="pair_done_next">Alarms set on the phone can now ring on the station too. Choose where in each alarm on the phone. The ones set before ring where they did</string>
     <string name="alarm_skipped">Skipped: %1$s</string>
     <string name="schedule_station">This device is a station. To change alarms here, confirm once more that it is you</string>
+    <string name="removed_notice">The phone has removed this device from its group. Alarms set on the phone no longer ring here. Alarms set on this device stay</string>
+    <string name="removed_seen">Got it</string>
     <string name="linked_title">Linked devices</string>
     <string name="linked_phone">Phone</string>
     <string name="linked_station">Station</string>

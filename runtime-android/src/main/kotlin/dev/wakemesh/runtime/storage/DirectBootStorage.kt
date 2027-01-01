@@ -113,6 +113,7 @@ class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = D
             group: GroupRecord?,
             farewells: Map<String, GroupRecord>,
             keyChanges: Map<String, KeyChange>,
+            wasRemoved: Boolean,
         ): StoredState = withContext(io) {
             val events = LockedJournal.between(base.state, next)
             if (events.isEmpty()) return@withContext base.copy(state = next)

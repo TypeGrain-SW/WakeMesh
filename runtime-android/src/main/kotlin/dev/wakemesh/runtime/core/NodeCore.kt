@@ -225,6 +225,26 @@ class NodeCore(
         }
     }
 
+    /** The person has read that the phone has removed this station. */
+    suspend fun dismissRemoval(caller: Caller, sessionId: String): EditResult = serial {
+        val runtime = runtime(WakeSource.SYSTEM)
+        val state = runtime.stored.state
+        when {
+            admit(caller, sessionId, LocalCommand.Perform(Operation.VIEW_PRIVATE_STATE), state) != Admission.Allowed ->
+                EditResult.SESSION_ENDED
+            runtime.mode != StorageMode.FULL -> EditResult.FAILED
+            else -> try {
+                runtime.commit(state, mustPersist = true, wasRemoved = false)
+                EditResult.SAVED
+            } catch (e: StorageException) {
+                parts.log("The notice about the removal stays: ${e.javaClass.simpleName}")
+                EditResult.FAILED
+            } finally {
+                publish(runtime)
+            }
+        }
+    }
+
     /** For work of the core outside the engine. */
     suspend fun permits(caller: Caller, sessionId: String, operation: Operation): Boolean = serial {
         val state = runtime(WakeSource.SYSTEM).stored.state
@@ -397,7 +417,7 @@ class NodeCore(
         val transition = engine.reduce(runtime.stored.state, Input.LeaveGroup, parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the owner cannot leave" }
         // With the composition goes the trust in the former owner: an old one that comes again finds no group.
-        runtime.commit(transition.state, mustPersist = true, group = null, farewells = emptyMap(), keyChanges = emptyMap())
+        runtime.commit(transition.state, mustPersist = true, group = null, emptyMap(), emptyMap(), wasRemoved = true)
         parts.log("Removed from the group")
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
@@ -416,7 +436,7 @@ class NodeCore(
         require(group.verified() != null) { "the composition was checked with another trust" }
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
-        runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership), keyChanges)
+        runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership), keyChanges, wasRemoved = false)
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
     }
@@ -697,6 +717,7 @@ class NodeCore(
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
         mutableView.value = CoreView(
             state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady(), runtime.unclear(), runtime.stored.keyChanges.keys,
+            runtime.stored.wasRemoved,
         )
         mutableGroup.value = group
     }

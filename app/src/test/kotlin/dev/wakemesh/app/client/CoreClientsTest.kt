@@ -145,6 +145,11 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return connection
             }
 
+            override fun dismissRemoval(sessionId: String): String {
+                calls += "seen:$sessionId"
+                return EditResult.SAVED.name
+            }
+
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
                 beforeGrant()
@@ -175,6 +180,7 @@ private class FakeCore : ICore.Default(), CoreSource {
 private fun schedule() = ScheduleParcel().apply {
     selfId = "self"
     zoneId = "Asia/Jerusalem"
+    wasRemoved = true
     issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
     devices = arrayOf(
         DeviceParcel().apply {
@@ -282,6 +288,15 @@ class CoreClientsTest {
         assertEquals(ArmedState.FAILED, item.status.single().armed)
         assertEquals(RiskState.MAY_NOT_RING, item.status.single().risk)
         assertEquals(listOf(LocalDate.parse("2027-01-10")), item.skippedDates)
+    }
+
+    @Test
+    fun `the notice about a removal is shown and dismissed`() {
+        core.beforeGrant = { core.privateCallback.onSchedule("s1", schedule()) }
+        val session = signIn()
+        assertEquals(true, session.schedule.value?.wasRemoved)
+        assertEquals(EditResult.SAVED, runBlocking { session.dismissRemoval() })
+        assertTrue("seen:s1" in core.calls)
     }
 
     @Test

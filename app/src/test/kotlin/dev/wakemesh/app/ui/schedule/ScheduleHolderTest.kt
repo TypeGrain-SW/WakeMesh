@@ -234,6 +234,11 @@ private class ScriptedSession : PrivateScheduleSession {
         return answer.await()
     }
 
+    override suspend fun dismissRemoval(): EditResult {
+        calls += "seen"
+        return answer.await()
+    }
+
     override fun touch() {
         touches++
     }

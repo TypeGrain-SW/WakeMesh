@@ -111,6 +111,8 @@
     <string name="pair_done_next">Теперь будильники с телефона могут звонить и на станции. Где звонить, выбирается на телефоне в каждом будильнике: поставленные раньше звонят там же, где и раньше</string>
     <string name="alarm_skipped">Пропуск: %1$s</string>
     <string name="schedule_station">Это устройство — станция. Чтобы менять здесь будильники, подтвердите ещё раз, что это вы</string>
+    <string name="removed_notice">Телефон удалил это устройство из своей группы. Будильники, поставленные на телефоне, здесь больше не звонят. Поставленные на этом устройстве остались</string>
+    <string name="removed_seen">Понятно</string>
     <string name="linked_title">Связанные устройства</string>
     <string name="linked_phone">Телефон</string>
     <string name="linked_station">Станция</string>

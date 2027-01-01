@@ -83,10 +83,11 @@ class MemoryStore : StateStore {
         group: GroupRecord?,
         farewells: Map<String, GroupRecord>,
         keyChanges: Map<String, KeyChange>,
+        wasRemoved: Boolean,
     ): StoredState {
         val actual = rows?.node?.sequence
         if (actual != base.sequence) throw StaleCommitException(base.sequence, actual)
-        return write(base, StoredState(next, base.sequence + 1, group, farewells, keyChanges))
+        return write(base, StoredState(next, base.sequence + 1, group, farewells, keyChanges, wasRemoved))
     }
 
     override suspend fun countAttempt(id: dev.wakemesh.domain.model.EffectId) {

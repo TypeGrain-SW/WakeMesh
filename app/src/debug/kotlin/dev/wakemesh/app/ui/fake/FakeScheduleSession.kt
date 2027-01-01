@@ -44,6 +44,11 @@ class FakeScheduleSession(initial: ScheduleSnapshot = sampleSnapshot()) : Privat
         }
     }
 
+    override suspend fun dismissRemoval(): EditResult {
+        schedule.value = schedule.value?.copy(wasRemoved = false)
+        return EditResult.SAVED
+    }
+
     override fun touch() = Unit
 
     private fun update(change: (List<AlarmItem>) -> List<AlarmItem>): EditResult {

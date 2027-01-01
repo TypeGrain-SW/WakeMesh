@@ -44,6 +44,7 @@ data class StateRows(
             membership?.toRecord(),
             farewells.associate { it.deviceId to it.toRecord() },
             keyChanges.associate { it.deviceId to it.toChange() },
+            node.wasRemoved,
         )
     }
 }
@@ -79,6 +80,7 @@ data class RowChanges(
                     sequence = sequence,
                     deviceId = next.self.value,
                     payload = StateCodec.encode(NodeHeader(next.household, next.presence, next.bootId)),
+                    wasRemoved = after.wasRemoved,
                 ),
                 alarms = changed(previous?.alarms, next.alarms).map { it.toRow() },
                 occurrences = changed(previous?.occurrences, next.occurrences).map { it.toRow() },

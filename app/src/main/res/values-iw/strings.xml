@@ -111,6 +111,8 @@
     <string name="pair_done_next">מעכשיו שעונים מעוררים מהטלפון יכולים לצלצל גם בתחנה. בוחרים היכן בכל שעון מעורר בטלפון: אלה שהוגדרו קודם יצלצלו היכן שצלצלו</string>
     <string name="alarm_skipped">דילוג: %1$s</string>
     <string name="schedule_station">המכשיר הזה הוא תחנה. כדי לשנות כאן שעונים מעוררים, אשרו שוב שזה אתם</string>
+    <string name="removed_notice">הטלפון הסיר את המכשיר הזה מהקבוצה שלו. שעונים מעוררים שהוגדרו בטלפון כבר לא יצלצלו כאן. אלה שהוגדרו במכשיר הזה נשארו</string>
+    <string name="removed_seen">הבנתי</string>
     <string name="linked_title">מכשירים מקושרים</string>
     <string name="linked_phone">טלפון</string>
     <string name="linked_station">תחנה</string>

@@ -70,6 +70,8 @@ data class PrivateView(
     val canEdit: Boolean,
     /** Empty while this node is alone and nobody is leaving. */
     val devices: List<DeviceView>,
+    /** The phone has taken this station out of its group, and the person has not dismissed the notice. */
+    val wasRemoved: Boolean = false,
 )
 
 internal object PrivateViewBuilder {
@@ -83,6 +85,7 @@ internal object PrivateViewBuilder {
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
         devices = view.group?.let { devices(it, view, addressOf) }.orEmpty(),
+        wasRemoved = view.wasRemoved,
     )
 
     /**
