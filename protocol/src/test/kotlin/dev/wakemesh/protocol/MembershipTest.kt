@@ -22,6 +22,8 @@ import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 
+private const val CLOUD_ROUTE = "3f0c7a52-90de-4b1c-8a6f-5d2e71b9c048"
+
 class MembershipTest {
     private val codec = WireCodec()
     private val owner = keyPair()
@@ -174,7 +176,15 @@ class MembershipTest {
         invalid("long", "document.members[1].hpke_key") { second { setHpkeKey(Scenario.key(1, Wm1.MAX_PUBLIC_KEY_BYTES + 1)) } },
         invalid("key of another member", "document.members") { second { setTlsKey(getMembers(2).tlsKey) } },
         invalid("one key for two purposes", "document.members") { second { setTlsKey(signKey) } },
+        invalid("upper case", "document.cloud_route") { setCloudRoute(CLOUD_ROUTE.uppercase()) },
+        invalid("the id of the group", "document.cloud_route") { setCloudRoute(groupId) },
     )
+
+    @Test
+    fun `the address at the relay is optional and comes with the composition`() {
+        assertEquals("", verified(signed(document())).document.cloudRoute)
+        assertEquals(CLOUD_ROUTE, verified(signed(document().setCloudRoute(CLOUD_ROUTE))).document.cloudRoute)
+    }
 
     @Test
     fun `an unknown role or right does not block a revocation and grants nothing`() {

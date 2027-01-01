@@ -48,7 +48,7 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
      * @throws java.security.GeneralSecurityException when the key store does not sign
      */
     fun found(groupId: String, epoch: Long, station: Member): VerifiedMembership =
-        sign(groupId, epoch, listOf(self.asMember(DeviceRole.PHONE), station))
+        sign(groupId, epoch, listOf(self.asMember(DeviceRole.PHONE), station), cloudRoute = "")
 
     /**
      * The next composition.
@@ -61,7 +61,7 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
         require(document.ownerId == self.deviceId && station.deviceId != self.deviceId) { "not our composition" }
         val (same, others) = document.membersList.partition { it.deviceId == station.deviceId }
         if (same.isNotEmpty() && !mayReplace) throw MemberExistsException(same.single())
-        return sign(document.groupId, document.epoch + 1, others + station)
+        return next(document, others + station)
     }
 
     /**
@@ -74,7 +74,7 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
         require(document.ownerId == self.deviceId && deviceId != self.deviceId) { "not our composition" }
         val others = document.membersList.filter { it.deviceId != deviceId }
         require(others.size < document.membersCount) { "not a member" }
-        return sign(document.groupId, document.epoch + 1, others)
+        return next(document, others)
     }
 
     /**
@@ -87,12 +87,28 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
         val document = current.document
         require(document.ownerId == self.deviceId && signKey != self.signKey) { "not our composition or the same key" }
         val members = document.membersList.map { if (it.deviceId == self.deviceId) it.toBuilder().setSignKey(signKey).build() else it }
-        return sign(document.groupId, document.epoch + 1, members)
+        return next(document, members)
     }
 
-    private fun sign(groupId: String, epoch: Long, members: List<Member>): VerifiedMembership {
+    /**
+     * The next composition, with [route] as the address of the group at the relay. Null turns the cloud off for
+     * every member that gets it.
+     *
+     * @throws CompositionException when [route] is not a UUID or is the id of the group
+     */
+    fun useCloud(current: VerifiedMembership, route: String?): VerifiedMembership {
+        val document = current.document
+        require(document.ownerId == self.deviceId && route.orEmpty() != document.cloudRoute) { "not our composition or no change" }
+        return next(document, document.membersList, route.orEmpty())
+    }
+
+    private fun next(document: MembershipDocument, members: List<Member>, cloudRoute: String = document.cloudRoute) =
+        sign(document.groupId, document.epoch + 1, members, cloudRoute)
+
+    private fun sign(groupId: String, epoch: Long, members: List<Member>, cloudRoute: String): VerifiedMembership {
         val document = MembershipDocument.newBuilder()
-            .setGroupId(groupId).setEpoch(epoch).setOwnerId(self.deviceId).addAllMembers(members).build()
+            .setGroupId(groupId).setEpoch(epoch).setOwnerId(self.deviceId).addAllMembers(members)
+            .setCloudRoute(cloudRoute).build()
         val bytes = when (val encoded = encodeMembershipDocument(document)) {
             is EncodeResult.Encoded -> ByteString.copyFrom(encoded.bytes)
             is EncodeResult.Rejected -> throw CompositionException(encoded.error)

@@ -23,6 +23,12 @@ internal fun validateMembershipDocument(document: MembershipDocument): WireError
         // A shared key would let one device pass for another or be used for two purposes.
         ?: checkUnique(document.membersList.flatMap { listOf(it.tlsKey, it.signKey, it.hpkeKey) }, "document.members")
         ?: ensure(document.membersList.any { it.deviceId == document.ownerId }, "document.owner_id", "is not a member")
+        ?: if (document.cloudRoute.isEmpty()) null else cloudRoute(document)
+
+/** The id of the group is visible in the local network, so it must not open the relay. */
+private fun cloudRoute(document: MembershipDocument): WireError? =
+    checkUuid(document.cloudRoute, "document.cloud_route")
+        ?: ensure(document.cloudRoute != document.groupId, "document.cloud_route", "is the id of the group")
 
 // Unknown roles and rights are accepted: refusing them would also refuse the revocation in the same document.
 private fun member(member: Member, field: String): WireError? =
