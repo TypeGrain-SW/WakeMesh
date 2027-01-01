@@ -14,4 +14,6 @@ parcelable DeviceParcel {
     long lastContactUtcMs = -1;
     /** Null for this device and for one that was removed. The two fields above then mean nothing. */
     @nullable String plans;
+    /** In the local network: of this device now, of another one when it was last seen. */
+    @nullable String address;
 }

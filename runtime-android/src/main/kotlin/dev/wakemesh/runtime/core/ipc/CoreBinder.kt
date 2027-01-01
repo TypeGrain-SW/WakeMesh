@@ -7,6 +7,7 @@ import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.ClientHub
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ForeignCallerException
 import dev.wakemesh.runtime.core.PairingCommand
@@ -163,6 +164,13 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
         if (sessionId == null) return RemovalResult.REFUSED.name
         if (deviceId == null) return RemovalResult.FAILED.name
         return blocking(RemovalResult.FAILED) { client.removeDevice(uid, sessionId, deviceId) }.name
+    }
+
+    override fun connectDevice(sessionId: String?, deviceId: String?, address: String?): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return ConnectResult.REFUSED.name
+        if (deviceId == null || address == null) return ConnectResult.FAILED.name
+        return blocking(ConnectResult.FAILED) { client.connectDevice(uid, sessionId, deviceId, address) }.name
     }
 
     private fun pair(sessionId: String?, command: PairingCommand): Boolean {

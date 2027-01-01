@@ -125,6 +125,14 @@
     <string name="linked_not_removed">Удаление не подтверждено. Посмотрите в список: если станция ещё там, повторите</string>
     <string name="linked_may_not_ring">Будильник на этом устройстве может не прозвонить. Вернитесь к будильникам, там видна причина</string>
     <string name="linked_removing">Удаляем…</string>
+    <string name="linked_connected">Сейчас на связи</string>
+    <string name="linked_not_connected">Сейчас нет связи</string>
+    <string name="linked_address">Адрес в сети: %1$s</string>
+    <string name="linked_enter_address">Указать адрес</string>
+    <string name="linked_enter_address_description">Указать адрес: %1$s</string>
+    <string name="linked_address_title">Где находится %1$s?</string>
+    <string name="linked_address_text">Нужно, только если устройства в одной сети не находят друг друга. Откройте на том устройстве «Связанные устройства»: его адрес показан там в строке «Это устройство». Введите его здесь</string>
+    <string name="linked_connect">Соединить</string>
     <string name="pair_station_title">Это устройство — станция</string>
     <string name="pair_station_text">Управлять ей будет телефон. Оба устройства должны быть в одной локальной сети</string>
     <string name="pair_station_button">Показать адрес</string>

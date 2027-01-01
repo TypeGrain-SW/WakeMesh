@@ -62,6 +62,8 @@ data class LinkedDevice(
     val isLeaving: Boolean,
     /** Null for this device and for one that was removed. */
     val contact: PeerContact? = null,
+    /** In the local network: of this device now, of another one when it was last seen. */
+    val address: String? = null,
 ) {
     /** Tells two stations of one place apart: each shows its own code on its own screen. */
     val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT).chunked(CODE_LENGTH / 2).joinToString("-")
@@ -97,6 +99,9 @@ interface PairingSession {
 
     /** Takes a station out of the group of this phone. The list itself comes with the schedule. */
     fun remove(deviceId: String)
+
+    /** The person has read [address] on that device. The list shows whether it is connected. */
+    fun connectTo(deviceId: String, address: String)
 
     /** Also closes a result. */
     fun cancel()

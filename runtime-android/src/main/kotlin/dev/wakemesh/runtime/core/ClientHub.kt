@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.runtime.pairing.PairingManager
@@ -10,6 +11,7 @@ import dev.wakemesh.runtime.security.AuthStart
 import dev.wakemesh.runtime.security.Caller
 import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.MonotonicClock
+import dev.wakemesh.runtime.security.Operation
 import dev.wakemesh.runtime.security.Role
 import dev.wakemesh.runtime.security.SessionEnded
 import dev.wakemesh.runtime.security.SessionManager
@@ -162,6 +164,13 @@ class ClientHub(
             return core.removeMember(caller, sessionId, deviceId)
         }
 
+        /** The person has read the address of a device on its screen. Needs the same confirmation as a pairing. */
+        suspend fun connectDevice(uid: Int, sessionId: String, deviceId: String, address: String): ConnectResult {
+            verify(caller, uid)
+            if (!core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return ConnectResult.REFUSED
+            return parts.transport.connectTo(DeviceId(deviceId), address)
+        }
+
         fun close() {
             sessions.disconnect(caller)
             subscription.getAndSet(null)?.cancel()
@@ -180,7 +189,7 @@ class ClientHub(
                     while (true) {
                         // The session may have ended while this job was waiting for a thread.
                         val session = sessions.session(caller, sessionId) ?: return@collectLatest
-                        val view = PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs, session.role)
+                        val view = PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs, session.role, parts.transport::addressOf)
                         if (view != shown) events.onSchedule(sessionId, view)
                         shown = view
                         // The time alone ends a ring of another device: nothing changes in the core then.

@@ -17,6 +17,7 @@ import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ReadinessIssue
@@ -79,6 +80,7 @@ private class FakeCore : ICore.Default(), CoreSource {
     var saved: AlarmParcel? = null
 
     var acceptsPairing = true
+    var connection: String? = ConnectResult.STARTED.name
     var removal: String? = RemovalResult.REMOVED.name
 
     /** Runs before the answer to a removal. */
@@ -128,6 +130,11 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return removal
             }
 
+            override fun connectDevice(sessionId: String, deviceId: String, address: String): String? {
+                calls += "connect:$deviceId:$address"
+                return connection
+            }
+
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
                 beforeGrant()
@@ -171,6 +178,7 @@ private fun schedule() = ScheduleParcel().apply {
             role = "PHONE"
             isSelf = true
             isOwner = true
+            address = "192.0.2.1"
         },
     )
     alarms = arrayOf(
@@ -432,12 +440,32 @@ class CoreClientsTest {
         assertEquals(
             listOf(
                 LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true),
-                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
+                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, address = "192.0.2.1"),
             ),
             devices,
         )
         assertEquals("1A2B-3C4D", devices.first().code)
         assertTrue(checkNotNull(session.schedule.value).mayNotRing)
+    }
+
+    @Test
+    fun `an address goes to the core, and every problem has its own screen`() {
+        val session = signIn()
+        mapOf(
+            ConnectResult.STARTED.name to PairingUi.Idle,
+            ConnectResult.REFUSED.name to PairingUi.Refused,
+            ConnectResult.NO_NETWORK.name to PairingUi.Failed(PairingProblem.NO_NETWORK),
+            ConnectResult.FAILED.name to PairingUi.Failed(PairingProblem.CONNECTION),
+            "NEWER" to PairingUi.Failed(PairingProblem.CONNECTION),
+            null to PairingUi.Failed(PairingProblem.CONNECTION),
+        ).entries.forEachIndexed { index, (answer, expected) ->
+            core.connection = answer
+            session.connectTo("x", "192.0.2.7")
+            eventually { core.calls.count { it == "connect:x:192.0.2.7" } == index + 1 }
+            session.pairing.await { it == expected }
+            session.cancel()
+            session.pairing.await { it == PairingUi.Idle }
+        }
     }
 
     @Test

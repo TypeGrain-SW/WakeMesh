@@ -115,6 +115,21 @@ internal data class CoreView(
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }
 
+/** Answer to an address that the person has typed. */
+enum class ConnectResult {
+    /** The address is kept and tried. The list of devices shows whether it was right. */
+    STARTED,
+
+    /** The session has ended, may not manage members or needs a new confirmation of the person. */
+    REFUSED,
+
+    /** The address is kept for the next local network. */
+    NO_NETWORK,
+
+    /** Not an address, not a member, or the connections do not work. */
+    FAILED,
+}
+
 /** Answer to the removal of a station. */
 enum class RemovalResult {
     REMOVED,

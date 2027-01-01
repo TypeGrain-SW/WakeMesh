@@ -6,13 +6,16 @@ import dev.wakemesh.channel.link.PeerLinkEvents
 import dev.wakemesh.channel.link.PeerLinks
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.core.PeerTransport
+import dev.wakemesh.runtime.pairing.deviceAddress
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.Closeable
 import java.io.IOException
 import java.net.BindException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.GeneralSecurityException
 import java.security.ProviderException
@@ -53,6 +56,13 @@ class LanTransport(
     override fun send(peer: DeviceId, frame: ByteArray) {
         // Without a connection the message stays in the queue and is sent again.
         val _ = session?.links?.send(peer.value, frame)
+    }
+
+    override fun addressOf(device: DeviceId): String? = session?.addressOf(device.value)?.hostAddress
+
+    override fun connectTo(peer: DeviceId, address: String): ConnectResult {
+        val target = deviceAddress(address) ?: return ConnectResult.FAILED
+        return session?.connectTo(peer.value, target) ?: ConnectResult.FAILED
     }
 
     /** Works until it is cancelled. Blocks its thread for the key store and the sockets. */
@@ -205,6 +215,20 @@ class LanTransport(
             names.filterValues { !links.isConnected(it) }.forEach { (name, peer) ->
                 addresses.find(name)?.let { links.connect(peer, InetSocketAddress(it, lanPort(groupId, peer))) }
             }
+        }
+
+        fun addressOf(device: String): InetAddress? =
+            if (device == selfId) network?.address else addresses.find(lanName(groupId, device))
+
+        /** Without a network the address waits in [addresses] for the next one. */
+        fun connectTo(peer: String, address: InetAddress): ConnectResult {
+            if (peer == selfId || peer !in members) return ConnectResult.FAILED
+            // It has called in the meantime, and its own address is the right one.
+            if (links.isConnected(peer)) return ConnectResult.STARTED
+            addresses.save(lanName(groupId, peer), address)
+            if (network == null) return ConnectResult.NO_NETWORK
+            links.connectToHost(peer, InetSocketAddress(address, lanPort(groupId, peer)))
+            return ConnectResult.STARTED
         }
 
         /** The peer has found this node, perhaps from a new address. */

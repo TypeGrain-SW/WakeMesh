@@ -612,8 +612,8 @@ class DeliveryTest {
         val contact = PeerContact(isConnected = false, it.phone.clock.utcMs, PlanDelivery.CONFIRMED)
         assertEquals(
             listOf(
-                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, contact = null),
-                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false, contact),
+                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, contact = null, address = null),
+                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false, contact, address = null),
             ),
             ui.views.last().devices,
         )
@@ -1108,6 +1108,32 @@ class DeliveryTest {
         assertEquals(1, it.station.state.alarms.size)
         assertNotNull(it.station.nextTimer)
         assertTrue(it.phone.state.alarms.isEmpty())
+    }
+
+    @Test
+    fun `addresses are shown, and a new one is taken only after a fresh managing confirmation`() = onPair {
+        it.start()
+        val (phone, station) = it.phone.state.self to it.station.state.self
+        val taken = mutableListOf<kotlin.Pair<DeviceId, String>>()
+        val addresses = mapOf(phone to "192.0.2.1", station to "192.0.2.2")
+        val inner = it.phone.transport
+        it.phone.transport = object : PeerTransport by inner {
+            override fun addressOf(device: DeviceId) = addresses[device]
+
+            override fun connectTo(peer: DeviceId, address: String): ConnectResult {
+                taken += peer to address
+                return ConnectResult.NO_NETWORK
+            }
+        }
+        assertEquals(ConnectResult.REFUSED, PrivateUi(it.phone).run { client.connectDevice(OWN_UID, sessionId, station.value, "192.0.2.3") })
+        val ui = it.managing(it.phone)
+        assertEquals(addresses.mapKeys { (id, _) -> id.value }, ui.views.last().devices.associate { view -> view.deviceId to view.address })
+        assertThrows<ForeignCallerException> { ui.client.connectDevice(OWN_UID + 1, ui.sessionId, station.value, "192.0.2.3") }
+        assertEquals(ConnectResult.REFUSED, ui.client.connectDevice(OWN_UID, "another session", station.value, "192.0.2.3"))
+        assertTrue(taken.isEmpty())
+
+        assertEquals(ConnectResult.NO_NETWORK, ui.client.connectDevice(OWN_UID, ui.sessionId, station.value, "192.0.2.3"))
+        assertEquals(listOf(station to "192.0.2.3"), taken)
     }
 
     @Test

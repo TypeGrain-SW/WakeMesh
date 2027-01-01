@@ -125,6 +125,14 @@
     <string name="linked_not_removed">ההסרה לא אושרה. בדקו ברשימה: אם התחנה עדיין שם, נסו שוב</string>
     <string name="linked_may_not_ring">ייתכן ששעון מעורר במכשיר הזה לא יצלצל. חזרו לשעונים המעוררים כדי לראות למה</string>
     <string name="linked_removing">מסירים…</string>
+    <string name="linked_connected">מחובר כעת</string>
+    <string name="linked_not_connected">אין חיבור כעת</string>
+    <string name="linked_address">כתובת ברשת: %1$s</string>
+    <string name="linked_enter_address">הזנת כתובת</string>
+    <string name="linked_enter_address_description">הזנת כתובת: %1$s</string>
+    <string name="linked_address_title">איפה נמצא %1$s?</string>
+    <string name="linked_address_text">נדרש רק כשהמכשירים באותה רשת לא מוצאים זה את זה. פתחו במכשיר ההוא את ״מכשירים מקושרים״: הכתובת שלו מופיעה שם תחת ״המכשיר הזה״. הזינו אותה כאן</string>
+    <string name="linked_connect">התחברות</string>
     <string name="pair_station_title">המכשיר הזה הוא תחנה</string>
     <string name="pair_station_text">הטלפון ינהל אותה. שני המכשירים צריכים להיות באותה רשת מקומית</string>
     <string name="pair_station_button">הצגת הכתובת</string>

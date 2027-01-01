@@ -6,12 +6,14 @@ import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.ScheduleParcel
+import dev.wakemesh.runtime.pairing.PairingProblem
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.LocalDate
@@ -206,6 +208,16 @@ class PrivateAccess(
                 RemovalResult.FAILED, null -> PairingUi.NotRemoved
             }
             showRemoval(result)
+        }
+
+        override fun connectTo(deviceId: String, address: String) = ordered {
+            val answer = scope.ipc(null) { client.channel?.connectDevice(id, deviceId, address) }
+            when (ConnectResult.entries.find { it.name == answer }) {
+                ConnectResult.STARTED -> Unit
+                ConnectResult.REFUSED -> pairing.value = PairingUi.Refused
+                ConnectResult.NO_NETWORK -> pairing.value = PairingUi.Failed(PairingProblem.NO_NETWORK)
+                ConnectResult.FAILED, null -> pairing.value = PairingUi.Failed(PairingProblem.CONNECTION)
+            }
         }
 
         private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()

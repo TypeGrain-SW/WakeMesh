@@ -67,6 +67,9 @@ class PairingForm {
     var role by mutableStateOf(StationRole.BEDROOM)
     var canControlRing by mutableStateOf(true)
 
+    /** Typed for a linked device that was not found by itself. */
+    var linkedAddress by mutableStateOf("")
+
     /** The camera is on. */
     var isScanning by mutableStateOf(false)
     var isCameraRefused by mutableStateOf(false)
@@ -89,6 +92,8 @@ class PairingActions(
     val onDecline: () -> Unit,
     /** Takes a station out of the group, after a question. */
     val onRemove: (deviceId: String) -> Unit,
+    /** Connects to a device that was not found by itself. */
+    val onConnect: (deviceId: String, address: String) -> Unit,
     /** Ends the attempt or closes its result. */
     val onCancel: () -> Unit,
     /** Settings of the application, for a refused permission. */
@@ -136,7 +141,7 @@ fun PairingScreen(
                         Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
                     } else {
                         if (mayNotRing && devices.isNotEmpty()) Warning(R.string.linked_may_not_ring)
-                        DeviceList(devices, actions)
+                        DeviceList(devices, form, actions)
                         Start(form, actions)
                     }
                     PairingUi.Preparing -> {

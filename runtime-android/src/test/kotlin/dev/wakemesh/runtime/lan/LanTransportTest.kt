@@ -7,6 +7,7 @@ import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.security.NodeKeys
@@ -291,6 +292,49 @@ class LanTransportTest {
 
         await("connection") { owner isConnectedTo office && office isConnectedTo owner }
         await("new address") { owner.addresses.find(officeName) == Loopback(2).address }
+    }
+
+    @Test
+    fun `an address from the owner connects at once and is used again later`() {
+        air.isBlocked = true
+        val owner = Node(15)
+        val office = Node(16)
+        val officeId = DeviceId(office.id)
+        assertEquals(ConnectResult.FAILED, owner.transport.connectTo(officeId, "127.0.0.1"))
+        val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
+        owner.join(composition)
+        office.join(composition)
+        await("address of this node") { owner.transport.addressOf(DeviceId(owner.id)) == "127.0.0.1" }
+        assertEquals(null, owner.transport.addressOf(officeId))
+
+        listOf("", "localhost", "127.0.0", "example.com").forEach { assertEquals(ConnectResult.FAILED, owner.transport.connectTo(officeId, it)) }
+        assertEquals(ConnectResult.FAILED, owner.transport.connectTo(DeviceId(owner.id), "127.0.0.1"))
+        assertEquals(ConnectResult.FAILED, owner.transport.connectTo(DeviceId(phone.id), "127.0.0.1"))
+        assertEquals(ConnectResult.STARTED, owner.transport.connectTo(officeId, "127.0.0.1"))
+        await("connection") { owner isConnectedTo office && office isConnectedTo owner }
+        assertEquals("127.0.0.1", owner.transport.addressOf(officeId))
+
+        // The dialog was still open when the connection came. What works is not replaced.
+        assertEquals(ConnectResult.STARTED, owner.transport.connectTo(officeId, "127.0.0.9"))
+        assertEquals("127.0.0.1", owner.transport.addressOf(officeId))
+    }
+
+    @Test
+    fun `an address entered without a network is used in the next one`() {
+        air.isBlocked = true
+        val owner = Node(17)
+        val office = Node(18)
+        val officeId = DeviceId(office.id)
+        val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
+        owner.network.value = null
+        owner.join(composition)
+        await("session") { owner.transport.connectTo(officeId, "127.0.0.1") == ConnectResult.NO_NETWORK }
+        assertEquals("127.0.0.1", owner.transport.addressOf(officeId))
+        assertEquals(Loopback(1).address, owner.addresses.find(lanName(GROUP, office.id)))
+
+        office.join(composition)
+        owner.network.value = Loopback(1)
+        await("connection") { owner isConnectedTo office && office isConnectedTo owner }
     }
 
     @Test

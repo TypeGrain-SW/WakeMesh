@@ -126,6 +126,14 @@
     <string name="linked_not_removed">The removal is not confirmed. Look at the list: if the station is still there, try again</string>
     <string name="linked_may_not_ring">An alarm on this device may not ring. Go back to the alarms to see why</string>
     <string name="linked_removing">Removing…</string>
+    <string name="linked_connected">Connected now</string>
+    <string name="linked_not_connected">Not connected now</string>
+    <string name="linked_address">Address in the network: %1$s</string>
+    <string name="linked_enter_address">Enter address</string>
+    <string name="linked_enter_address_description">Enter address: %1$s</string>
+    <string name="linked_address_title">Where is %1$s?</string>
+    <string name="linked_address_text">Needed only when the devices do not find each other in one network. On that device open “Linked devices”: its address is shown there under “This device”. Enter it here</string>
+    <string name="linked_connect">Connect</string>
     <string name="pair_station_title">This device is a station</string>
     <string name="pair_station_text">The phone will manage it. Both devices must be in the same local network</string>
     <string name="pair_station_button">Show address</string>

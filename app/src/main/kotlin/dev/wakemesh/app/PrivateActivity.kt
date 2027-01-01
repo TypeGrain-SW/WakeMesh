@@ -148,6 +148,7 @@ class PrivateActivity : ComponentActivity() {
             onConfirm = session::confirm,
             onDecline = session::decline,
             onRemove = session::remove,
+            onConnect = { deviceId, address -> withNetwork { session.connectTo(deviceId, address) } },
             onCancel = session::cancel,
             onSettings = { SystemSettings.openApplication(this) },
             onUnlock = model::openDevices,

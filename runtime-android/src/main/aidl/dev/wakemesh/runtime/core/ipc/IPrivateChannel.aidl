@@ -29,4 +29,6 @@ interface IPrivateChannel {
     boolean pairCancel(String sessionId);
     /** Takes a station out of the group of this phone. Returns the name of RemovalResult. */
     String removeDevice(String sessionId, String deviceId);
+    /** Where the person has seen the device. Returns the name of ConnectResult. */
+    String connectDevice(String sessionId, String deviceId, String address);
 }
