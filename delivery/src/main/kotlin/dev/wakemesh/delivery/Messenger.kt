@@ -189,7 +189,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
             ACCEPTED
         }
         else -> payload.toInput(origin)?.let { input ->
-            node.apply(listOf(input), "network", corr).single().also { if (input is Input.UpsertAlarm) onPlan(input, it) }
+            node.apply(listOf(input), "network", corr).single().also {
+                if (input is Input.UpsertAlarm) onPlan(input, it)
+                if (it.code == ResultCode.APPLIED) onChange(input, origin.senderId)
+            }
         } ?: ACCEPTED
     }
 
@@ -197,6 +200,12 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     private suspend fun onPlan(input: Input.UpsertAlarm, reply: Reply) {
         val started = input.stamps.any { it.baseUtcMs <= node.utcMs }
         if (reply.code == ResultCode.APPLIED && started) sync.requestAll("late-plan")
+    }
+
+    /** APPLIED says that the change is known here. Only a comparison can tell the author that an old ring stays. */
+    private suspend fun onChange(input: Input, author: DeviceId) {
+        if (input !is Input.UpsertAlarm && input !is Input.DeleteAlarm) return
+        if (node.state.lastOutdatedRingUtcMs(author, node.utcMs) != null) sync.request(author, "old-ring")
     }
 
     private suspend fun onAck(origin: Origin.Remote, ack: Ack, corr: String) {

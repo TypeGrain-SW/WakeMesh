@@ -81,9 +81,13 @@ internal object PrivateViewBuilder {
         devices = view.group?.let { devices(it, view.peers) }.orEmpty(),
     )
 
-    /** The author tells only the targets about changes, so a station that was taken out has an outdated copy. */
+    /**
+     * The author tells only the targets about changes, so a station that was taken out has an outdated copy.
+     * It is shown only while a ring that had already started for the group is still ahead here.
+     */
     private fun isShown(record: AlarmRecord, state: State): Boolean =
-        record.spec?.target(state.self) != null || state.household.ownerId == state.self || canChange(record, state)
+        record.spec?.target(state.self) != null || state.household.ownerId == state.self || canChange(record, state) ||
+            state.occurrences.values.any { it.id.alarmId == record.alarmId && it.isWaiting && state.self in it.targets }
 
     private fun canChange(record: AlarmRecord, state: State): Boolean =
         record.writerId == state.self || record.writerId !in state.household.members

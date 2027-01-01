@@ -723,6 +723,50 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a deletion that is late over a living connection leaves the warning until the old ring`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 600))))
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T06:59")) }
+        it.onWay = { null }
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T07:01")) }
+        it.onWay = { frame -> frame }
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(it.station.onlyAlarm().deleted)
+        assertEquals(at("2027-01-04T07:10"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a station that is taken out after the start shows the alarm until its last ring`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))))
+        runCurrent()
+        it.advanceBothTo("2027-01-04T07:10")
+        val alarm = it.managing(it.phone).views.last().alarms.single()
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(daily(it.phone, "07:00", alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertEquals(at("2027-01-04T07:30"), it.managing(it.station).views.last().alarms.single().nextUtcMs)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        runCurrent()
+        assertTrue(it.managing(it.station).views.last().alarms.isEmpty())
+    }
+
+    @Test
     fun `a snapshot of several pages is confirmed only when the station has saved all of it`() = onPair {
         it.start()
         // More alarms than one page has records.
