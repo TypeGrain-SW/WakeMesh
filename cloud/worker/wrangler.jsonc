@@ -14,9 +14,9 @@
       "routes": [{ "pattern": "relay-staging.wakemesh.dev", "custom_domain": true }],
       "workers_dev": false,
       "preview_urls": false,
-      // Requests carry the addresses of homes: nothing about them is kept.
+      // Requests carry the addresses of homes: the Worker writes no logs.
       "observability": { "enabled": false },
-      // Groups are kept and served in the European Union only.
+      // Groups are stored in the European Union. Cloudflare may receive the request elsewhere, see docs/adr/008.
       "vars": { "JURISDICTION": "eu" },
       "durable_objects": { "bindings": [{ "name": "GROUPS", "class_name": "GroupRelay" }] }
     }

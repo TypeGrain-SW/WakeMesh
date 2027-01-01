@@ -24,7 +24,7 @@ node test/with-relay.mjs ../../gradlew -p ../.. :channel:test
 
 `wakemesh-relay-staging`, адрес `https://relay-staging.wakemesh.dev`. Только для выдуманных данных: группу создаёт тот, у кого есть `ENROLL_KEY`, остальным сервер отвечает 403. Данные лежат в Евросоюзе, журналы выключены.
 
-Ключ есть в двух местах: секрет Worker и файл `ENROLL_KEY=…` в профиле того, кто разворачивает, вне репозиториев. В репозиторий, журналы и CI он не попадает. Развёртывание ручное, с компьютера, где выполнен `wrangler login`:
+Ключ есть в двух местах: секрет Worker и файл `ENROLL_KEY=…` в профиле того, кто разворачивает, вне репозиториев. В репозиторий, журналы и CI он не попадает. Ключ создаётся случайным, не короче 32 байт (например, `openssl rand -base64 32`): число попыток его угадать сервер не ограничивает. Развёртывание ручное, с компьютера, где выполнен `wrangler login`:
 
 ```bash
 npx wrangler deploy --env staging --dry-run
@@ -38,7 +38,8 @@ npx wrangler secret put ENROLL_KEY --env staging
 Проверка клиентом приложения, из корня репозитория, с ключом из файла:
 
 ```bash
-WAKEMESH_RELAY_URL=https://relay-staging.wakemesh.dev WAKEMESH_ENROLL_KEY=… \
+WAKEMESH_RELAY_URL=https://relay-staging.wakemesh.dev \
+WAKEMESH_ENROLL_KEY="$(sed -n 's/^ENROLL_KEY=//p' <файл с ключом> | tr -d '\r')" \
   ./gradlew :channel:test --rerun --tests 'dev.wakemesh.channel.cloud.RealRelayTest'
 ```
 
