@@ -314,7 +314,7 @@ class ExpectedPlan(private val self: DeviceId) {
         }
         if (ring != null) return ring.postpone(round ?: (ring.round + 1), resumeUtcMs, pressedOffsetSec ?: ring.target.offsetSec, sample, now)
         val known = snoozes[id]
-        val newer = known == null || (round ?: 0) > known.round || round == known.round && 
+        val newer = known == null || (round ?: 0) > known.round || round == known.round &&
             (resumeUtcMs > known.resumeUtcMs || resumeUtcMs == known.resumeUtcMs && (pressedOffsetSec ?: 0) > known.pressedOffsetSec)
         if (round != null && revision != null && newer) snoozes[id] = Snoozed(round, resumeUtcMs, pressedOffsetSec ?: 0, sample, revision)
     }

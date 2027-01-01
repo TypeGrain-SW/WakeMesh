@@ -163,4 +163,3 @@ private fun Occurrence.unarmed(self: DeviceId): Occurrence {
     val plan = targets[self] ?: return this
     return copy(targets = targets + (self to plan.copy(armState = ArmState.IDLE)))
 }
-
