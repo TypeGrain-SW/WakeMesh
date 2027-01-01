@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.pairing
 
+import com.google.protobuf.ByteString
 import dev.wakemesh.channel.TlsIdentity
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
@@ -164,6 +165,16 @@ class PairingManagerTest {
         phone.await<PairingState.Done>()
         assertEquals(3, station.group?.epoch)
         assertEquals(2, phone.group?.membersCount)
+    }
+
+    @Test
+    fun `a station whose record of the group is damaged can join again`() = runBlocking {
+        pair()
+        val damaged = checkNotNull(station.node.group).copy(message = ByteString.copyFromUtf8("damaged"))
+        station.node = station.node.copy(group = damaged)
+        pair()
+        assertEquals(phone.group, station.group)
+        assertEquals(3, station.group?.epoch)
     }
 
     @Test

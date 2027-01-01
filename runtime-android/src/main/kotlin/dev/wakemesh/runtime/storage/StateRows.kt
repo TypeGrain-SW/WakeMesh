@@ -23,6 +23,7 @@ data class StateRows(
     val effects: List<EffectRow>,
     val membership: MembershipRow? = null,
     val farewells: List<FarewellRow> = emptyList(),
+    val keyChanges: List<KeyChangeRow> = emptyList(),
 ) {
     /** @throws CorruptDataException when a row cannot be read; nothing is dropped silently. */
     fun toStored(): StoredState {
@@ -37,7 +38,13 @@ data class StateRows(
             presence = header.presence,
             bootId = header.bootId,
         )
-        return StoredState(state, node.sequence, membership?.toRecord(), farewells.associate { it.deviceId to it.toRecord() })
+        return StoredState(
+            state,
+            node.sequence,
+            membership?.toRecord(),
+            farewells.associate { it.deviceId to it.toRecord() },
+            keyChanges.associate { it.deviceId to it.toChange() },
+        )
     }
 }
 
@@ -57,6 +64,8 @@ data class RowChanges(
     val deletesMembership: Boolean,
     val farewells: List<FarewellRow>,
     val deletedFarewells: List<String>,
+    val keyChanges: List<KeyChangeRow>,
+    val deletedKeyChanges: List<String>,
 ) {
     companion object {
         /** Difference between two commits; [before] is null for a new node. */
@@ -85,6 +94,9 @@ data class RowChanges(
                 farewells = after.farewells.filter { (id, record) -> before?.farewells?.get(id) != record }
                     .map { (id, record) -> record.toFarewell(id) },
                 deletedFarewells = removed(before?.farewells, after.farewells).toList(),
+                keyChanges = after.keyChanges.filter { (id, change) -> before?.keyChanges?.get(id) != change }
+                    .map { (id, change) -> change.toRow(id) },
+                deletedKeyChanges = removed(before?.keyChanges, after.keyChanges).toList(),
             )
         }
 
@@ -121,6 +133,22 @@ private fun FarewellRow.toRecord() = GroupRecord(
     MembershipTrust(groupId, ownerId, ByteString.copyFrom(ownerSignKey)),
     ByteString.copyFrom(message),
 )
+
+private fun KeyChange.toRow(deviceId: String) = KeyChangeRow(
+    deviceId = deviceId,
+    groupId = next.trust.groupId,
+    ownerId = next.trust.ownerId,
+    lastSignKey = last.trust.ownerSignKey.toByteArray(),
+    lastMessage = last.message.toByteArray(),
+    nextSignKey = next.trust.ownerSignKey.toByteArray(),
+    nextMessage = next.message.toByteArray(),
+)
+
+private fun KeyChangeRow.toChange(): KeyChange {
+    fun record(signKey: ByteArray, message: ByteArray) =
+        GroupRecord(MembershipTrust(groupId, ownerId, ByteString.copyFrom(signKey)), ByteString.copyFrom(message))
+    return KeyChange(record(lastSignKey, lastMessage), record(nextSignKey, nextMessage))
+}
 
 private fun AlarmRecord.toRow() = AlarmRow(alarmId.value, writerId.value, revision, StateCodec.encode(this))
 

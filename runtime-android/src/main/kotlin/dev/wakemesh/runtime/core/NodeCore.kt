@@ -34,6 +34,7 @@ import dev.wakemesh.runtime.security.Caller
 import dev.wakemesh.runtime.security.DenyReason
 import dev.wakemesh.runtime.security.LocalCommand
 import dev.wakemesh.runtime.security.LocalCommandGate
+import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.Operation
 import dev.wakemesh.runtime.security.PublicStateBuilder
 import dev.wakemesh.runtime.security.RingTokens
@@ -43,6 +44,7 @@ import dev.wakemesh.runtime.security.TokenSource
 import dev.wakemesh.runtime.security.toPublicResult
 import dev.wakemesh.runtime.storage.FileContent
 import dev.wakemesh.runtime.storage.GroupRecord
+import dev.wakemesh.runtime.storage.KeyChange
 import dev.wakemesh.runtime.storage.LoadResult
 import dev.wakemesh.runtime.storage.LockedProjection
 import dev.wakemesh.runtime.storage.PlanProjection
@@ -127,6 +129,7 @@ class NodeCore(
             if (isCheck) watchdog.follow(runtime.stored.state, renews = true)
             if (input == PERIODIC) {
                 runtime.delivery?.sweep()
+                forgetSpareSignKey(runtime)
                 publishPeers(runtime)
             }
         }
@@ -292,27 +295,93 @@ class NodeCore(
     }
 
     private suspend fun removeMember(runtime: NodeRuntime, deviceId: String) {
-        if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
-        val current = requireNotNull(runtime.stored.group?.verified()) { "no group" }
-        val selfId = runtime.stored.state.self.value
-        val keys = parts.nodeKeys().signingIn(current, selfId) ?: throw StorageException("The signing key is lost")
-        val self = NodeIdentity(selfId, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
-        val next = GroupOwner(self, keys.signer).remove(current, deviceId)
+        val current = ownGroup(runtime)
+        val next = ownerWith(signingKeys(runtime, current), runtime).remove(current, deviceId)
         putInForce(runtime, next, current.nextTrust)
     }
+
+    /**
+     * Replaces the signing key of this phone (ADR-007). The stations learn the new one now or at their next connection,
+     * and the old key stays until all of them have confirmed it. The caller has already asked the owner.
+     *
+     * @throws StorageException when nothing was saved
+     * @throws IllegalArgumentException when this node is not the owner
+     * @throws IllegalStateException when a station has not confirmed the previous replacement
+     * @throws GeneralSecurityException when the key store makes no key or does not sign
+     */
+    internal suspend fun replaceSignKey(): Unit = serial {
+        val runtime = runtime(WakeSource.SYSTEM)
+        val current = ownGroup(runtime)
+        // The place of the old key is needed for the next one.
+        check(runtime.stored.keyChanges.isEmpty()) { "a station has not confirmed the last key" }
+        val keys = signingKeys(runtime, current)
+        val added = parts.signKeys.addSignKey(keys.signKey)
+        val next = ownerWith(keys, runtime).replaceSignKey(current, added.signKey)
+        putInForce(runtime, next, current.nextTrust, keyChangesTo(next, current, runtime.stored))
+        forgetSpareSignKey(runtime)
+    }
+
+    private fun ownGroup(runtime: NodeRuntime): VerifiedMembership {
+        if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
+        val current = requireNotNull(runtime.stored.group?.verified()) { "no group" }
+        require(current.document.ownerId == runtime.stored.state.self.value) { "not the owner" }
+        return current
+    }
+
+    private fun signingKeys(runtime: NodeRuntime, composition: VerifiedMembership): NodeKeys =
+        parts.nodeKeys().signingIn(composition, runtime.stored.state.self.value) ?: throw StorageException("The signing key is lost")
+
+    private fun ownerWith(keys: NodeKeys, runtime: NodeRuntime) =
+        GroupOwner(NodeIdentity(runtime.stored.state.self.value, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey), keys.signer)
+
+    /** Everybody who knows the previous key: the stations, and the removed ones that have not confirmed the removal. */
+    private fun keyChangesTo(next: VerifiedMembership, current: VerifiedMembership, stored: StoredState): Map<String, KeyChange> {
+        val record = GroupRecord.of(next, current.nextTrust)
+        val last = checkNotNull(stored.group)
+        val stations = current.document.membersList.map { it.deviceId } - stored.state.self.value
+        return stations.associateWith { KeyChange(last, record) } + stored.farewells.mapValues { (_, known) -> KeyChange(known, record) }
+    }
+
+    /**
+     * The previous key goes when nobody needs it, and so does a new one that never came into use. Only while the last
+     * write has succeeded: after a failed one it is not certain which composition is on the disk.
+     */
+    private fun forgetSpareSignKey(runtime: NodeRuntime) {
+        val stored = runtime.stored
+        if (!runtime.storageOk || runtime.mode != StorageMode.FULL || stored.keyChanges.isNotEmpty()) return
+        if (stored.group?.trust?.ownerId != stored.state.self.value) return
+        try {
+            val composition = stored.group.verified() ?: return
+            val keys = signingKeys(runtime, composition)
+            if (keys.hasSpareSignKey) parts.signKeys.keepSignKey(keys.signKey)
+        } catch (e: StorageException) {
+            spareKeyStays(e)
+        } catch (e: GeneralSecurityException) {
+            spareKeyStays(e)
+        } catch (e: ProviderException) {
+            spareKeyStays(e)
+        }
+    }
+
+    private fun spareKeyStays(e: Exception) = parts.log("An old signing key was not deleted: ${e.javaClass.simpleName}")
 
     /** The owner has taken this station out: only its own alarms stay (ADR-004). */
     private suspend fun leaveGroup(runtime: NodeRuntime) {
         val transition = engine.reduce(runtime.stored.state, Input.LeaveGroup, parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the owner cannot leave" }
         // With the composition goes the trust in the former owner: an old one that comes again finds no group.
-        runtime.commit(transition.state, mustPersist = true, group = null, farewells = emptyMap())
+        runtime.commit(transition.state, mustPersist = true, group = null, farewells = emptyMap(), keyChanges = emptyMap())
         parts.log("Removed from the group")
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
     }
 
-    private suspend fun putInForce(runtime: NodeRuntime, membership: VerifiedMembership, trust: MembershipTrust) {
+    private suspend fun putInForce(
+        runtime: NodeRuntime,
+        membership: VerifiedMembership,
+        trust: MembershipTrust,
+        keyChanges: Map<String, KeyChange> = runtime.stored.keyChangesAfter(membership),
+    ) {
         val state = runtime.stored.state
         val household = membership.toHousehold()
         require(state.self in household.members) { "this node is not a member" }
@@ -320,7 +389,7 @@ class NodeCore(
         require(group.verified() != null) { "the composition was checked with another trust" }
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
-        runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership))
+        runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership), keyChanges)
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
     }
@@ -332,6 +401,12 @@ class NodeCore(
         val left = last?.verified()?.document?.membersList.orEmpty().map { it.deviceId } - members
         val added = if (last == null) emptyMap() else left.associateWith { last }
         return (farewells + added).filter { (id, record) -> id !in members && record.trust.groupId == next.document.groupId }
+    }
+
+    /** A station that was paired again with other keys got the present composition then, and its old keys are gone. */
+    private fun StoredState.keyChangesAfter(next: VerifiedMembership): Map<String, KeyChange> = keyChanges.filter { (id, change) ->
+        val member = next.keysOf(id)
+        change.next.trust.groupId == next.document.groupId && (member == null || member == change.next.verified()?.keysOf(id))
     }
 
     private fun admit(caller: Caller, sessionId: String, command: LocalCommand, state: State): Admission =
@@ -498,6 +573,7 @@ class NodeCore(
         override val state get() = runtime.stored.state
         override val group get() = runtime.stored.group
         override val farewells get() = runtime.stored.farewells
+        override val keyChanges get() = runtime.stored.keyChanges
         override val isSaved get() = runtime.isSaved
         override val isReady get() = runtime.canRing(mutableView.value?.facts ?: parts.facts()) &&
             state.occurrences.values.none { it.isWaiting && it.targets[state.self]?.armState == ArmState.FAILED }
@@ -527,7 +603,14 @@ class NodeCore(
         override suspend fun leaveGroup() = leaveGroup(runtime)
 
         override suspend fun forgetFarewell(peer: DeviceId) {
-            runtime.commit(state, mustPersist = true, farewells = farewells - peer.value)
+            runtime.commit(state, mustPersist = true, farewells = farewells - peer.value, keyChanges = keyChanges - peer.value)
+            forgetSpareSignKey(runtime)
+            publish(runtime)
+        }
+
+        override suspend fun forgetKeyChange(peer: DeviceId) {
+            runtime.commit(state, mustPersist = true, keyChanges = keyChanges - peer.value)
+            forgetSpareSignKey(runtime)
             publish(runtime)
         }
 

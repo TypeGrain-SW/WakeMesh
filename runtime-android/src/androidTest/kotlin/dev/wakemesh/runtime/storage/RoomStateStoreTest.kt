@@ -165,6 +165,20 @@ class RoomStateStoreTest {
         assertEquals(LoadResult.Loaded(one), store.load())
     }
 
+    @Test
+    fun keyChangesAreSavedAndForgottenOneByOne() = runBlocking {
+        val store = RoomStateStore(database)
+        fun record(key: String) = GroupRecord(MembershipTrust("group", "P", ByteString.copyFromUtf8(key)), ByteString.copyFromUtf8("of $key"))
+        val change = KeyChange(record("first"), record("second"))
+        val alone = store.create(planned())
+        val two = store.commit(alone, alone.state, keyChanges = mapOf("B" to change, "O" to change))
+        assertEquals(LoadResult.Loaded(two), store.load())
+        val other = change.copy(last = record("third"))
+        val one = store.commit(two, two.state, keyChanges = mapOf("O" to other))
+        assertEquals(mapOf("O" to other), one.keyChanges)
+        assertEquals(LoadResult.Loaded(one), store.load())
+    }
+
     /** The rows are written by SQL, because the DAO knows only the last version. */
     @Test
     fun planOfVersion1SurvivesTheMigration() = runBlocking {
@@ -246,6 +260,35 @@ class RoomStateStoreTest {
         assertEquals(group, loaded.stored.group)
         assertTrue(loaded.stored.farewells.isEmpty())
         assertEquals(listOf("m"), messages.map { it.messageId })
+    }
+
+    @Test
+    fun planGroupAndFarewellsOfVersion4SurviveTheMigration() = runBlocking {
+        val group = GroupRecord(MembershipTrust("group", "P", ByteString.copyFromUtf8("key")), ByteString.copyFromUtf8("document"))
+        val rows = RowChanges.between(null, StoredState(planned(), 3, group, mapOf("B" to group)))
+        val membership = checkNotNull(rows.membership)
+        migrations.createDatabase(NAME, 4).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            execSQL(
+                "INSERT INTO membership (id, groupId, ownerId, ownerSignKey, message) VALUES (0, ?, ?, ?, ?)",
+                arrayOf<Any>(membership.groupId, membership.ownerId, membership.ownerSignKey, membership.message),
+            )
+            execSQL(
+                "INSERT INTO farewell (deviceId, groupId, ownerId, ownerSignKey, message) VALUES ('B', ?, ?, ?, ?)",
+                arrayOf<Any>(membership.groupId, membership.ownerId, membership.ownerSignKey, membership.message),
+            )
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val loaded = RoomStateStore(migrated).load() as LoadResult.Loaded
+        migrated.close()
+        assertEquals(planned().alarms, loaded.stored.state.alarms)
+        assertEquals(group, loaded.stored.group)
+        assertEquals(mapOf("B" to group), loaded.stored.farewells)
+        assertTrue(loaded.stored.keyChanges.isEmpty())
     }
 
     /** Every version step also needs a test with a plan, see above. */

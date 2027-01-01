@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import com.google.protobuf.ByteString
 import dev.wakemesh.channel.EcdsaP256Verifier
 import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
@@ -35,6 +36,7 @@ import dev.wakemesh.protocol.v1.DeviceStatus
 import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
+import dev.wakemesh.runtime.storage.KeyChange
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StorageException
 import java.security.GeneralSecurityException
@@ -105,6 +107,10 @@ internal class WaitingMessages(
         get() = DeliveryPolicy.isAction(payload.kind) || DeliveryPolicy.isSchedule(payload.kind)
 }
 
+/** Who a member is. Only the keys: the owner may change the role and the rights. Null when it is not a member. */
+internal fun VerifiedMembership.keysOf(deviceId: String): Triple<ByteString, ByteString, ByteString>? =
+    document.membersList.firstOrNull { it.deviceId == deviceId }?.let { Triple(it.tlsKey, it.signKey, it.hpkeKey) }
+
 /** The core as the delivery sees it. Used only in the serial handler. */
 internal interface DeliveryHost {
     val state: State
@@ -112,6 +118,9 @@ internal interface DeliveryHost {
 
     /** See [dev.wakemesh.runtime.storage.StoredState.farewells]. */
     val farewells: Map<String, GroupRecord>
+
+    /** See [dev.wakemesh.runtime.storage.StoredState.keyChanges]. */
+    val keyChanges: Map<String, KeyChange>
 
     /** False while the memory knows more than the disk. */
     val isSaved: Boolean
@@ -137,6 +146,13 @@ internal interface DeliveryHost {
     suspend fun leaveGroup()
 
     /**
+     * [peer] knows the present signing key of this owner.
+     *
+     * @throws StorageException when nothing was saved
+     */
+    suspend fun forgetKeyChange(peer: DeviceId)
+
+    /**
      * [peer] knows that it was removed.
      *
      * @throws StorageException when nothing was saved
@@ -153,13 +169,18 @@ internal class NodeDelivery(
     private val host: DeliveryHost,
     private val parts: CoreParts,
 ) : DeliveryNode {
-    /** Everything that depends on the composition in force. */
+    /** Everything that depends on one composition. */
     private class Protection(val record: GroupRecord, val composition: VerifiedMembership, val sealer: FrameSealer, val opener: FrameOpener)
 
     private val codec = WireCodec()
     private val messenger = Messenger(this, PAGE_RECORDS)
     private var protection: Protection? = null
-    private val farewells = HashMap<String, Protection>()
+
+    /** With the compositions that the devices in the farewells and key changes know. */
+    private val others = HashMap<GroupRecord, Protection>()
+
+    /** Key changes that the peer has confirmed and the disk may not know about yet. */
+    private val caughtUp = HashMap<String, KeyChange>()
 
     /** Only in memory: after a restart the first connection tells more than an old time. */
     private val lastContacts = HashMap<DeviceId, Long>()
@@ -175,6 +196,7 @@ internal class NodeDelivery(
     /** The composition goes first: a peer with an older one could not use anything else. */
     suspend fun onLinkUp(peer: DeviceId) {
         lastContacts[peer] = utcMs
+        keyChangeFor(peer)?.let { return sendKeyChange(peer, it) }
         if (peer.value in host.farewells) return sendFarewell(peer)
         sendGroup(peer)
         readiness.onLinkUp(peer)
@@ -226,12 +248,14 @@ internal class NodeDelivery(
     suspend fun onGroupChanged() {
         messenger.sweep()
         (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
-        sendFarewells()
+        remindLagging()
     }
 
     suspend fun sweep() {
         messenger.sweep()
-        sendFarewells()
+        others.keys.retainAll(host.farewells.values + host.keyChanges.values.flatMap { listOf(it.last, it.next) })
+        caughtUp.toMap().forEach { (peer, change) -> saveCaughtUp(DeviceId(peer), change) }
+        remindLagging()
     }
 
     /**
@@ -240,6 +264,8 @@ internal class NodeDelivery(
      */
     suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
         lastContacts[peer] = utcMs
+        val change = keyChangeFor(peer)
+        if (change != null && !catchUp(peer, change, frame)) return
         if (peer.value in host.farewells) return onFarewellAnswer(peer, frame)
         val protection = protection() ?: return
         when (val result = protection.opener.open(frame, protection.composition, utcMs)) {
@@ -307,9 +333,7 @@ internal class NodeDelivery(
         }
     }
 
-    /** Only the keys: the owner may change the role and the rights. */
-    private fun VerifiedMembership.self() =
-        document.membersList.firstOrNull { it.deviceId == state.self.value }?.let { Triple(it.tlsKey, it.signKey, it.hpkeKey) }
+    private fun VerifiedMembership.self() = keysOf(state.self.value)
 
     /** Not repeated: a message that meets another epoch brings the compositions together again. */
     private fun sendGroup(peer: DeviceId) {
@@ -332,11 +356,77 @@ internal class NodeDelivery(
         bytes?.let { parts.transport.send(peer, it) }
     }
 
-    private fun sendFarewells() = host.farewells.keys.map(::DeviceId).filter(::isConnected).forEach(::sendFarewell)
+    /** The connected devices that have not confirmed a new signing key or their removal. */
+    private fun remindLagging() = (host.keyChanges.keys + host.farewells.keys).map(::DeviceId).filter(::isConnected).forEach { peer ->
+        val change = keyChangeFor(peer)
+        if (change != null) sendKeyChange(peer, change) else if (peer.value in host.farewells) sendFarewell(peer)
+    }
 
-    /** The composition without [peer], protected with the last one that it was in: it knows no other (ADR-004). */
+    /**
+     * The step that [peer] has to take before it can understand anything else of this node (ADR-007). Null also when
+     * the peer was removed before the change: then the composition with the new key is its farewell.
+     */
+    private fun keyChangeFor(peer: DeviceId): KeyChange? =
+        host.keyChanges[peer.value]?.takeIf { it != caughtUp[peer.value] && it.last != host.farewells[peer.value] }
+
+    /** Signed with the previous key, because [peer] does not know the new one. */
+    private fun sendKeyChange(peer: DeviceId, change: KeyChange) {
+        val last = protection(change.last) ?: return
+        val next = protection(change.next)?.composition ?: return
+        val message = QueuedMessage(
+            MessageKey(newId(), peer), Payload.Membership(next.message), utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "key",
+        )
+        seal(message, last.composition.document.epoch, last)?.let { parts.transport.send(peer, it) }
+    }
+
+    /**
+     * Any frame that [peer] has signed in the epoch of the change or later proves that it knows the new key. Its answer
+     * alone would not do: when that is lost, the peer no longer accepts the change and does not repeat the answer.
+     *
+     * @return false when the peer still lags, and nothing else in the frame counts
+     */
+    private suspend fun catchUp(peer: DeviceId, change: KeyChange, frame: ByteArray): Boolean {
+        val next = protection(change.next) ?: return false
+        val epoch = next.opener.signedEpoch(frame, next.composition, peer.value)
+        if (epoch == null) {
+            refused("unproven, while a key change waits")
+            return false
+        }
+        if (epoch < next.composition.document.epoch) {
+            if (asksForComposition(next.opener.open(frame, next.composition, utcMs))) sendKeyChange(peer, change)
+            return false
+        }
+        caughtUp[peer.value] = change
+        saveCaughtUp(peer, change)
+        // What was said since the change did not go out.
+        if (isConnected(peer)) onLinkUp(peer)
+        return true
+    }
+
+    /** Not every old frame does: the change as the reply to a refusal of the change would never end. */
+    private fun asksForComposition(result: OpenResult): Boolean = when (result) {
+        is OpenResult.Refused -> result.reason == AckReason.WRONG_EPOCH
+        is OpenResult.ExchangeOnly -> result.message.payload is Payload.Membership
+        is OpenResult.Accepted, is OpenResult.Rejected -> false
+    }
+
+    /** A full disk must not hold up the messages of [peer]: the next check tries again. */
+    private suspend fun saveCaughtUp(peer: DeviceId, change: KeyChange) {
+        try {
+            if (host.keyChanges[peer.value] == change) host.forgetKeyChange(peer)
+            caughtUp -= peer.value
+        } catch (_: StorageException) {
+            parts.log("A confirmed key change was not saved")
+        }
+    }
+
+    /**
+     * A composition without [peer], protected with the last one that it was in: it knows no other (ADR-004). When the
+     * signing key has changed since then, the peer believes only the composition that the previous key has signed.
+     */
     private fun sendFarewell(peer: DeviceId) {
-        val composition = protection()?.composition ?: return
+        val change = host.keyChanges[peer.value]
+        val composition = (if (change == null || change == caughtUp[peer.value]) protection() else protection(change.next))?.composition ?: return
         val last = farewellProtection(peer) ?: return
         val message = QueuedMessage(
             MessageKey(farewellId(peer, last), peer), Payload.Membership(composition.message),
@@ -357,7 +447,6 @@ internal class NodeDelivery(
         val isOurs = message.envelope.senderId == peer.value && answer.inReplyTo == farewellId(peer, last).value
         if (!isOurs || !answer.confirmsApplied) return
         host.forgetFarewell(peer)
-        farewells -= peer.value
     }
 
     /** The same after a restart, so an answer that comes late still counts. */
@@ -367,10 +456,9 @@ internal class NodeDelivery(
         return MessageId(UUID.nameUUIDFromBytes(text.toByteArray()).toString())
     }
 
-    private fun farewellProtection(peer: DeviceId): Protection? {
-        val record = host.farewells[peer.value] ?: return null
-        return farewells[peer.value]?.takeIf { it.record == record } ?: protect(record)?.also { farewells[peer.value] = it }
-    }
+    private fun farewellProtection(peer: DeviceId): Protection? = host.farewells[peer.value]?.let(::protection)
+
+    private fun protection(record: GroupRecord): Protection? = others[record] ?: protect(record)?.also { others[record] = it }
 
     private fun refused(why: String) = parts.log("Frame refused: $why")
 
@@ -414,6 +502,8 @@ internal class NodeDelivery(
     override fun isConnected(peer: DeviceId): Boolean = parts.transport.isConnected(peer)
 
     override fun encode(message: QueuedMessage, epoch: Long): ByteArray? {
+        // It could not check the signature. When it can, it gets everything.
+        if (keyChangeFor(message.key.recipient) != null) return null
         // The peer would count on something that a restart forgets. A later attempt sends it.
         if (message.payload.kind in PROMISES && !host.isSaved) return null
         return protection()?.let { seal(message, epoch, it) }

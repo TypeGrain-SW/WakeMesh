@@ -45,7 +45,16 @@ object WakeMeshMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL)
+    /** Devices that have not confirmed a new signing key. Before this version no key could be replaced. */
+    private val KEY_CHANGE = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `key_change` (`deviceId` TEXT NOT NULL, `groupId` TEXT NOT NULL, " +
+                "`ownerId` TEXT NOT NULL, `lastSignKey` BLOB NOT NULL, `lastMessage` BLOB NOT NULL, " +
+                "`nextSignKey` BLOB NOT NULL, `nextMessage` BLOB NOT NULL, PRIMARY KEY(`deviceId`))",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

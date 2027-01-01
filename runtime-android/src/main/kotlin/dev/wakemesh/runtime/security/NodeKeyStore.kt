@@ -41,7 +41,7 @@ private val LOCK = Any()
  *
  * No key asks for a person or an unlocked device: a station sends Stop from its lock screen.
  */
-class NodeKeyStore(directory: File, private val prefix: String, private val isUnlocked: () -> Boolean) {
+class NodeKeyStore(directory: File, private val prefix: String, private val isUnlocked: () -> Boolean) : SignKeys {
     constructor(context: Context) : this(
         File(context.noBackupFilesDir, "node-keys"),
         "wakemesh.node",
@@ -100,14 +100,7 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         identity.with(hpke)
     }
 
-    /**
-     * Makes another signing key next to [current], the one in the composition. It is in use only when a composition
-     * with it is in force. A key from an earlier attempt is lost, so nobody may need the previous one any more.
-     *
-     * @return the keys with the new one
-     * @throws StorageException, [GeneralSecurityException] or [ProviderException], and [current] still works then
-     */
-    fun addSignKey(current: ByteString): NodeKeys = synchronized(LOCK) {
+    override fun addSignKey(current: ByteString): NodeKeys = synchronized(LOCK) {
         val keys = require()
         val used = placeOf(current)
         // From now on the file does not depend on a signing key, so the old one can go later. Twice: the previous
@@ -120,8 +113,7 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         require().signingWith(added) ?: throw GeneralSecurityException("the new key is missing")
     }
 
-    /** Forgets every signing key but [current]. @throws StorageException when [current] is not here */
-    fun keepSignKey(current: ByteString): Unit = synchronized(LOCK) {
+    override fun keepSignKey(current: ByteString): Unit = synchronized(LOCK) {
         require()
         val used = placeOf(current)
         SIGN.filter { it != used }.forEach(::deleteKey)

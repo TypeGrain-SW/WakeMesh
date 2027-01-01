@@ -8,6 +8,7 @@ import dev.wakemesh.runtime.audio.AlarmAudio
 import dev.wakemesh.runtime.scheduling.NoticeSink
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.PublicSettings
+import dev.wakemesh.runtime.security.SignKeys
 import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.GroupRecord
 import dev.wakemesh.runtime.storage.Outbox
@@ -57,6 +58,8 @@ class CoreParts(
     val settings: PublicSettings = PublicSettings(),
     /** Throws a [StorageException] when they cannot be used. Asked again after every change of the group. */
     val nodeKeys: () -> NodeKeys = { throw StorageException("No keys") },
+    /** Only the owner of a group uses it. */
+    val signKeys: SignKeys = SignKeys.None,
     val transport: PeerTransport = PeerTransport.None,
     val linkKeeper: LinkKeeper = LinkKeeper {},
     val storageNotice: StorageNotice = StorageNotice {},

@@ -9,6 +9,8 @@ import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.core.NodeCore
 import dev.wakemesh.runtime.security.NodeKeys
+import dev.wakemesh.runtime.security.SignKeys
+import dev.wakemesh.runtime.storage.StorageException
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
@@ -31,6 +33,27 @@ fun testKeys(tls: TlsIdentity, beforeSigning: () -> Unit = {}): NodeKeys {
         },
         hpke = HpkeKeys.generate(),
     )
+}
+
+/** Two places for a signing key, as in the Keystore. The one that was made first comes first. */
+class TestSignKeys(first: NodeKeys) : SignKeys {
+    private val signers = linkedMapOf(first.signKey to first.signer)
+    private val base = first
+    var isBroken = false
+    val keys: NodeKeys get() = signers.entries.first().let { (key, signer) -> NodeKeys(base.tls, key, signer, base.hpke, signers.toMap()) }
+    val count get() = signers.size
+
+    override fun addSignKey(current: ByteString): NodeKeys {
+        keepSignKey(current)
+        val added = testKeys(base.tls)
+        signers[added.signKey] = added.signer
+        return checkNotNull(keys.signingWith(added.signKey))
+    }
+
+    override fun keepSignKey(current: ByteString) {
+        if (isBroken || current !in signers) throw StorageException("the key store refuses")
+        signers.keys.retainAll(setOf(current))
+    }
 }
 
 private val loopbackKeys by lazy { testKeys(newKeyStore().identity) }
