@@ -2,7 +2,6 @@ package dev.wakemesh.channel.cloud
 
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import java.io.EOFException
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -170,7 +169,6 @@ internal class RelaySocket private constructor(
         fun open(
             input: InputStream,
             output: OutputStream,
-            host: String,
             path: String,
             headers: Map<String, String>,
             maxMessage: Int,
@@ -178,50 +176,29 @@ internal class RelaySocket private constructor(
             closeNow: () -> Unit,
         ): RelaySocket {
             val key = Base64.getEncoder().encodeToString(ByteArray(KEY_BYTES).also(SecureRandom()::nextBytes))
-            val all = mapOf(
-                "Host" to host,
+            val upgrade = mapOf(
                 "Connection" to "Upgrade",
                 "Upgrade" to "websocket",
                 "Sec-WebSocket-Version" to "13",
                 "Sec-WebSocket-Key" to key,
-            ) + headers
-            val lines = listOf("GET $path HTTP/1.1") + all.map { (name, value) -> "$name: $value" }
-            require(lines.none { line -> line.any { it < ' ' || it > '~' } }) { "bad header" }
-            output.write(lines.joinToString("\r\n", postfix = "\r\n\r\n").encodeToByteArray())
-            output.flush()
+            )
+            HttpWire.writeRequest(output, "GET", path, headers + upgrade)
 
             val source = ActiveInput(input)
-            val answer = readHead(source)
-            val status = STATUS.find(answer.first())?.groupValues?.get(1)?.toInt() ?: throw IOException("not an HTTP answer")
-            val fields = answer.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':', "").trim() }
-            if (status != SWITCHING) throw UpgradeRefused(status, fields["retry-after"])
-            if (!fields["upgrade"].equals("websocket", ignoreCase = true) || fields["sec-websocket-accept"] != accept(key)) {
+            val head = HttpWire.readHead(source)
+            if (head.status != HttpWire.SWITCHING) throw UpgradeRefused(head.status, head.fields["retry-after"])
+            if (!head.fields["upgrade"].equals("websocket", ignoreCase = true) || head.fields["sec-websocket-accept"] != accept(key)) {
                 throw IOException("not an answer to this request")
             }
-            if ("sec-websocket-extensions" in fields) throw IOException("an extension that was not asked for")
+            if ("sec-websocket-extensions" in head.fields) throw IOException("an extension that was not asked for")
             return RelaySocket(source, output, maxMessage, closeNow).also { it.keepAlive(pingMs) }
-        }
-
-        /** Byte by byte: what follows belongs to the connection. */
-        private fun readHead(input: InputStream): List<String> {
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) {
-                val byte = input.read()
-                if (byte < 0) throw EOFException("the answer ends too early")
-                if (head.length >= MAX_HEAD) throw IOException("an answer of more than $MAX_HEAD bytes")
-                head.append(byte.toChar())
-            }
-            return head.trim().split("\r\n")
         }
 
         private fun accept(key: String): String =
             Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest("$key$ACCEPT_SUFFIX".encodeToByteArray()))
 
-        private val STATUS = Regex("^HTTP/1\\.1 ([1-5][0-9]{2})(?: |$)")
-        private const val SWITCHING = 101
         private const val KEY_BYTES = 16
         private const val MASK_BYTES = 4
-        private const val MAX_HEAD = 16 * 1024
 
         /** Fixed by RFC 6455. */
         private const val ACCEPT_SUFFIX = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

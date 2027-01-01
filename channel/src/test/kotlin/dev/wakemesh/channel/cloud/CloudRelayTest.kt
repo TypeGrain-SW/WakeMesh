@@ -180,7 +180,7 @@ class CloudRelayTest {
 
     /** The pause between two bytes is short, so a limit for one read never ends it. */
     private fun answeringSlowly(call: (URI) -> Unit) {
-        for (start in listOf("HTTP/1.1 200 OK\r\nX: ", "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n")) {
+        for (start in listOf("HTTP/1.1 200 OK\r\nX: ", "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;")) {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 val _ = thread(isDaemon = true) {
                     try {

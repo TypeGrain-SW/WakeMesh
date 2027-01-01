@@ -1,10 +1,7 @@
 package dev.wakemesh.channel.cloud
 
 import dev.wakemesh.channel.Watchdog
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -15,7 +12,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
-import kotlin.concurrent.thread
 
 internal class RelayAnswer(val status: Int, val body: ByteArray, private val headers: (String) -> String?) {
     fun header(name: String): String? = headers(name)
@@ -58,61 +54,43 @@ internal class RelayHttp(
         host = if (isDefaultPort) name else "$name:${base.port}"
     }
 
-    fun request(method: String, path: String, headers: Map<String, String>, body: ByteArray?, maxAnswer: Int): RelayAnswer {
-        val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
-        val isOver = AtomicBoolean()
-        // Ends the wait for the status. It may have to wait itself, and then the watchdog must not. Repeated, because
-        // it does nothing while the request has no connection yet.
-        val abort = {
-            val _ = thread(name = "wakemesh-cloud-abort", isDaemon = true) {
-                while (!isOver.get()) {
-                    connection.disconnect()
-                    Thread.sleep(ABORT_PAUSE_MS)
-                }
-            }
-        }
-        return Watchdog.limit(timeoutMs.toLong(), abort, { SocketTimeoutException("relay") }) {
-            try {
-                connection.exchange(method, headers, body, maxAnswer, deadline)
-            } finally {
-                isOver.set(true)
-            }
-        }
-    }
+    /** Some services refuse a client without a name. It says nothing of the device. */
+    private val common = mapOf("Host" to host, "User-Agent" to "WakeMesh")
 
-    private fun HttpURLConnection.exchange(
-        method: String,
-        headers: Map<String, String>,
-        body: ByteArray?,
-        maxAnswer: Int,
-        deadlineNanos: Long,
-    ): RelayAnswer {
-        instanceFollowRedirects = false
-        useCaches = false
-        connectTimeout = timeoutMs
-        readTimeout = timeoutMs
-        requestMethod = method
-        headers.forEach(::setRequestProperty)
-        if (body != null) {
-            doOutput = true
-            outputStream.use { it.write(body) }
+    fun request(method: String, path: String, headers: Map<String, String>, body: ByteArray?, maxAnswer: Int): RelayAnswer =
+        connected { plain, socket ->
+            try {
+                val size = if (body == null) emptyMap() else mapOf("Content-Length" to body.size.toString())
+                HttpWire.writeRequest(socket.getOutputStream(), method, path, common + ("Connection" to "close") + size + headers, body)
+                val input = socket.getInputStream().buffered()
+                val head = HttpWire.readHead(input)
+                RelayAnswer(head.status, HttpWire.readBody(input, head, maxAnswer)) { head.fields[it.lowercase()] }
+            } finally {
+                closeBoth(plain, socket)
+            }
         }
-        val status = responseCode
-        if (status < 0) throw IOException("not an HTTP answer")
-        val stream = if (status < HttpURLConnection.HTTP_BAD_REQUEST) inputStream else errorStream
-        return RelayAnswer(status, stream?.use { it.readUpTo(maxAnswer, deadlineNanos) } ?: ByteArray(0), ::getHeaderField)
-    }
 
     /**
      * Opens a live connection. The time limit is for the opening only.
      *
      * @param pingMs how often a silent connection is checked. One that gives no sign until the next check is closed
      */
-    fun connect(path: String, headers: Map<String, String>, maxMessage: Int, pingMs: Long): RelaySocket {
+    fun connect(path: String, headers: Map<String, String>, maxMessage: Int, pingMs: Long): RelaySocket =
+        connected { plain, socket ->
+            RelaySocket.open(
+                socket.getInputStream().buffered(), socket.getOutputStream(), path, common + headers, maxMessage, pingMs,
+                closeNow = { closeBoth(plain, socket) },
+            )
+        }
+
+    /**
+     * Runs [use] with a new connection, all of it within the time limit. When the time is over, the socket is closed,
+     * and that ends every wait, however slowly the server sends. `HttpURLConnection` cannot do it: a part of its
+     * waits goes on after `disconnect`. A failure closes the socket too.
+     */
+    private fun <T> connected(use: (plain: Socket, socket: Socket) -> T): T {
         val current = AtomicReference<Socket?>()
         val isLate = AtomicBoolean()
-        // Without TLS: closing a TLS connection may wait for its writer.
         val abort: () -> Unit = {
             isLate.set(true)
             current.get()?.closeQuietly()
@@ -120,15 +98,7 @@ internal class RelayHttp(
         try {
             return Watchdog.limit(timeoutMs.toLong(), abort, { SocketTimeoutException("relay") }) {
                 val plain = dial(current, isLate)
-                val socket = if (base.scheme == "https") secure(plain) else plain
-                RelaySocket.open(
-                    socket.getInputStream().buffered(), socket.getOutputStream(), host, path, headers, maxMessage, pingMs,
-                    // In this order: closing TLS alone could wait for the other side.
-                    closeNow = {
-                        plain.closeQuietly()
-                        socket.closeQuietly()
-                    },
-                )
+                use(plain, if (base.scheme == "https") secure(plain) else plain)
             }
         } catch (e: IOException) {
             current.get()?.closeQuietly()
@@ -138,6 +108,12 @@ internal class RelayHttp(
             current.get()?.closeQuietly()
             throw IOException("no connection", e)
         }
+    }
+
+    /** In this order: closing TLS alone could wait for the other side. */
+    private fun closeBoth(plain: Socket, socket: Socket) {
+        plain.closeQuietly()
+        socket.closeQuietly()
     }
 
     /** One of the addresses may not work, often that of IPv6. */
@@ -176,27 +152,9 @@ internal class RelayHttp(
         // It is over in any case.
     }
 
-    /**
-     * Does not believe the length in the header. Looks at the clock itself: [HttpURLConnection.disconnect] does not
-     * end the reading of a body that comes slowly.
-     */
-    private fun InputStream.readUpTo(limit: Int, deadlineNanos: Long): ByteArray {
-        val bytes = ByteArrayOutputStream()
-        val chunk = ByteArray(CHUNK_BYTES)
-        while (true) {
-            val size = read(chunk)
-            if (size < 0) return bytes.toByteArray()
-            bytes.write(chunk, 0, size)
-            if (bytes.size() > limit) throw IOException("answer of more than $limit bytes")
-            if (System.nanoTime() - deadlineNanos > 0) throw SocketTimeoutException("relay")
-        }
-    }
-
     private companion object {
         /** For tests with a local relay. */
         const val LOOPBACK = "127.0.0.1"
-        const val CHUNK_BYTES = 16 * 1024
-        const val ABORT_PAUSE_MS = 50L
 
         /** So many addresses fit into the time limit when none of them answers. */
         const val CONNECT_ATTEMPTS = 3
