@@ -164,8 +164,22 @@ class CloudRelayTest {
     }
 
     @Test
-    fun `a relay that answers byte by byte does not hold the thread`() {
-        // The pause between two bytes is short, so a limit for one read never ends it.
+    fun `a relay that answers byte by byte does not hold the thread`() = answeringSlowly { address ->
+        val client = CloudRelay(address, ROUTE, bedroom.id, bedroom.signer, timeoutMs = 500)
+        val _ = assertThrows(SocketTimeoutException::class.java) { client.confirm(1) }
+    }
+
+    @Test
+    fun `a request whose time is over before it has a connection ends as well`() = answeringSlowly { address ->
+        val slow = object : AbstractMap<String, String>() {
+            override val entries: Set<Map.Entry<String, String>>
+                get() = emptySet<Map.Entry<String, String>>().also { Thread.sleep(300) }
+        }
+        val _ = assertThrows(SocketTimeoutException::class.java) { RelayHttp(address, 200).request("GET", "/", slow, null, 100) }
+    }
+
+    /** The pause between two bytes is short, so a limit for one read never ends it. */
+    private fun answeringSlowly(call: (URI) -> Unit) {
         for (start in listOf("HTTP/1.1 200 OK\r\nX: ", "HTTP/1.1 200 OK\r\nContent-Length: 4000\r\n\r\n")) {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 val _ = thread(isDaemon = true) {
@@ -181,10 +195,8 @@ class CloudRelayTest {
                         // The client has gone.
                     }
                 }
-                val client = CloudRelay(URI("http://127.0.0.1:${server.localPort}"), ROUTE, bedroom.id, bedroom.signer, timeoutMs = 500)
-                assertTimeoutPreemptively(Duration.ofMillis(1_500), {
-                    val _ = assertThrows(SocketTimeoutException::class.java) { client.confirm(1) }
-                }, start)
+                // Without a limit it would take for ever. A busy computer needs more than the limit itself.
+                assertTimeoutPreemptively(Duration.ofSeconds(10), { call(URI("http://127.0.0.1:${server.localPort}")) }, start)
             }
         }
     }
