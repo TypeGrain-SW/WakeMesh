@@ -227,6 +227,14 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         ui = PairingUi.NotRemoved
         click(R.string.dialog_ok)
         assertEquals(listOf("cancel"), clicks)
+        ui = PairingUi.ReplacingKey
+        compose.waitForIdle()
+        Espresso.pressBack()
+        compose.waitForIdle()
+        assertEquals(1, clicks.size)
+        ui = PairingUi.KeyReplaced
+        click(R.string.dialog_ok)
+        assertEquals(2, clicks.size)
     }
 
     @Test
@@ -244,7 +252,48 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         devices = listOf(linked("aaaa-1"), linked("bbbb-1", StationRole.BEDROOM, isSelf = true), linked("cccc-1", StationRole.OFFICE))
         show()
         compose.onNodeWithText(texts.getValue(R.string.linked_only_phone)).performScrollTo().assertIsDisplayed()
-        compose.onAllNodesWithText(texts.getValue(R.string.linked_remove)).assertCountEquals(0)
+        listOf(R.string.linked_remove, R.string.linked_forget, R.string.key_replace).forEach {
+            compose.onAllNodesWithText(texts.getValue(it)).assertCountEquals(0)
+        }
+    }
+
+    /** The warnings are long: the answers must stay on the smallest screen with the largest font. */
+    @Test
+    fun theKeyIsReplacedOnlyAfterTheQuestion() {
+        ui = PairingUi.Idle
+        devices = listOf(linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM))
+        show()
+        click(R.string.key_replace)
+        inQuestion(R.string.editor_cancel).assertIsDisplayed().performClick()
+        assertEquals(emptyList<String>(), clicks)
+        click(R.string.key_replace)
+        inQuestion(R.string.key_replace).assertIsDisplayed().performClick()
+        assertEquals(listOf("key"), clicks)
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+
+        devices = devices.map { it.copy(awaitsKey = !it.isSelf) }
+        compose.onNodeWithText(texts.getValue(R.string.linked_awaits_key), substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(texts.getValue(R.string.key_awaited)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(texts.getValue(R.string.key_replace)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aRemovedStationIsForgottenOnlyAfterTheQuestion() {
+        ui = PairingUi.Idle
+        devices = listOf(linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM), linked("1234cccc", StationRole.OFFICE, isLeaving = true))
+        show()
+        click(R.string.linked_forget)
+        compose.onNode(hasText("CCCC", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inQuestion(R.string.editor_cancel).assertIsDisplayed().performClick()
+        assertEquals(emptyList<String>(), clicks)
+        click(R.string.linked_forget)
+        // It confirms its removal while the question is open.
+        val before = devices
+        devices = before.filter { !it.isLeaving }
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        devices = before
+        inQuestion(R.string.linked_forget).assertIsDisplayed().performClick()
+        assertEquals(listOf("forget:1234cccc"), clicks)
     }
 
     private fun shown(group: String) = group.chunked(4).joinToString(" ")
@@ -261,11 +310,12 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         val actions = PairingActions(
             onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
             onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" },
+            onForget = { clicks += "forget:$it" }, onReplaceKey = { clicks += "key" },
             onConnect = { device, address -> clicks += "connect:$device:$address" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring).associateWith { stringResource(it) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring, R.string.linked_forget, R.string.linked_awaits_key, R.string.key_replace, R.string.key_awaited).associateWith { stringResource(it) }
                 WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing) }
             }
         }

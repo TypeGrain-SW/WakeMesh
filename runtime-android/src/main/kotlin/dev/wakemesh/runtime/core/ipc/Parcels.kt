@@ -75,6 +75,7 @@ private fun DeviceView.toParcel() = DeviceParcel().also {
     it.lastContactUtcMs = contact?.lastUtcMs ?: ABSENT.toLong()
     it.plans = contact?.plans?.name
     it.address = address
+    it.awaitsKey = awaitsKey
 }
 
 private fun AlarmView.toParcel() = AlarmViewParcel().also {

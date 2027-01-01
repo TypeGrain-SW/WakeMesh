@@ -159,9 +159,21 @@ class ClientHub(
         }
 
         /** Takes a station out of the group. Needs the same fresh confirmation as a pairing. */
-        suspend fun removeDevice(uid: Int, sessionId: String, deviceId: String): RemovalResult {
+        suspend fun removeDevice(uid: Int, sessionId: String, deviceId: String): GroupResult {
             verify(caller, uid)
             return core.removeMember(caller, sessionId, deviceId)
+        }
+
+        /** No longer waits for a removed station. The same confirmation. */
+        suspend fun forgetDevice(uid: Int, sessionId: String, deviceId: String): GroupResult {
+            verify(caller, uid)
+            return core.forgetRemoved(caller, sessionId, deviceId)
+        }
+
+        /** Replaces the signing key of this phone. The same confirmation. */
+        suspend fun replaceKey(uid: Int, sessionId: String): GroupResult {
+            verify(caller, uid)
+            return core.replaceSignKey(caller, sessionId)
         }
 
         /** The person has read the address of a device on its screen. Needs the same confirmation as a pairing. */

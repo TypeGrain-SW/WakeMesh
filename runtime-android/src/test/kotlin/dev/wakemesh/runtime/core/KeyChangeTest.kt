@@ -21,6 +21,7 @@ import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.security.OWN_UID
+import dev.wakemesh.runtime.security.SessionManager
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -160,7 +161,7 @@ class KeyChangeTest {
         it.startWithAlarm()
         it.onWay = { null }
         it.replaceKey()
-        assertThrows<IllegalStateException> { it.phone.core.replaceSignKey() }
+        assertThrows<IllegalArgumentException> { it.phone.core.replaceSignKey() }
         assertEquals(2, it.phone.signKeys.count)
         assertEquals(3, it.phone.epoch)
 
@@ -350,5 +351,102 @@ class KeyChangeTest {
         it.start()
         assertThrows<IllegalArgumentException> { it.station.core.replaceSignKey() }
         assertEquals(1, it.station.signKeys.count)
+    }
+
+    private suspend fun DevicePair.managing(device: CoreDevice) = PrivateUi(device, manages = true).also { test.runCurrent() }
+
+    private fun PrivateUi.awaiting() = views.last().devices.filter { it.awaitsKey }.map { it.deviceId }
+
+    @Test
+    fun `the screen replaces the key and shows who has not confirmed it`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(GroupResult.DONE, ui.replaceKey())
+        runCurrent()
+        assertEquals(listOf(station), ui.awaiting())
+        // The second one has to wait.
+        assertEquals(GroupResult.FAILED, ui.replaceKey())
+        assertEquals(3, it.phone.epoch)
+
+        it.connect()
+        assertTrue(ui.awaiting().isEmpty())
+        assertEquals(GroupResult.DONE, ui.replaceKey())
+        runCurrent()
+        assertEquals(4, it.station.epoch)
+        assertTrue(ui.awaiting().isEmpty())
+    }
+
+    @Test
+    fun `a removed station that is gone is forgotten, and the key can be replaced again`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(GroupResult.DONE, ui.replaceKey())
+        // A member is not forgotten: it would stay in the group without the new key.
+        assertEquals(GroupResult.FAILED, ui.forget(station))
+        assertEquals(1, it.phone.changes().size)
+
+        assertEquals(GroupResult.DONE, ui.remove(station))
+        runCurrent()
+        assertEquals(listOf(station), ui.awaiting())
+        assertEquals(GroupResult.FAILED, ui.replaceKey())
+        assertEquals(GroupResult.DONE, ui.forget(station))
+        runCurrent()
+        assertTrue(ui.views.last().devices.isEmpty())
+        assertTrue(it.phone.memory.saved().farewells.isEmpty() && it.phone.changes().isEmpty())
+        assertEquals(1, it.phone.signKeys.count)
+        assertEquals(GroupResult.DONE, ui.replaceKey())
+        assertEquals(GroupResult.FAILED, ui.forget(station))
+
+        // As the question says: if it is there after all, it keeps its plan.
+        it.connect()
+        assertEquals(1, it.station.state.alarms.size)
+        assertEquals(2, it.station.epoch)
+    }
+
+    @Test
+    fun `a station that the disk does not forget stays in the list`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(GroupResult.DONE, ui.remove(station))
+        it.phone.diskFull = true
+        assertEquals(GroupResult.FAILED, ui.forget(station))
+        runCurrent()
+        assertEquals(listOf(station), ui.views.last().devices.map { device -> device.deviceId })
+
+        it.phone.diskFull = false
+        it.connect()
+        assertTrue(it.station.isAlone(), "the farewell was not lost")
+    }
+
+    @Test
+    fun `the key is replaced and a station forgotten only after a fresh managing confirmation on the phone`() = onPair {
+        it.startWithAlarm()
+        it.disconnect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(GroupResult.DONE, ui.remove(station))
+        val viewer = PrivateUi(it.phone)
+        assertEquals(listOf(GroupResult.REFUSED, GroupResult.REFUSED), listOf(viewer.replaceKey(), viewer.forget(station)))
+        assertEquals(GroupResult.FAILED, it.managing(it.station).replaceKey())
+
+        val fresh = it.managing(it.phone)
+        assertThrows<ForeignCallerException> { fresh.client.replaceKey(OWN_UID + 1, fresh.sessionId) }
+        assertThrows<ForeignCallerException> { fresh.client.forgetDevice(OWN_UID + 1, fresh.sessionId, station) }
+        assertEquals(GroupResult.REFUSED, fresh.client.replaceKey(OWN_UID, "another session"))
+        assertEquals(GroupResult.REFUSED, fresh.client.forgetDevice(OWN_UID, "another session", station))
+        repeat(20) { _ ->
+            advanceTimeBy(SessionManager.FRESH_AUTH_MS / 20)
+            fresh.client.touch(OWN_UID, fresh.sessionId)
+        }
+        assertTrue(fresh.ended.isEmpty())
+        assertEquals(listOf(GroupResult.REFUSED, GroupResult.REFUSED), listOf(fresh.replaceKey(), fresh.forget(station)))
+        assertEquals(3, it.phone.epoch)
+        assertEquals(1, it.phone.memory.saved().farewells.size)
     }
 }

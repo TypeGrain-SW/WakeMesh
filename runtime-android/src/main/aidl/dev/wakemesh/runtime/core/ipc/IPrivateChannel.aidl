@@ -27,8 +27,12 @@ interface IPrivateChannel {
     /** Says no after the comparison. */
     boolean pairDecline(String sessionId);
     boolean pairCancel(String sessionId);
-    /** Takes a station out of the group of this phone. Returns the name of RemovalResult. */
+    /** Takes a station out of the group of this phone. Returns the name of GroupResult. */
     String removeDevice(String sessionId, String deviceId);
+    /** No longer waits for a removed station, which may still work. Returns the name of GroupResult. */
+    String forgetDevice(String sessionId, String deviceId);
+    /** Replaces the signing key of this phone. Returns the name of GroupResult. */
+    String replaceKey(String sessionId);
     /** Where the person has seen the device. Returns the name of ConnectResult. */
     String connectDevice(String sessionId, String deviceId, String address);
 }

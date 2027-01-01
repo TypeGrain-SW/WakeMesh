@@ -33,13 +33,14 @@ import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.common.reportsUserActivity
 import dev.wakemesh.runtime.pairing.isDeviceAddress
 
-/** The group of this device. Only the phone removes, and only its stations. */
+/** The group of this device. Only the phone changes it. */
 @Composable
 internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions: PairingActions) {
     if (devices.isEmpty()) return
     // A phone whose last station is leaving is not in the list itself.
     val isOwner = devices.none { it.isSelf && !it.isOwner }
     var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    var forgotten by rememberSaveable { mutableStateOf<String?>(null) }
     var searched by rememberSaveable { mutableStateOf<String?>(null) }
     Section(R.string.linked_title) {
         devices.forEachIndexed { index, device ->
@@ -47,6 +48,7 @@ internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions:
             DeviceRow(
                 device,
                 onRemove = { asked = device.deviceId }.takeIf { isOwner && !device.isOwner && !device.isLeaving },
+                onForget = { forgotten = device.deviceId }.takeIf { isOwner && device.isLeaving },
                 onAddress = {
                     form.linkedAddress = device.address.orEmpty()
                     searched = device.deviceId
@@ -55,16 +57,32 @@ internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions:
         }
         if (!isOwner) Text(stringResource(R.string.linked_only_phone))
     }
+    if (isOwner) KeySection(isAwaited = devices.any { it.awaitsKey }, actions)
     // The device may have left the list while the question was open.
     devices.find { it.deviceId == asked && !it.isLeaving }?.let { device ->
-        RemoveDialog(
-            device,
+        QuestionDialog(
+            title = stringResource(R.string.linked_remove_question, deviceName(device)),
+            text = R.string.linked_remove_text,
+            confirm = R.string.linked_remove,
             onInput = actions.onInput,
             onConfirm = {
                 asked = null
                 actions.onRemove(device.deviceId)
             },
             onKeep = { asked = null },
+        )
+    }
+    devices.find { it.deviceId == forgotten && it.isLeaving }?.let { device ->
+        QuestionDialog(
+            title = stringResource(R.string.linked_forget_question, deviceName(device)),
+            text = R.string.linked_forget_text,
+            confirm = R.string.linked_forget,
+            onInput = actions.onInput,
+            onConfirm = {
+                forgotten = null
+                actions.onForget(device.deviceId)
+            },
+            onKeep = { forgotten = null },
         )
     }
     // It may also connect by itself. The question must not come back when that connection ends.
@@ -87,7 +105,7 @@ internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions:
 private val LinkedDevice.mayBeSearched: Boolean get() = !isSelf && contact?.isConnected != true
 
 @Composable
-private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onAddress: (() -> Unit)?) {
+private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onForget: (() -> Unit)?, onAddress: (() -> Unit)?) {
     val name = deviceName(device)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -97,6 +115,7 @@ private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onAddress: 
                 Text(stringResource(if (device.canControlRing) R.string.linked_control_on else R.string.linked_control_off))
             }
             if (device.isLeaving) Text(stringResource(R.string.linked_leaving), color = MaterialTheme.colorScheme.error)
+            if (device.awaitsKey) Text(stringResource(R.string.linked_awaits_key), color = MaterialTheme.colorScheme.error)
             if (device.contact != null) {
                 Text(stringResource(if (device.contact.isConnected) R.string.linked_connected else R.string.linked_not_connected))
             }
@@ -114,6 +133,35 @@ private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onAddress: 
                 Text(stringResource(R.string.linked_remove))
             }
         }
+        if (onForget != null) {
+            val description = stringResource(R.string.linked_forget_description, name)
+            OutlinedButton(onForget, Modifier.semantics { contentDescription = description }) {
+                Text(stringResource(R.string.linked_forget))
+            }
+        }
+    }
+}
+
+/** The stations follow only what this key has signed. The next replacement waits until all of them know the last one. */
+@Composable
+private fun KeySection(isAwaited: Boolean, actions: PairingActions) {
+    var isAsked by rememberSaveable { mutableStateOf(false) }
+    Section(R.string.key_title) {
+        Text(stringResource(if (isAwaited) R.string.key_awaited else R.string.key_text))
+        if (!isAwaited) OutlinedButton({ isAsked = true }) { Text(stringResource(R.string.key_replace)) }
+    }
+    if (isAsked && !isAwaited) {
+        QuestionDialog(
+            title = stringResource(R.string.key_question),
+            text = R.string.key_warning,
+            confirm = R.string.key_replace,
+            onInput = actions.onInput,
+            onConfirm = {
+                isAsked = false
+                actions.onReplaceKey()
+            },
+            onKeep = { isAsked = false },
+        )
     }
 }
 
@@ -169,13 +217,21 @@ internal fun deviceName(device: LinkedDevice): String {
 }
 
 @Composable
-private fun RemoveDialog(device: LinkedDevice, onInput: () -> Unit, onConfirm: () -> Unit, onKeep: () -> Unit) {
+private fun QuestionDialog(
+    title: String,
+    @StringRes text: Int,
+    @StringRes confirm: Int,
+    onInput: () -> Unit,
+    onConfirm: () -> Unit,
+    onKeep: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onKeep,
         modifier = Modifier.reportsUserActivity(onInput),
-        title = { Text(stringResource(R.string.linked_remove_question, deviceName(device))) },
-        text = { Text(stringResource(R.string.linked_remove_text)) },
-        confirmButton = { TextButton(onConfirm) { Text(stringResource(R.string.linked_remove)) } },
+        title = { Text(title) },
+        // With a large font on a small screen the text is longer than the window.
+        text = { Text(stringResource(text), Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onConfirm) { Text(stringResource(confirm)) } },
         dismissButton = { TextButton(onKeep) { Text(stringResource(R.string.editor_cancel)) } },
     )
 }

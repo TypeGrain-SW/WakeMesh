@@ -10,10 +10,10 @@ import dev.wakemesh.runtime.core.ClientHub
 import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ForeignCallerException
+import dev.wakemesh.runtime.core.GroupResult
 import dev.wakemesh.runtime.core.PairingCommand
 import dev.wakemesh.runtime.core.PrivateEvents
 import dev.wakemesh.runtime.core.PrivateView
-import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.pairing.PairingState
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
@@ -161,9 +161,22 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
 
     override fun removeDevice(sessionId: String?, deviceId: String?): String {
         val uid = Binder.getCallingUid()
-        if (sessionId == null) return RemovalResult.REFUSED.name
-        if (deviceId == null) return RemovalResult.FAILED.name
-        return blocking(RemovalResult.FAILED) { client.removeDevice(uid, sessionId, deviceId) }.name
+        if (sessionId == null) return GroupResult.REFUSED.name
+        if (deviceId == null) return GroupResult.FAILED.name
+        return blocking(GroupResult.FAILED) { client.removeDevice(uid, sessionId, deviceId) }.name
+    }
+
+    override fun forgetDevice(sessionId: String?, deviceId: String?): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return GroupResult.REFUSED.name
+        if (deviceId == null) return GroupResult.FAILED.name
+        return blocking(GroupResult.FAILED) { client.forgetDevice(uid, sessionId, deviceId) }.name
+    }
+
+    override fun replaceKey(sessionId: String?): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return GroupResult.REFUSED.name
+        return blocking(GroupResult.FAILED) { client.replaceKey(uid, sessionId) }.name
     }
 
     override fun connectDevice(sessionId: String?, deviceId: String?, address: String?): String {

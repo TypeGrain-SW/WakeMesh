@@ -38,11 +38,19 @@ sealed interface PairingUi {
 
     data object Done : PairingUi
 
-    /** A station is being removed. */
+    /** A station is being removed or forgotten. */
     data object Removing : PairingUi
 
     /** Refused or not answered in time. Only the list tells whether the station is gone. */
     data object NotRemoved : PairingUi
+
+    /** The signing key of this phone is being replaced. */
+    data object ReplacingKey : PairingUi
+
+    data object KeyReplaced : PairingUi
+
+    /** Refused or not answered in time. */
+    data object KeyNotReplaced : PairingUi
 
     data class Failed(val problem: PairingProblem) : PairingUi
 
@@ -64,6 +72,8 @@ data class LinkedDevice(
     val contact: PeerContact? = null,
     /** In the local network: of this device now, of another one when it was last seen. */
     val address: String? = null,
+    /** It has not confirmed the new signing key of the phone, so it still trusts the old one. */
+    val awaitsKey: Boolean = false,
 ) {
     /** Tells two stations of one place apart: each shows its own code on its own screen. */
     val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT).chunked(CODE_LENGTH / 2).joinToString("-")
@@ -99,6 +109,12 @@ interface PairingSession {
 
     /** Takes a station out of the group of this phone. The list itself comes with the schedule. */
     fun remove(deviceId: String)
+
+    /** Stops waiting for a removed station, which may go on ringing by its old plan. */
+    fun forget(deviceId: String)
+
+    /** Replaces the key with which this phone signs its commands. The list shows who has not confirmed the new one. */
+    fun replaceKey()
 
     /** The person has read [address] on that device. The list shows whether it is connected. */
     fun connectTo(deviceId: String, address: String)

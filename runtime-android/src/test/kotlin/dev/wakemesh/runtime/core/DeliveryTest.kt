@@ -527,7 +527,7 @@ class DeliveryTest {
         )
         assertEquals(listOf(phone to false, station to true), it.managing(it.station).views.last().devices.map { device -> device.deviceId to device.isSelf })
 
-        assertEquals(RemovalResult.REMOVED, ui.remove(station))
+        assertEquals(GroupResult.DONE, ui.remove(station))
         runCurrent()
         assertEquals(listOf(station to true), ui.views.last().devices.map { device -> device.deviceId to device.isLeaving })
 
@@ -1010,7 +1010,7 @@ class DeliveryTest {
         it.start()
         it.connect()
         assertEquals(EditResult.SAVED, it.managing(it.station).edit(daily(it.station)))
-        assertEquals(RemovalResult.REMOVED, it.managing(it.phone).remove(it.station.state.self.value))
+        assertEquals(GroupResult.DONE, it.managing(it.phone).remove(it.station.state.self.value))
         runCurrent()
         assertTrue(it.station.isAlone())
         assertEquals(1, it.station.state.alarms.size)
@@ -1048,21 +1048,21 @@ class DeliveryTest {
     fun `a station is removed only after a fresh managing confirmation on the phone`() = onPair {
         it.startWithAlarm()
         val (phone, station) = it.phone.state.self.value to it.station.state.self.value
-        assertEquals(RemovalResult.REFUSED, PrivateUi(it.phone).remove(station))
-        assertEquals(RemovalResult.FAILED, it.managing(it.station).remove(phone))
+        assertEquals(GroupResult.REFUSED, PrivateUi(it.phone).remove(station))
+        assertEquals(GroupResult.FAILED, it.managing(it.station).remove(phone))
 
         val ui = it.managing(it.phone)
-        assertEquals(RemovalResult.FAILED, ui.remove(phone))
-        assertEquals(RemovalResult.FAILED, ui.remove(THIRD))
+        assertEquals(GroupResult.FAILED, ui.remove(phone))
+        assertEquals(GroupResult.FAILED, ui.remove(THIRD))
         assertThrows<ForeignCallerException> { ui.client.removeDevice(OWN_UID + 1, ui.sessionId, station) }
-        assertEquals(RemovalResult.REFUSED, ui.client.removeDevice(OWN_UID, "another session", station))
+        assertEquals(GroupResult.REFUSED, ui.client.removeDevice(OWN_UID, "another session", station))
         // The session itself is kept alive; only its confirmation gets old.
         repeat(20) { _ ->
             advanceTimeBy(SessionManager.FRESH_AUTH_MS / 20)
             ui.client.touch(OWN_UID, ui.sessionId)
         }
         assertTrue(ui.ended.isEmpty())
-        assertEquals(RemovalResult.REFUSED, ui.remove(station))
+        assertEquals(GroupResult.REFUSED, ui.remove(station))
         assertEquals(2, it.phone.state.household.members.size)
     }
 
@@ -1072,13 +1072,13 @@ class DeliveryTest {
         val station = it.station.state.self.value
         val ui = it.managing(it.phone)
         it.phone.diskFull = true
-        assertEquals(RemovalResult.FAILED, ui.remove(station))
+        assertEquals(GroupResult.FAILED, ui.remove(station))
         runCurrent()
         assertEquals(listOf(false, false), ui.views.last().devices.map { device -> device.isLeaving })
         assertTrue(ReadinessIssue.STORAGE_FAILED in ui.views.last().issues)
 
         it.phone.diskFull = false
-        assertEquals(RemovalResult.REMOVED, ui.remove(station))
+        assertEquals(GroupResult.DONE, ui.remove(station))
     }
 
     @Test

@@ -8,7 +8,7 @@ import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
-import dev.wakemesh.runtime.core.RemovalResult
+import dev.wakemesh.runtime.core.GroupResult
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
@@ -154,16 +154,16 @@ class PrivateAccess(
         private val pairingOrder = Mutex()
         private var touchedMs = Long.MIN_VALUE
 
-        /** From the start of a removal until its result is closed. Guarded by [lock]. */
-        private var showsRemoval = false
+        /** From the start of a change of the group until its result is closed. Guarded by [lock]. */
+        private var showsChange = false
 
-        /** The last state of an ended pairing may come late. It must not replace a removal. Call it under [lock]. */
+        /** The last state of an ended pairing may come late. It must not replace a change. Call it under [lock]. */
         fun onPairing(state: PairingUi) {
-            if (!showsRemoval) pairing.value = state
+            if (!showsChange) pairing.value = state
         }
 
-        private fun showRemoval(state: PairingUi) = synchronized(lock) {
-            showsRemoval = state != PairingUi.Idle
+        private fun showChange(state: PairingUi) = synchronized(lock) {
+            showsChange = state != PairingUi.Idle
             pairing.value = state
         }
 
@@ -195,19 +195,28 @@ class PrivateAccess(
         /** Nothing to cancel is fine too: the screen has to close either way. */
         override fun cancel() = pair {
             val _ = it.pairCancel(id)
-            showRemoval(PairingUi.Idle)
+            showChange(PairingUi.Idle)
             true
         }
 
-        override fun remove(deviceId: String) = ordered {
-            showRemoval(PairingUi.Removing)
-            val answer = scope.ipc(null) { client.channel?.removeDevice(id, deviceId) }
-            val result = when (RemovalResult.entries.find { it.name == answer }) {
-                RemovalResult.REMOVED -> PairingUi.Idle
-                RemovalResult.REFUSED -> PairingUi.Refused
-                RemovalResult.FAILED, null -> PairingUi.NotRemoved
+        override fun remove(deviceId: String) =
+            change(PairingUi.Removing, PairingUi.Idle, PairingUi.NotRemoved) { it.removeDevice(id, deviceId) }
+
+        override fun forget(deviceId: String) =
+            change(PairingUi.Removing, PairingUi.Idle, PairingUi.NotRemoved) { it.forgetDevice(id, deviceId) }
+
+        override fun replaceKey() =
+            change(PairingUi.ReplacingKey, PairingUi.KeyReplaced, PairingUi.KeyNotReplaced) { it.replaceKey(id) }
+
+        private fun change(running: PairingUi, done: PairingUi, failed: PairingUi, call: (IPrivateChannel) -> String?) = ordered {
+            showChange(running)
+            val answer = scope.ipc(null) { client.channel?.let(call) }
+            val result = when (GroupResult.entries.find { it.name == answer }) {
+                GroupResult.DONE -> done
+                GroupResult.REFUSED -> PairingUi.Refused
+                GroupResult.FAILED, null -> failed
             }
-            showRemoval(result)
+            showChange(result)
         }
 
         override fun connectTo(deviceId: String, address: String) = ordered {

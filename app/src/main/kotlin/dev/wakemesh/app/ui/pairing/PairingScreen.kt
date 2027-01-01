@@ -92,6 +92,10 @@ class PairingActions(
     val onDecline: () -> Unit,
     /** Takes a station out of the group, after a question. */
     val onRemove: (deviceId: String) -> Unit,
+    /** No longer waits for a removed station, after a question. */
+    val onForget: (deviceId: String) -> Unit,
+    /** Replaces the signing key of this phone, after a question. */
+    val onReplaceKey: () -> Unit,
     /** Connects to a device that was not found by itself. */
     val onConnect: (deviceId: String, address: String) -> Unit,
     /** Ends the attempt or closes its result. */
@@ -118,7 +122,7 @@ fun PairingScreen(
             isScanning -> form.isScanning = false
             ui == PairingUi.Idle -> actions.onClose()
             // The answer comes within seconds and must be seen.
-            ui == PairingUi.Removing -> Unit
+            ui == PairingUi.Removing || ui == PairingUi.ReplacingKey -> Unit
             else -> actions.onCancel()
         }
     }
@@ -149,14 +153,11 @@ fun PairingScreen(
                         Said(stringResource(R.string.pair_preparing))
                         OutlinedButton(actions.onCancel) { Text(stringResource(R.string.editor_cancel)) }
                     }
-                    PairingUi.Removing -> {
-                        CircularProgressIndicator()
-                        Said(stringResource(R.string.linked_removing))
-                    }
-                    PairingUi.NotRemoved -> {
-                        Said(stringResource(R.string.linked_not_removed))
-                        Button(actions.onCancel) { Text(stringResource(R.string.dialog_ok)) }
-                    }
+                    PairingUi.Removing -> Progress(R.string.linked_removing)
+                    PairingUi.NotRemoved -> Result(R.string.linked_not_removed, actions.onCancel)
+                    PairingUi.ReplacingKey -> Progress(R.string.key_replacing)
+                    PairingUi.KeyReplaced -> Result(R.string.key_replaced, actions.onCancel)
+                    PairingUi.KeyNotReplaced -> Result(R.string.key_not_replaced, actions.onCancel)
                     is PairingUi.Inviting -> Invitation(ui, codeSize, actions.onCancel)
                     is PairingUi.Comparing -> Comparison(ui, actions)
                     PairingUi.Done -> {
@@ -173,6 +174,19 @@ fun PairingScreen(
             }
         }
     }
+}
+
+/** Nothing can be cancelled: the answer comes within seconds. */
+@Composable
+private fun Progress(@StringRes text: Int) {
+    CircularProgressIndicator()
+    Said(stringResource(text))
+}
+
+@Composable
+private fun Result(@StringRes text: Int, onClose: () -> Unit) {
+    Said(stringResource(text))
+    Button(onClose) { Text(stringResource(R.string.dialog_ok)) }
 }
 
 @Composable

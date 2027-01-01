@@ -56,6 +56,8 @@ data class DeviceView(
     val contact: PeerContact?,
     /** In the local network: of this device now, of another one when it was last seen. */
     val address: String?,
+    /** It has not confirmed the new signing key of the phone, so it still trusts the old one. */
+    val awaitsKey: Boolean = false,
 )
 
 /** Private data of one station for a confirmed session. */
@@ -80,7 +82,7 @@ internal object PrivateViewBuilder {
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
-        devices = view.group?.let { devices(it, view.peers, addressOf) }.orEmpty(),
+        devices = view.group?.let { devices(it, view, addressOf) }.orEmpty(),
     )
 
     /**
@@ -94,7 +96,7 @@ internal object PrivateViewBuilder {
     private fun canChange(record: AlarmRecord, state: State): Boolean =
         record.writerId == state.self || record.writerId !in state.household.members
 
-    private fun devices(node: NodeGroup, peers: Map<String, PeerContact>, addressOf: (DeviceId) -> String?): List<DeviceView> {
+    private fun devices(node: NodeGroup, view: CoreView, addressOf: (DeviceId) -> String?): List<DeviceView> {
         fun Member.toView(ownerId: String?, isLeaving: Boolean, contact: PeerContact?) = DeviceView(
             deviceId = deviceId,
             role = role,
@@ -104,10 +106,11 @@ internal object PrivateViewBuilder {
             isLeaving = isLeaving,
             contact = contact,
             address = addressOf(DeviceId(deviceId)),
+            awaitsKey = deviceId in view.awaitKey,
         )
 
         val document = node.group?.verified()?.document
-        val members = document?.membersList.orEmpty().map { it.toView(document?.ownerId, isLeaving = false, peers[it.deviceId]) }
+        val members = document?.membersList.orEmpty().map { it.toView(document?.ownerId, isLeaving = false, view.peers[it.deviceId]) }
         val leaving = node.farewells.mapNotNull { (id, last) ->
             last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(ownerId = null, isLeaving = true, contact = null)
         }
