@@ -492,6 +492,15 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a station with a slow clock confirms the removal too`() = onPair {
+        it.startWithAlarm()
+        it.phone.clock.advanceTo(it.phone.clock.utcMs + 60 * 60_000L)
+        it.removeStation()
+        assertTrue(it.station.isAlone())
+        assertTrue(it.phone.memory.saved().farewells.isEmpty())
+    }
+
+    @Test
     fun `a late answer to a plan does not confirm the removal`() = onPair {
         it.start()
         it.connect()

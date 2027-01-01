@@ -256,8 +256,9 @@ internal class NodeDelivery(
 
     /** The answer is made before the keys of the group are gone, and sent when the disk knows about the removal. */
     private suspend fun leave(peer: DeviceId, id: MessageId) {
+        // Long, because it is given only once and the clock of this node may be slow.
         val answer = QueuedMessage(
-            MessageKey(newId(), peer), Payload.Ack(ack(id, AckResult.APPLIED)), utcMs, utcMs + DeliveryPolicy.STATUS_TTL_MS, corr = "group",
+            MessageKey(newId(), peer), Payload.Ack(ack(id, AckResult.APPLIED)), utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "group",
         )
         val bytes = encode(answer, state.household.membershipEpoch)
         host.leaveGroup()
