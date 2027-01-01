@@ -12,6 +12,8 @@ import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.Closeable
 import java.io.IOException
+import java.net.BindException
+import java.net.InetSocketAddress
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlin.random.Random
@@ -38,6 +40,7 @@ class LanTransport(
     private val system: LanSystem,
     private val keys: () -> NodeKeys,
     private val events: LanEvents,
+    private val addresses: PeerAddresses,
     private val log: (String) -> Unit = {},
     private val timing: LinkTiming = LinkTiming(),
     private val retryMs: Long = RETRY_MS,
@@ -88,7 +91,10 @@ class LanTransport(
             .mapNotNull { (id, last) -> last.verified()?.tlsKeys()?.get(id)?.let { id to it } }.toMap()
         if (composition == null || !composition.hasPeersFor(node.deviceId) && farewells.isEmpty()) {
             // A station that was removed has just answered over the connection that ends here.
-            if (session != null) delay(LAST_WORDS_MS)
+            if (session != null) {
+                delay(LAST_WORDS_MS)
+                addresses.keepOnly(emptySet())
+            }
             return end()
         }
         val current = session?.takeIf { it.selfId == node.deviceId && it.groupId == composition.document.groupId }
@@ -142,7 +148,7 @@ class LanTransport(
         @Volatile
         private var isSearchNeeded = false
 
-        private val bridge = Bridge()
+        private val bridge = Bridge(::remember)
 
         val links = PeerLinks(
             identity = own.tls,
@@ -163,6 +169,7 @@ class LanTransport(
             }
             val hasMoved = next != network
             if (hasMoved || isAnnounceNeeded) move(next)
+            if (hasMoved || hasNewMembers) callKnown()
             if (hasMoved || hasNewMembers || isSearchNeeded) search()
         }
 
@@ -174,12 +181,38 @@ class LanTransport(
             network = next
             if (next == null) return
             try {
-                announcement = system.announce(next, lanName(groupId, selfId), links.listen(next.address)) { isAnnounceNeeded = true }
+                announcement = system.announce(next, lanName(groupId, selfId), listen(next)) { isAnnounceNeeded = true }
             } catch (e: IOException) {
                 // This node still connects to the others.
                 isAnnounceNeeded = true
                 log("Not listening: ${e.javaClass.simpleName}")
             }
+        }
+
+        private fun listen(place: LanNetwork): Int = try {
+            links.listen(place.address, lanPort(groupId, selfId))
+        } catch (_: BindException) {
+            // Somebody else has it. The others then find this node only by its announcement.
+            log("The usual port is taken")
+            links.listen(place.address)
+        }
+
+        /** Does not wait for the discovery: some networks block it. What it finds later replaces this address. */
+        private fun callKnown() {
+            val names = (members.keys - selfId).associateBy { lanName(groupId, it) }
+            addresses.keepOnly(names.keys)
+            if (network == null) return
+            names.filterValues { !links.isConnected(it) }.forEach { (name, peer) ->
+                addresses.find(name)?.let { links.connect(peer, InetSocketAddress(it, lanPort(groupId, peer))) }
+            }
+        }
+
+        /** The peer has found this node, perhaps from a new address. */
+        private fun remember(peer: String) {
+            val address = links.addressOf(peer)?.takeUnless { it.isLinkLocalAddress } ?: return
+            links.connectIfMoved(peer, InetSocketAddress(address, lanPort(groupId, peer)))
+            val name = lanName(groupId, peer)
+            if (addresses.find(name) != address) addresses.save(name, address)
         }
 
         private fun search() {
@@ -211,8 +244,11 @@ class LanTransport(
         document.membersList.associate { it.deviceId to it.tlsKey }
 
     /** Waits for the core, so a peer cannot send faster than this node works. */
-    private inner class Bridge : PeerLinkEvents {
-        override fun onUp(peer: String) = pass { events.onLinkUp(DeviceId(peer)) }
+    private inner class Bridge(private val remember: (String) -> Unit) : PeerLinkEvents {
+        override fun onUp(peer: String) {
+            pass { remember(peer) }
+            pass { events.onLinkUp(DeviceId(peer)) }
+        }
 
         override fun onFrame(peer: String, frame: ByteArray) = pass { events.onFrame(DeviceId(peer), frame) }
 

@@ -15,7 +15,9 @@ import dev.wakemesh.runtime.storage.StorageException
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -38,9 +40,9 @@ class LanTransportTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private data class Loopback(val id: Int) : LanNetwork {
-        override val address: InetAddress get() = InetAddress.getLoopbackAddress()
+        override val address: InetAddress get() = InetAddress.getByAddress(byteArrayOf(127, 0, 0, id.toByte()))
 
-        override fun bind(socket: Socket) = Unit
+        override fun bind(socket: Socket) = socket.bind(InetSocketAddress(address, 0))
     }
 
     /** Announcements that everybody in the network sees. */
@@ -50,6 +52,10 @@ class LanTransportTest {
         /** Refusals of the system that are still to come. */
         val refusals = AtomicInteger()
         val crashes = AtomicInteger()
+
+        /** A network that blocks the discovery. */
+        @Volatile
+        var isBlocked = false
         private val searches = CopyOnWriteArrayList<Pair<Set<String>, (String, InetSocketAddress) -> Unit>>()
 
         inner class System(override val network: MutableStateFlow<LanNetwork?>) : LanSystem {
@@ -58,7 +64,7 @@ class LanTransportTest {
                 if (refusals.getAndDecrement() > 0) return Closeable {}.also { onFailed() }
                 val address = InetSocketAddress(network.address, port)
                 synchronized(services) { services[name] = address }
-                searches.forEach { (names, onFound) -> if (name in names) onFound(name, address) }
+                if (!isBlocked) searches.forEach { (names, onFound) -> if (name in names) onFound(name, address) }
                 return Closeable { synchronized(services) { services.remove(name, address) } }
             }
 
@@ -71,13 +77,27 @@ class LanTransportTest {
                 if (refusals.getAndDecrement() > 0) return Closeable {}.also { onFailed() }
                 val search = names to onFound
                 searches += search
-                synchronized(services) { services.filterKeys { it in names } }.forEach { (name, address) -> onFound(name, address) }
+                if (!isBlocked) synchronized(services) { services.filterKeys { it in names } }.forEach { (name, address) -> onFound(name, address) }
                 return Closeable { searches -= search }
             }
         }
     }
 
     private val air = Air()
+
+    private class Addresses : PeerAddresses {
+        val known = ConcurrentHashMap<String, InetAddress>()
+
+        override fun find(name: String) = known[name]
+
+        override fun save(name: String, address: InetAddress) {
+            known[name] = address
+        }
+
+        override fun keepOnly(names: Set<String>) {
+            known.keys.retainAll(names)
+        }
+    }
 
     private inner class Node(number: Int, private val own: NodeKeys = testKeys(newKeyStore().identity)) : LanEvents {
         val id = "%08d-0000-4000-8000-000000000000".format(number)
@@ -91,7 +111,10 @@ class LanTransportTest {
         var failures = 0
         var hasKeys = true
         val owner = GroupOwner(identity, own.signer)
-        val transport = LanTransport(air.System(network), { if (hasKeys) own else throw StorageException("lost") }, this, logs::add, retryMs = 100)
+        val addresses = Addresses()
+        val transport = LanTransport(
+            air.System(network), { if (hasKeys) own else throw StorageException("lost") }, this, addresses, logs::add, retryMs = 100,
+        )
         val job = scope.launch { transport.run(group) }
 
         override suspend fun onLinkUp(peer: DeviceId) {
@@ -220,6 +243,68 @@ class LanTransportTest {
         val restarted = scope.launch { phone.transport.run(phone.group) }
         await("new connection") { phone.ups.isNotEmpty() && station isConnectedTo phone }
         restarted.cancel()
+    }
+
+    @Test
+    fun `where the discovery is blocked, one known address is enough and both sides remember the other`() {
+        air.isBlocked = true
+        val owner = Node(11)
+        val office = Node(12)
+        val (ownerName, officeName) = lanName(GROUP, owner.id) to lanName(GROUP, office.id)
+        val loopback = InetAddress.getLoopbackAddress()
+        // As the pairing does it.
+        owner.addresses.save(officeName, loopback)
+        val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
+        owner.join(composition)
+        office.join(composition)
+        await("connection") { owner isConnectedTo office && office isConnectedTo owner }
+        await("address") { office.addresses.find(ownerName) == loopback }
+
+        // Now the station alone finds the phone: the phone has forgotten where it was.
+        owner.job.cancel()
+        await("end") { !(office isConnectedTo owner) }
+        owner.addresses.known.clear()
+        val restarted = scope.launch { owner.transport.run(owner.group) }
+        await("new connection") { owner isConnectedTo office && office isConnectedTo owner }
+        await("address again") { owner.addresses.find(officeName) == loopback }
+
+        // A node that has left remembers nobody.
+        office.group.value = NodeGroup(office.id, 3, null)
+        await("nothing known") { office.addresses.known.isEmpty() }
+        restarted.cancel()
+    }
+
+    @Test
+    fun `where the discovery is blocked, a device that moves tells its new address by its call`() {
+        air.isBlocked = true
+        val owner = Node(13)
+        val office = Node(14)
+        val officeName = lanName(GROUP, office.id)
+        owner.addresses.save(officeName, Loopback(1).address)
+        office.addresses.save(lanName(GROUP, owner.id), Loopback(1).address)
+        val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
+        owner.join(composition)
+        office.network.value = Loopback(2)
+        office.join(composition)
+
+        await("connection") { owner isConnectedTo office && office isConnectedTo owner }
+        await("new address") { owner.addresses.find(officeName) == Loopback(2).address }
+    }
+
+    @Test
+    fun `a node whose usual port is taken still listens`() {
+        ServerSocket(lanPort(GROUP, station.id), 1, InetAddress.getLoopbackAddress()).use {
+            pair()
+            assertTrue(station.logs.any { "port" in it })
+            assertTrue(air.services.getValue(lanName(GROUP, station.id)).port != it.localPort)
+        }
+    }
+
+    @Test
+    fun `the usual port is the same for everybody and not one of the system`() {
+        val ports = (1..200).map { lanPort(GROUP, "device-$it") }
+        assertEquals(ports, (1..200).map { lanPort(GROUP, "device-$it") })
+        assertTrue(ports.all { it in 20_000..29_999 } && ports.toSet().size > 150)
     }
 
     @Test

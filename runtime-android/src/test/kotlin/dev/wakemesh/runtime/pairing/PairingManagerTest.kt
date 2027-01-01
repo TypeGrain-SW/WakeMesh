@@ -71,6 +71,14 @@ class PairingManagerTest {
             node = NodeGroup(node.deviceId, membership.document.epoch, GroupRecord.of(membership, trust))
         }
 
+        /** Group, device and address. */
+        @Volatile
+        var remembered: Triple<String, String, InetAddress>? = null
+
+        override fun rememberAddress(groupId: String, deviceId: String, address: InetAddress) {
+            remembered = Triple(groupId, deviceId, address)
+        }
+
         override fun keys(mayReplace: Boolean) = keys
         override val mayUseNetwork get() = isAllowed
         override fun localAddress() = address
@@ -118,6 +126,8 @@ class PairingManagerTest {
     fun `two stations join one after the other`() = runBlocking {
         pair()
         assertEquals(station.group, phone.group)
+        val group = checkNotNull(phone.group).groupId
+        assertEquals(Triple(group, station.node.deviceId, InetAddress.getLoopbackAddress()), phone.remembered)
         val office = Node(otherTls)
         pair(office, DeviceRole.OFFICE)
         assertEquals(3, phone.group?.epoch)

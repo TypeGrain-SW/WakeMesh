@@ -41,7 +41,20 @@ interface LanSystem {
  * can notice that the device is here.
  */
 internal fun lanName(groupId: String, deviceId: String): String =
-    MessageDigest.getInstance("SHA-256").digest("WakeMesh/lan/1\u0000$groupId\u0000$deviceId".encodeToByteArray())
-        .take(NAME_BYTES).joinToString("") { "%02x".format(it) }
+    digest("WakeMesh/lan/1", groupId, deviceId).take(NAME_BYTES).joinToString("") { "%02x".format(it) }
+
+/**
+ * Port where a member listens if it is free. The other members can compute it too, so they need only the address
+ * where the discovery does not work. Below the ports that the system gives to others.
+ */
+internal fun lanPort(groupId: String, deviceId: String): Int {
+    val (high, low) = digest("WakeMesh/port/1", groupId, deviceId).map { it.toInt() and 0xff }
+    return FIRST_PORT + (high * 256 + low) % PORTS
+}
+
+private fun digest(purpose: String, groupId: String, deviceId: String): ByteArray =
+    MessageDigest.getInstance("SHA-256").digest("$purpose\u0000$groupId\u0000$deviceId".encodeToByteArray())
 
 private const val NAME_BYTES = 8
+private const val FIRST_PORT = 20_000
+private const val PORTS = 10_000

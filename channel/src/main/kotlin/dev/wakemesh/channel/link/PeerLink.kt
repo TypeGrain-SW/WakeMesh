@@ -7,6 +7,7 @@ import dev.wakemesh.channel.Watchdog
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
@@ -46,6 +47,9 @@ internal class PeerLink(
     private var isOpen = true
 
     val tlsKey: ByteString get() = connection.tlsKey
+
+    /** Where the peer is. Null when the socket has never been connected. */
+    val address: InetAddress? = connection.socket.inetAddress
 
     val ageMs: Long get() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos)
 

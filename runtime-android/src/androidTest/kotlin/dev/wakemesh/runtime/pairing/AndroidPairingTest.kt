@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.runtime.core.NodeGroup
+import dev.wakemesh.runtime.lan.StoredPeerAddresses
 import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.storage.GroupRecord
 import java.io.File
@@ -49,6 +50,7 @@ class AndroidPairingTest {
             writeGroup = { membership, trust ->
                 node = NodeGroup(node.deviceId, membership.document.epoch, GroupRecord.of(membership, trust))
             },
+            addresses = StoredPeerAddresses(context),
             openKeys = { keys },
         )
         val manager = PairingManager(host, scope)

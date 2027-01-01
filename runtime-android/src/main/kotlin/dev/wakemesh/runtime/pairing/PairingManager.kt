@@ -309,7 +309,10 @@ class PairingManager(
                 } else {
                     owner.add(current, station, mayReplace = replaces)
                 }
-                pairing.finish(composition, ::save)
+                pairing.finish(composition) {
+                    host.rememberAddress(groupId, station.deviceId, address)
+                    save(it)
+                }
             }
             finish(PairingState.Done)
         }
