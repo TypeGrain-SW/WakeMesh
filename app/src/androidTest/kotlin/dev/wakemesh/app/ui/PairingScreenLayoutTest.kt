@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.WakeMeshTheme
@@ -175,6 +176,19 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         compose.onAllNodes(isDialog()).assertCountEquals(0)
     }
 
+    /** The result would be closed before anybody has seen it. */
+    @Test
+    fun backDoesNotHideTheResultOfARemoval() {
+        ui = PairingUi.Removing
+        show()
+        Espresso.pressBack()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), clicks)
+        ui = PairingUi.NotRemoved
+        click(R.string.dialog_ok)
+        assertEquals(listOf("cancel"), clicks)
+    }
+
     @Test
     fun aStationOnlyLooksAtTheGroup() {
         ui = PairingUi.Idle
@@ -201,7 +215,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone).associateWith { stringResource(it) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone).associateWith { stringResource(it) }
                 WakeMeshTheme { PairingScreen(ui, form, actions, devices) }
             }
         }

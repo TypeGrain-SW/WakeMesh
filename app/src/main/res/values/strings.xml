@@ -114,11 +114,12 @@
     <string name="linked_control_on">May stop and snooze a ring on other devices</string>
     <string name="linked_control_off">May stop and snooze only its own ring</string>
     <string name="linked_only_phone">Stations are removed on the phone</string>
-    <string name="linked_leaving">Removed, but it has not confirmed this yet. It may still ring by its old plan until it connects to this phone</string>
+    <string name="linked_leaving">Removed, but it has not confirmed this yet. It may still ring by its old plan until it connects to this phone. To speed this up, open WakeMesh on both devices in the same network</string>
     <string name="linked_remove">Remove</string>
     <string name="linked_remove_description">Remove: %1$s</string>
     <string name="linked_remove_question">Remove %1$s?</string>
-    <string name="linked_remove_text">Alarms that rang only there will ring on this phone. If the station is not connected now, it may keep ringing by its old plan until it connects. To link it again, pair the devices once more</string>
+    <string name="linked_remove_text">Alarms set on the station itself stay on it and do not move to this phone: set them here if you need them. If the station is not connected now, it may also keep ringing by the plan from this phone until it connects. To link it again, pair the devices once more</string>
+    <string name="linked_not_removed">The removal is not confirmed. Look at the list: if the station is still there, try again</string>
     <string name="linked_removing">Removing…</string>
     <string name="pair_station_title">This device is a station</string>
     <string name="pair_station_text">The phone will manage it. Both devices must be in the same local network</string>

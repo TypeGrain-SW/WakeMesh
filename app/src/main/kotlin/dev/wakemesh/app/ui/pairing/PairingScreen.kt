@@ -105,6 +105,8 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions, dev
         when {
             isScanning -> form.isScanning = false
             ui == PairingUi.Idle -> actions.onClose()
+            // The answer comes within seconds and must be seen.
+            ui == PairingUi.Removing -> Unit
             else -> actions.onCancel()
         }
     }
@@ -137,6 +139,10 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions, dev
                     PairingUi.Removing -> {
                         CircularProgressIndicator()
                         Said(stringResource(R.string.linked_removing))
+                    }
+                    PairingUi.NotRemoved -> {
+                        Said(stringResource(R.string.linked_not_removed))
+                        Button(actions.onCancel) { Text(stringResource(R.string.dialog_ok)) }
                     }
                     is PairingUi.Inviting -> Invitation(ui, codeSize, actions.onCancel)
                     is PairingUi.Comparing -> Comparison(ui, actions)

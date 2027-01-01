@@ -12,7 +12,6 @@ import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.ScheduleParcel
-import dev.wakemesh.runtime.pairing.PairingProblem
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.LocalDate
@@ -191,7 +190,7 @@ class PrivateAccess(
             pairing.value = when (RemovalResult.entries.find { it.name == answer }) {
                 RemovalResult.REMOVED -> PairingUi.Idle
                 RemovalResult.REFUSED -> PairingUi.Refused
-                RemovalResult.FAILED, null -> PairingUi.Failed(PairingProblem.STORAGE)
+                RemovalResult.FAILED, null -> PairingUi.NotRemoved
             }
         }
 

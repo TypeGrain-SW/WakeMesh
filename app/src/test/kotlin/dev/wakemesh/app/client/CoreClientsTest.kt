@@ -403,9 +403,9 @@ class CoreClientsTest {
         mapOf(
             RemovalResult.REMOVED.name to PairingUi.Idle,
             RemovalResult.REFUSED.name to PairingUi.Refused,
-            RemovalResult.FAILED.name to PairingUi.Failed(PairingProblem.STORAGE),
-            "NEWER" to PairingUi.Failed(PairingProblem.STORAGE),
-            null to PairingUi.Failed(PairingProblem.STORAGE),
+            RemovalResult.FAILED.name to PairingUi.NotRemoved,
+            "NEWER" to PairingUi.NotRemoved,
+            null to PairingUi.NotRemoved,
         ).entries.forEachIndexed { index, (answer, expected) ->
             core.removal = answer
             session.remove("x")
@@ -416,7 +416,7 @@ class CoreClientsTest {
         session.cancel()
         session.pairing.await { it == PairingUi.Idle }
         session.remove("x")
-        session.pairing.await { it == PairingUi.Failed(PairingProblem.STORAGE) }
+        session.pairing.await { it == PairingUi.NotRemoved }
     }
 
     @Test

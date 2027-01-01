@@ -620,6 +620,19 @@ class DeliveryTest {
     }
 
     @Test
+    fun `alarms set on the station itself stay on it and do not move to the phone`() = onPair {
+        it.start()
+        it.connect()
+        assertEquals(EditResult.SAVED, it.managing(it.station).edit(daily(it.station)))
+        assertEquals(RemovalResult.REMOVED, it.managing(it.phone).remove(it.station.state.self.value))
+        runCurrent()
+        assertTrue(it.station.isAlone())
+        assertEquals(1, it.station.state.alarms.size)
+        assertNotNull(it.station.nextTimer)
+        assertTrue(it.phone.state.alarms.isEmpty())
+    }
+
+    @Test
     fun `a station is removed only after a fresh managing confirmation on the phone`() = onPair {
         it.startWithAlarm()
         val (phone, station) = it.phone.state.self.value to it.station.state.self.value

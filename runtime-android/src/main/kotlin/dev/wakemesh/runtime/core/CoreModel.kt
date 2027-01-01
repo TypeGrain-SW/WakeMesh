@@ -100,7 +100,10 @@ enum class RemovalResult {
     /** The session has ended, may not manage members or needs a new confirmation of the person. */
     REFUSED,
 
-    /** Nothing was changed: the storage or the keys do not work, or this is not a station of this phone. */
+    /**
+     * The storage or the keys do not work, or this is not a station of this phone. Over IPC also when the answer
+     * took too long: then the removal may still happen, and only the list of devices is right.
+     */
     FAILED,
 }
 

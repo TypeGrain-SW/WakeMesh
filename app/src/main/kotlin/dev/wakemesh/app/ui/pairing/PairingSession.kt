@@ -40,6 +40,9 @@ sealed interface PairingUi {
     /** A station is being removed. */
     data object Removing : PairingUi
 
+    /** Refused or not answered in time. Only the list tells whether the station is gone. */
+    data object NotRemoved : PairingUi
+
     data class Failed(val problem: PairingProblem) : PairingUi
 
     /** Core wants a new confirmation of the person. */

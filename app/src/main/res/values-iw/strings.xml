@@ -113,11 +113,12 @@
     <string name="linked_control_on">רשאית לעצור ולדחות צלצול במכשירים אחרים</string>
     <string name="linked_control_off">רשאית לעצור ולדחות רק את הצלצול שלה</string>
     <string name="linked_only_phone">תחנות מסירים בטלפון</string>
-    <string name="linked_leaving">הוסרה, אבל עדיין לא אישרה זאת. עד שתתחבר לטלפון הזה ייתכן שתצלצל לפי התוכנית הישנה</string>
+    <string name="linked_leaving">הוסרה, אבל עדיין לא אישרה זאת. עד שתתחבר לטלפון הזה ייתכן שתצלצל לפי התוכנית הישנה. כדי לזרז, פתחו את WakeMesh בשני המכשירים באותה רשת</string>
     <string name="linked_remove">הסרה</string>
     <string name="linked_remove_description">הסרה: %1$s</string>
     <string name="linked_remove_question">להסיר את %1$s?</string>
-    <string name="linked_remove_text">שעונים מעוררים שצלצלו רק שם יצלצלו בטלפון הזה. אם התחנה לא מחוברת כעת, ייתכן שתמשיך לצלצל לפי התוכנית הישנה עד שתתחבר. כדי להחזיר אותה, קשרו את המכשירים מחדש</string>
+    <string name="linked_remove_text">שעונים מעוררים שהוגדרו בתחנה עצמה יישארו בה ולא יעברו לטלפון הזה: אם הם נחוצים, הגדירו אותם כאן. אם התחנה לא מחוברת כעת, ייתכן שתצלצל גם לפי התוכנית מהטלפון הזה עד שתתחבר. כדי להחזיר אותה, קשרו את המכשירים מחדש</string>
+    <string name="linked_not_removed">ההסרה לא אושרה. בדקו ברשימה: אם התחנה עדיין שם, נסו שוב</string>
     <string name="linked_removing">מסירים…</string>
     <string name="pair_station_title">המכשיר הזה הוא תחנה</string>
     <string name="pair_station_text">הטלפון ינהל אותה. שני המכשירים צריכים להיות באותה רשת מקומית</string>
