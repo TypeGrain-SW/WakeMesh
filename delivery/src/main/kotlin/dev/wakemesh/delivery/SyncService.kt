@@ -71,12 +71,20 @@ class SyncService internal constructor(
     internal suspend fun onRequest(peer: DeviceId, corr: String): Reply {
         sendSnapshot(peer, corr)
         val state = node.state
-        presence().forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
+        sendPresence(peer, corr)
         receipts(peer).forEach { messenger.enqueueStatus(peer, it.toPayload(state.household.ownerId), corr) }
         // The peer had a reason to compare, so this node compares too, but does not answer forever.
         val last = lastRequest[peer]
         if (last == null || node.monotonicMs - last > DEBOUNCE_MS) request(peer, "mutual")
         return Messenger.ACCEPTED
+    }
+
+    /** The present one instead of everything that [peer] has not confirmed. Only the owner has something to send. */
+    internal suspend fun sendPresence(peer: DeviceId, corr: String) {
+        if (peer !in node.state.household.members || !node.isConnected(peer)) return
+        val present = presence().ifEmpty { return }
+        messenger.dropFor(peer, Kind.PRESENCE_UPDATE)
+        present.forEach { messenger.enqueueStatus(peer, it.toPayload(node.state.household.ownerId), corr) }
     }
 
     private suspend fun sendSnapshot(peer: DeviceId, corr: String) {

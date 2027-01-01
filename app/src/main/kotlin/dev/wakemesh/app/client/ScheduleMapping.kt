@@ -25,11 +25,12 @@ internal fun ScheduleParcel.toSnapshot() = ScheduleSnapshot(
     canEdit = canEdit,
     devices = devices.map { it.toLinked() },
     wasRemoved = wasRemoved,
+    awayUntilUtcMs = awayUntilUtcMs.takeIf { it >= 0 },
 )
 
 private fun AlarmViewParcel.toItem() = AlarmItem(
     draft = alarm.toDraft(),
-    status = targets.map { StationStatus(it.deviceId, ArmedState.valueOf(it.armed), RiskState.valueOf(it.risk)) },
+    status = targets.map { StationStatus(it.deviceId, ArmedState.valueOf(it.armed), RiskState.valueOf(it.risk), it.isSilent) },
     nextDate = nextDate?.let(LocalDate::parse),
     nextUtcMs = nextUtcMs.takeIf { it >= 0 },
     skippedDates = skippedDates.map(LocalDate::parse),
@@ -46,6 +47,7 @@ private fun AlarmParcel.toDraft() = AlarmDraft(
     isoDays = isoDays.toSet(),
     oneShotDate = oneShotDate?.let(LocalDate::parse),
     targets = targetIds.zip(targetOffsetsSec.asIterable()).toMap(),
+    homeOnly = homeOnlyIds.toSet(),
     snoozeSec = snoozeSec,
     label = label,
 )
@@ -62,6 +64,7 @@ internal fun AlarmDraft.toParcel() = AlarmParcel().also {
     it.oneShotDate = oneShotDate?.toString()
     it.targetIds = stations.map { (id, _) -> id }.toTypedArray()
     it.targetOffsetsSec = stations.map { (_, offset) -> offset }.toIntArray()
+    it.homeOnlyIds = homeOnly.toTypedArray()
     it.snoozeSec = snoozeSec
     it.label = label
 }

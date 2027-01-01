@@ -217,4 +217,15 @@
         <item quantity="many">%d мин</item>
         <item quantity="other">%d мин</item>
     </plurals>
+    <string name="away_hint">Пока вас нет дома, устройства, которые вы для этого выбрали, молчат</string>
+    <string name="away_until">Вы в отъезде до %1$s. До этого времени выбранные устройства молчат</string>
+    <string name="away_no_effect">Ни в одном будильнике не выбрано молчать в отъезде, поэтому все они звонят</string>
+    <string name="away_start">Уезжаю</string>
+    <string name="away_end">Я снова дома</string>
+    <string name="away_change">Изменить дату</string>
+    <string name="away_question">В какой день вы вернётесь? С начала этого дня снова звонят все будильники</string>
+    <string name="away_silent">Молчит: владелец в отъезде</string>
+    <string name="away_rings_nowhere">В следующий раз этот будильник не прозвонит нигде: вы в отъезде</string>
+    <string name="editor_home_only">Молчать, когда я в отъезде: %1$s</string>
+    <string name="editor_home_only_all">Пока вы в отъезде, этот будильник не прозвонит нигде</string>
 </resources>

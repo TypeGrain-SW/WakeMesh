@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.core.ipc
 
 import dev.wakemesh.domain.model.AlarmSpec
+import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.domain.publicapi.PublicMode
 import dev.wakemesh.domain.publicapi.PublicReadiness
@@ -63,6 +64,7 @@ fun PrivateView.toParcel() = ScheduleParcel().also { parcel ->
     parcel.canEdit = canEdit
     parcel.devices = devices.map { it.toParcel() }.toTypedArray()
     parcel.wasRemoved = wasRemoved
+    parcel.awayUntilUtcMs = awayUntilUtcMs ?: ABSENT.toLong()
 }
 
 private fun DeviceView.toParcel() = DeviceParcel().also {
@@ -93,6 +95,7 @@ private fun TargetView.toParcel() = TargetParcel().also {
     it.deviceId = deviceId
     it.armed = armed.name
     it.risk = risk.name
+    it.isSilent = isSilent
 }
 
 private fun AlarmSpec.toParcel(shownRevision: Long) = AlarmParcel().also {
@@ -105,6 +108,7 @@ private fun AlarmSpec.toParcel(shownRevision: Long) = AlarmParcel().also {
     it.oneShotDate = oneShotDate?.toString()
     it.targetIds = targets.map { target -> target.deviceId.value }.toTypedArray()
     it.targetOffsetsSec = targets.map { target -> target.offsetSec }.toIntArray()
+    it.homeOnlyIds = targets.filter { target -> target.presence == PresenceRule.HOME_ONLY }.map { target -> target.deviceId.value }.toTypedArray()
     it.snoozeSec = snoozeSec
     it.label = privateLabel.orEmpty()
 }
@@ -123,6 +127,7 @@ fun AlarmParcel.toEdit(): AlarmEdit.Save? = try {
         offsetsSec = targetIds.zip(targetOffsetsSec.asIterable()).toMap(),
         snoozeSec = snoozeSec,
         label = label.orEmpty(),
+        homeOnly = homeOnlyIds.toSet(),
     )
 } catch (_: DateTimeException) {
     null

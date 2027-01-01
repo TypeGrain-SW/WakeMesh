@@ -94,6 +94,7 @@ class CoreBinderTest {
                 isoDays = intArrayOf(1, 2, 3, 4, 5, 6, 7)
                 targetIds = arrayOf(schedule.selfId)
                 targetOffsetsSec = intArrayOf(0)
+                homeOnlyIds = arrayOf(schedule.selfId)
                 snoozeSec = 600
                 label = "Private name"
             }
@@ -102,6 +103,12 @@ class CoreBinderTest {
         assertEquals("SAVED", channel.save(session, edit))
         val saved = screen.schedules.last().second.alarms.single()
         assertEquals("ARMED", saved.targets.single().armed)
+        assertEquals(listOf(saved.targets.single().deviceId), saved.alarm.homeOnlyIds.toList())
+        assertEquals("SAVED", channel.setAway(session, "2027-01-06"))
+        assertEquals(at("2027-01-06T00:00"), screen.schedules.last().second.awayUntilUtcMs)
+        assertTrue(screen.schedules.last().second.alarms.single().targets.single().isSilent)
+        assertEquals("SAVED", channel.setAway(session, null))
+        assertEquals(-1, screen.schedules.last().second.awayUntilUtcMs)
         assertEquals("SAVED", channel.skip(session, saved.alarm.alarmId, saved.nextDate, true))
         assertEquals(at("2027-01-05T07:00"), device.nextTimer)
         assertEquals("CONFLICT", channel.remove(session, saved.alarm.alarmId, 7))
@@ -122,6 +129,7 @@ class CoreBinderTest {
         assertEquals("SESSION_ENDED", private.save(null, null))
         assertEquals("INVALID", private.save(session, null))
         assertEquals("INVALID", private.skip(session, "alarm", "tomorrow", true))
+        assertEquals("INVALID", private.setAway(session, "tomorrow"))
         assertNull(private.finishAuth("unknown", "DEVICE_CREDENTIAL"))
         assertNull(private.finishAuth(checkNotNull(private.beginAuth(false)), "TRUST_ME"))
         assertNull(private.finishAuth(checkNotNull(private.beginAuth(false)), "BIOMETRIC_WEAK"))

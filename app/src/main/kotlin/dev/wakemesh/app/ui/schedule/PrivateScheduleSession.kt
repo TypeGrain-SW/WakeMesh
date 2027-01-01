@@ -22,6 +22,9 @@ interface PrivateScheduleSession {
 
     suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult
 
+    /** The owner is away until the start of [returnDate], or at home when it is null. */
+    suspend fun setAway(returnDate: LocalDate?): EditResult
+
     /** The person has read that the phone has removed this station. */
     suspend fun dismissRemoval(): EditResult
 
@@ -39,6 +42,8 @@ data class ScheduleSnapshot(
     val devices: List<LinkedDevice> = emptyList(),
     /** The phone has removed this station, and the person has not dismissed the notice. */
     val wasRemoved: Boolean = false,
+    /** The owner has said to be away until then. The time may already be over. */
+    val awayUntilUtcMs: Long? = null,
 ) {
     val isStation: Boolean get() = devices.any { it.isSelf && !it.isOwner }
 
@@ -69,6 +74,8 @@ data class StationStatus(
     val deviceId: String,
     val armed: ArmedState,
     val risk: RiskState,
+    /** It does not ring next time because the owner is away. */
+    val isSilent: Boolean = false,
 )
 
 /** ARMED needs a receipt for exactly the current revision (R2). UNKNOWN is missing data, not a failure. */

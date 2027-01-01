@@ -174,6 +174,8 @@ class PrivateAccess(
         override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) =
             edit { it.skip(id, alarmId, date.toString(), skipped) }
 
+        override suspend fun setAway(returnDate: LocalDate?) = edit { it.setAway(id, returnDate?.toString()) }
+
         override suspend fun dismissRemoval() = edit { it.dismissRemoval(id) }
 
         override fun inviteByCode() = pair { it.pairInvite(id, true) }

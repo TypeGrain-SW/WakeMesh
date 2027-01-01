@@ -3,6 +3,7 @@ package dev.wakemesh.app.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -118,7 +119,7 @@ class StationListTest {
         val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
         compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
         compose.onNodeWithText(text(R.string.alarm_of_phone), substring = true).assertExists()
-        // Add, devices and close.
+        // Add, devices and close. Only the phone says that the owner is away.
         assertEquals(3, compose.onAllNodes(hasClickAction() and isEnabled()).fetchSemanticsNodes().size)
         compose.onNodeWithText(text(R.string.plan_waiting).substringAfter("%1\$s"), substring = true).assertDoesNotExist()
     }
@@ -135,5 +136,58 @@ class StationListTest {
         compose.onNodeWithText(text(R.string.station_self)).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(mapOf("station-o" to 0), draft.targets)
+
+        compose.onNodeWithText(text(R.string.editor_home_only_all)).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.editor_home_only).substringBefore("%"), substring = true).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(setOf("station-o"), draft.homeOnly)
+        compose.onNodeWithText(text(R.string.editor_home_only_all)).assertExists()
+        compose.onNodeWithText(text(R.string.pair_role_office), substring = false).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(emptySet<String>(), draft.homeOnly)
+    }
+
+    @Test
+    fun theOwnerSaysToBeAwayAndComesBack() {
+        val sample = sampleSnapshot().copy(issues = emptySet())
+        var snapshot by mutableStateOf(sample)
+        val returns = mutableListOf<LocalDate?>()
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {}, onAway = { returns += it })
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+
+        compose.onNodeWithText(text(R.string.away_start)).performClick()
+        compose.onNodeWithText(text(R.string.away_question)).assertExists()
+        // Nothing is chosen yet.
+        compose.onNodeWithText(text(R.string.dialog_ok)).assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.editor_cancel)).performClick()
+
+        val alarm = sample.alarms.single()
+        snapshot = sample.copy(
+            awayUntilUtcMs = tick.nowUtcMs + 86_400_000,
+            alarms = listOf(alarm.copy(status = alarm.status.map { it.copy(isSilent = true) })),
+        )
+        compose.onNodeWithText(text(R.string.away_no_effect)).assertExists()
+        compose.onNodeWithText(text(R.string.away_change)).assertExists()
+        compose.onNodeWithText(text(R.string.away_end)).performClick()
+        assertEquals(listOf<LocalDate?>(null), returns)
+        val _ = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text(R.string.away_rings_nowhere)))
+
+        // The time is over, although Core has sent nothing new.
+        snapshot = snapshot.copy(awayUntilUtcMs = tick.nowUtcMs)
+        val _ = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text(R.string.away_start)))
+        compose.onNodeWithText(text(R.string.away_end)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aStationShowsThatTheOwnerIsAway() {
+        val sample = sampleSnapshot().copy(issues = emptySet())
+        val snapshot = sample.copy(
+            devices = sample.devices.map { it.copy(isSelf = it.deviceId == "station-b") },
+            selfId = "station-b", awayUntilUtcMs = tick.nowUtcMs + 86_400_000,
+        )
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+        compose.onNodeWithText(text(R.string.away_until).substringBefore("%"), substring = true).assertExists()
+        compose.onNodeWithText(text(R.string.away_end)).assertDoesNotExist()
     }
 }

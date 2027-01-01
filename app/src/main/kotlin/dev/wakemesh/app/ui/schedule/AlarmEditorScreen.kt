@@ -213,7 +213,7 @@ private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> Al
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .toggleable(delaySec != null, role = Role.Checkbox) { on ->
-                        onChange { it.copy(targets = if (on) it.targets + (deviceId to 0) else it.targets - deviceId) }
+                        onChange { if (on) it.copy(targets = it.targets + (deviceId to 0)) else it.copy(targets = it.targets - deviceId, homeOnly = it.homeOnly - deviceId) }
                     },
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -225,8 +225,12 @@ private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> Al
                 Stepper(stringResource(R.string.editor_delay, name), delaySec, 0..MAX_DELAY_SEC, delayText(delaySec)) { value ->
                     onChange { it.copy(targets = it.targets + (deviceId to value)) }
                 }
+                ToggleRow(stringResource(R.string.editor_home_only, name), deviceId in ui.draft.homeOnly) { on ->
+                    onChange { it.copy(homeOnly = if (on) it.homeOnly + deviceId else it.homeOnly - deviceId) }
+                }
             }
         }
+        if (ui.draft.isSilentWhenAway) Text(stringResource(R.string.editor_home_only_all), color = MaterialTheme.colorScheme.error)
     }
 }
 

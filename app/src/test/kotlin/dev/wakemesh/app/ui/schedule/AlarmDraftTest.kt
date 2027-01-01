@@ -60,6 +60,15 @@ class AlarmDraftTest {
     }
 
     @Test
+    fun `only targets can be silent, and the alarm rings nowhere when all of them are`() {
+        val draft = valid.copy(homeOnly = setOf("b", "gone"))
+        assertEquals(setOf("b"), draft.normalized().homeOnly)
+        assertEquals(false, draft.isSilentWhenAway)
+        assertEquals(true, draft.copy(homeOnly = setOf("b", "o")).isSilentWhenAway)
+        assertEquals(false, draft.copy(targets = emptyMap()).isSilentWhenAway)
+    }
+
+    @Test
     fun `steps land on whole minutes and stay in range`() {
         val range = 0..MAX_DELAY_SEC
         assertEquals(120, stepSeconds(90, up = true, range))

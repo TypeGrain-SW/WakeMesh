@@ -1,13 +1,17 @@
 package dev.wakemesh.runtime.core
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
+import dev.wakemesh.domain.engine.PresenceEvaluator
 import dev.wakemesh.domain.model.AlarmRecord
 import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.PresenceRule
+import dev.wakemesh.domain.model.PresenceStatus
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.domain.model.TargetPlan
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.knownRights
 import dev.wakemesh.protocol.v1.Member
@@ -19,7 +23,7 @@ import java.time.ZoneId
 /** ARMED needs a confirmed system timer of exactly the current revision (R2). */
 enum class ArmedStatus { ARMED, OLDER_REVISION, FAILED, UNKNOWN }
 
-enum class AlarmRisk { NONE, MAY_NOT_RING, UNKNOWN }
+enum class AlarmRisk { NONE, MAY_NOT_RING, MAY_RING_EXTRA, UNKNOWN }
 
 /** One device where the alarm rings. */
 data class TargetView(
@@ -27,6 +31,8 @@ data class TargetView(
     /** For another device: its receipt. */
     val armed: ArmedStatus,
     val risk: AlarmRisk,
+    /** The next ring falls into the time when the owner is away, and this device rings only when the owner is at home. */
+    val isSilent: Boolean = false,
 )
 
 data class AlarmView(
@@ -72,6 +78,8 @@ data class PrivateView(
     val devices: List<DeviceView>,
     /** The phone has taken this station out of its group, and the person has not dismissed the notice. */
     val wasRemoved: Boolean = false,
+    /** The owner has said to be away until then. Null when not away. */
+    val awayUntilUtcMs: Long? = null,
 )
 
 internal object PrivateViewBuilder {
@@ -86,6 +94,8 @@ internal object PrivateViewBuilder {
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
         devices = view.group?.let { devices(it, view, addressOf) }.orEmpty(),
         wasRemoved = view.wasRemoved,
+        awayUntilUtcMs = view.state.presence.manual
+            ?.takeIf { it.status == PresenceStatus.AWAY_CONFIRMED && nowUtcMs < it.validUntilUtcMs }?.validUntilUtcMs,
     )
 
     /**
@@ -160,16 +170,34 @@ internal object PrivateViewBuilder {
         // What the other device has told later takes back its receipt (R2).
         val isTakenBack = !isSelf && id.value in view.notReady
         val armed = next?.takeUnless { isTakenBack }?.let { armedStatus(it, id, isSelf, revision) } ?: ArmedStatus.UNKNOWN
+        val plan = next?.targets?.get(id)
+        val isSilent = plan != null && !plan.mayRing(view.state)
+        val told = if (plan == null || plan.presenceRule == PresenceRule.ALWAYS) PlanDelivery.CONFIRMED else view.peers[id.value]?.presence
         val risk = when {
             next == null -> AlarmRisk.UNKNOWN
+            // No sound is needed there, so only a device that does not know it is a risk.
+            isSilent -> if (isSelf) AlarmRisk.NONE else silentRisk(told, armed)
             isSelf -> ownRisk(armed, view)
             // Without a receipt the other device may not have this plan at all.
             armed != ArmedStatus.ARMED -> AlarmRisk.MAY_NOT_RING
+            // It may still believe that the owner is away.
+            told == PlanDelivery.WAITING -> AlarmRisk.MAY_NOT_RING
+            told == PlanDelivery.UNKNOWN -> AlarmRisk.UNKNOWN
             // The receipt stays true without a connection (R2), but nobody knows what has happened there since.
             view.peers[id.value]?.isConnected == true && id.value !in view.unclear -> AlarmRisk.NONE
             else -> AlarmRisk.UNKNOWN
         }
-        return TargetView(id.value, armed, risk)
+        return TargetView(id.value, armed, risk, isSilent)
+    }
+
+    private fun TargetPlan.mayRing(state: State): Boolean =
+        PresenceEvaluator.shouldRing(presenceRule, unknownPolicy, PresenceEvaluator.evaluate(state.presence, triggerUtcMs))
+
+    /** The device also needs the plan that tells it to be silent: by an older one it may ring. */
+    private fun silentRisk(told: PlanDelivery?, armed: ArmedStatus): AlarmRisk = when {
+        told == PlanDelivery.WAITING || armed == ArmedStatus.OLDER_REVISION -> AlarmRisk.MAY_RING_EXTRA
+        told != PlanDelivery.CONFIRMED || armed == ArmedStatus.UNKNOWN -> AlarmRisk.UNKNOWN
+        else -> AlarmRisk.NONE
     }
 
     private fun ownRisk(armed: ArmedStatus, view: CoreView): AlarmRisk = when {

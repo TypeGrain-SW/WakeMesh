@@ -14,6 +14,8 @@ parcelable AlarmParcel {
     @nullable String oneShotDate;
     String[] targetIds;
     int[] targetOffsetsSec;
+    /** Those of the targets that stay silent while the owner is away. */
+    String[] homeOnlyIds;
     int snoozeSec;
     String label;
 }

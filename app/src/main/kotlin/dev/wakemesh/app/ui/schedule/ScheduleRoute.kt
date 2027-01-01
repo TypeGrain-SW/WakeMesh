@@ -70,6 +70,7 @@ fun ScheduleRoute(
                             onUnlockEditing = host.onUnlockEditing,
                             onClose = currentOnClosed,
                             onRemovalSeen = holder::dismissRemoval,
+                            onAway = holder::setAway,
                         ),
                     )
 

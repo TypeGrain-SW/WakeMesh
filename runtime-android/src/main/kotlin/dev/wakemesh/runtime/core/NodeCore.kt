@@ -218,7 +218,7 @@ class NodeCore(
         when {
             access is Admission.Denied -> EditResult.SESSION_ENDED
             runtime.mode != StorageMode.FULL -> EditResult.FAILED
-            else -> when (val prepared = AlarmEdits.prepare(edit, state, parts.zone(), parts.newId)) {
+            else -> when (val prepared = AlarmEdits.prepare(edit, state, parts.zone(), parts.now().utcMs, parts.newId)) {
                 is PreparedEdit.Refused -> prepared.result
                 is PreparedEdit.Ready -> apply(runtime, admit(caller, sessionId, prepared.command, state), prepared.command)
             }

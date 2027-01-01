@@ -44,6 +44,11 @@ class FakeScheduleSession(initial: ScheduleSnapshot = sampleSnapshot()) : Privat
         }
     }
 
+    override suspend fun setAway(returnDate: LocalDate?): EditResult {
+        schedule.value = schedule.value?.let { it.copy(awayUntilUtcMs = returnDate?.atStartOfDay(it.zone)?.toInstant()?.toEpochMilli()) }
+        return EditResult.SAVED
+    }
+
     override suspend fun dismissRemoval(): EditResult {
         schedule.value = schedule.value?.copy(wasRemoved = false)
         return EditResult.SAVED

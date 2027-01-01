@@ -145,6 +145,11 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return connection
             }
 
+            override fun setAway(sessionId: String, returnDate: String?): String {
+                calls += "away:$sessionId:$returnDate"
+                return EditResult.SAVED.name
+            }
+
             override fun dismissRemoval(sessionId: String): String {
                 calls += "seen:$sessionId"
                 return EditResult.SAVED.name
@@ -181,6 +186,7 @@ private fun schedule() = ScheduleParcel().apply {
     selfId = "self"
     zoneId = "Asia/Jerusalem"
     wasRemoved = true
+    awayUntilUtcMs = 77
     issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
     devices = arrayOf(
         DeviceParcel().apply {
@@ -209,6 +215,7 @@ private fun schedule() = ScheduleParcel().apply {
                 isoDays = intArrayOf(1, 7)
                 targetIds = arrayOf("self")
                 targetOffsetsSec = intArrayOf(90)
+                homeOnlyIds = arrayOf("self")
                 snoozeSec = 300
                 label = "Work"
             }
@@ -217,6 +224,7 @@ private fun schedule() = ScheduleParcel().apply {
                     deviceId = "self"
                     armed = ArmedStatus.FAILED.name
                     risk = AlarmRisk.MAY_NOT_RING.name
+                    isSilent = true
                 },
             )
             nextDate = "2027-01-04"
@@ -287,6 +295,8 @@ class CoreClientsTest {
         assertEquals(mapOf("self" to 90), item.draft.targets)
         assertEquals(ArmedState.FAILED, item.status.single().armed)
         assertEquals(RiskState.MAY_NOT_RING, item.status.single().risk)
+        assertTrue(item.status.single().isSilent)
+        assertEquals(setOf("self"), item.draft.homeOnly)
         assertEquals(listOf(LocalDate.parse("2027-01-10")), item.skippedDates)
     }
 
@@ -297,6 +307,16 @@ class CoreClientsTest {
         assertEquals(true, session.schedule.value?.wasRemoved)
         assertEquals(EditResult.SAVED, runBlocking { session.dismissRemoval() })
         assertTrue("seen:s1" in core.calls)
+    }
+
+    @Test
+    fun `being away is shown, set and ended`() {
+        core.beforeGrant = { core.privateCallback.onSchedule("s1", schedule()) }
+        val session = signIn()
+        assertEquals(77L, session.schedule.value?.awayUntilUtcMs)
+        assertEquals(EditResult.SAVED, runBlocking { session.setAway(LocalDate.parse("2027-01-10")) })
+        assertEquals(EditResult.SAVED, runBlocking { session.setAway(null) })
+        assertEquals(listOf("away:s1:2027-01-10", "away:s1:null"), core.calls.filter { it.startsWith("away") })
     }
 
     @Test
@@ -354,13 +374,14 @@ class CoreClientsTest {
     fun `a draft reaches Core unchanged`() {
         val draft = AlarmDraft(
             alarmId = "a", baseRevision = 4, time = LocalTime.of(23, 59), repeat = RepeatMode.ONCE,
-            oneShotDate = LocalDate.parse("2027-02-28"), targets = mapOf("x" to 0, "y" to 61), snoozeSec = 61, label = "L",
+            oneShotDate = LocalDate.parse("2027-02-28"), targets = mapOf("x" to 0, "y" to 61), homeOnly = setOf("y"), snoozeSec = 61, label = "L",
         )
         assertEquals(EditResult.SAVED, runBlocking { signIn().save(draft) })
 
         val sent = checkNotNull(core.saved)
         assertEquals(listOf("a", 4L, 1_439, null, "2027-02-28", 61, "L"),
             listOf(sent.alarmId, sent.baseRevision, sent.minuteOfDay, sent.zoneId, sent.oneShotDate, sent.snoozeSec, sent.label))
+        assertEquals(listOf("y"), sent.homeOnlyIds.toList())
         assertEquals(listOf("x" to 0, "y" to 61), sent.targetIds.zip(sent.targetOffsetsSec.asIterable()))
     }
 
