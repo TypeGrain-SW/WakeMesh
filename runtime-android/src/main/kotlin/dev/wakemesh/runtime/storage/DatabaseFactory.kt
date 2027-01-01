@@ -54,7 +54,13 @@ object WakeMeshMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE)
+    /** Devices that have told that they may not ring. Before this version that was only in memory. */
+    private val NOT_READY = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) =
+            db.execSQL("CREATE TABLE IF NOT EXISTS `not_ready` (`deviceId` TEXT NOT NULL, PRIMARY KEY(`deviceId`))")
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE, NOT_READY)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

@@ -11,6 +11,7 @@ import dev.wakemesh.runtime.security.PublicSettings
 import dev.wakemesh.runtime.security.SignKeys
 import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.GroupRecord
+import dev.wakemesh.runtime.storage.NotReadyStore
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
@@ -30,7 +31,7 @@ data class PlatformFacts(
 )
 
 /** Credential-protected storage; opened only after the first unlock. */
-class MainStorage(val store: StateStore, val outbox: Outbox)
+class MainStorage(val store: StateStore, val outbox: Outbox, val notReady: NotReadyStore)
 
 /** Tells the user, without private data, that the main storage does not open or that it is back. */
 fun interface StorageNotice {
@@ -114,6 +115,8 @@ internal data class CoreView(
     val peers: Map<String, PeerContact>,
     /** Members that have told that an alarm may not ring there. */
     val notReady: Set<String>,
+    /** Members whose last word about that could not be used, so nobody knows. */
+    val unclear: Set<String> = emptySet(),
     /** Devices that have not confirmed the new signing key of this phone, also removed ones. */
     val awaitKey: Set<String> = emptySet(),
 )

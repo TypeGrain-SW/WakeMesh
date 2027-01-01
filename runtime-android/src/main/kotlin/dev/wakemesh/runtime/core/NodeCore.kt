@@ -512,7 +512,9 @@ class NodeCore(
         // Nothing is written here: the reconciliation that follows saves the merge, now or when the disk allows it.
         val merged = parts.directBoot.merge(stored.state, parts.now().utcMs, previous?.unsaved().orEmpty())
         val host = RuntimeHost()
-        val delivery = NodeDelivery(WaitingMessages(main.outbox, storedMessages(), parts.log), host, parts)
+        val delivery = NodeDelivery(
+            WaitingMessages(main.outbox, storedMessages(), parts.log), PeerReadiness(main.notReady, storedNotReady(), parts.log), host, parts,
+        )
         return NodeRuntime(
             mode = StorageMode.FULL,
             store = main.store,
@@ -532,6 +534,14 @@ class NodeCore(
     } catch (_: StorageException) {
         parts.log("The queue of messages is unreadable")
         emptyList()
+    }
+
+    /** Null if it is unreadable: the periodic check reads it again. */
+    private suspend fun storedNotReady(): Set<String>? = try {
+        main.notReady.load()
+    } catch (_: StorageException) {
+        parts.log("The readiness of the devices is unreadable")
+        null
     }
 
     private suspend fun openProjection(mode: StorageMode): NodeRuntime {
@@ -685,7 +695,9 @@ class NodeCore(
             },
         )
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
-        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady(), runtime.stored.keyChanges.keys)
+        mutableView.value = CoreView(
+            state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady(), runtime.unclear(), runtime.stored.keyChanges.keys,
+        )
         mutableGroup.value = group
     }
 
@@ -695,9 +707,11 @@ class NodeCore(
 
     private fun NodeRuntime.notReady(): Set<String> = delivery?.notReady().orEmpty()
 
+    private fun NodeRuntime.unclear(): Set<String> = delivery?.unclear().orEmpty()
+
     /** An answer or a connection changes only this, so the facts of the platform are not read again. */
     private fun publishPeers(runtime: NodeRuntime) {
-        mutableView.value = mutableView.value?.copy(peers = runtime.peers(), notReady = runtime.notReady())
+        mutableView.value = mutableView.value?.copy(peers = runtime.peers(), notReady = runtime.notReady(), unclear = runtime.unclear())
     }
 
     private fun isConfirmedByAll(state: State, input: Input): Boolean {

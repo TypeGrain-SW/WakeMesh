@@ -41,11 +41,15 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     /** Peers whose clock is ahead of ours, to report the change and not every message. */
     private val ahead = HashSet<DeviceId>()
 
+    /** Peers that get the status again after a pause. One pause for each, however many were refused. */
+    private val statusRepeats = HashSet<DeviceId>()
+
     /** The process of the node ends. What is in the queue stays there. */
     fun reset() {
         loops.clear()
         encoded.clear()
         ahead.clear()
+        statusRepeats.clear()
         plans.reset()
         sync.reset()
     }
@@ -146,6 +150,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     /** The transport has proven the sender, but [reason] forbids to look at the content. */
     fun onRefused(from: DeviceId, id: MessageId, kind: Kind, reason: AckReason, corr: String) {
         node.trace("REFUSED", reason.name, corr) { listOf("kind" to kind, "from" to from) }
+        if (kind == Kind.DEVICE_STATUS && reason == AckReason.EXPIRED) node.onStatusExpired(from)
         if (DeliveryPolicy.needsAck(kind)) reply(from, Payload.Ack(ack(id, AckResult.REJECTED, reason)), corr)
     }
 
@@ -238,7 +243,17 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
             // All pages were applied, but not every plan is in force there.
             if (kind == Kind.SNAPSHOT) plans.onLost(origin.senderId)
             node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to origin.senderId) }
+            if (kind == Kind.DEVICE_STATUS && ack.reason == AckReason.EXPIRED.name) repeatStatusLater(origin.senderId)
             if (needsResync(kind)) node.later(RESYNC_MS) { sync.request(origin.senderId, "rejected") }
+        }
+    }
+
+    /** One of the two clocks is wrong. Once it is corrected, nothing else would bring the status before the next connection. */
+    private fun repeatStatusLater(peer: DeviceId) {
+        if (!statusRepeats.add(peer)) return
+        node.later(DeliveryPolicy.STATUS_TTL_MS) {
+            statusRepeats -= peer
+            node.repeatStatus(peer)
         }
     }
 

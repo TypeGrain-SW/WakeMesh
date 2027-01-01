@@ -166,6 +166,7 @@ internal interface DeliveryHost {
 /** Connects the shared delivery to the storage, the keys and the transport of this device (ADR-004). */
 internal class NodeDelivery(
     override val queue: WaitingMessages,
+    private val readiness: PeerReadiness,
     private val host: DeliveryHost,
     private val parts: CoreParts,
 ) : DeliveryNode {
@@ -185,7 +186,6 @@ internal class NodeDelivery(
     /** Only in memory: after a restart the first connection tells more than an old time. */
     private val lastContacts = HashMap<DeviceId, Long>()
 
-    private val readiness = PeerReadiness()
     private var lastTold: Boolean? = null
     private var statusSeq = 0L
 
@@ -223,7 +223,15 @@ internal class NodeDelivery(
         messenger.sendStatus(peer, status.build())
     }
 
-    override fun onStatus(peer: DeviceId, status: DeviceStatus) = readiness.onStatus(peer, status)
+    override suspend fun onStatus(peer: DeviceId, status: DeviceStatus) = readiness.onStatus(peer, status)
+
+    override fun onStatusExpired(peer: DeviceId) = readiness.onExpired(peer)
+
+    override suspend fun repeatStatus(peer: DeviceId) {
+        if (isConnected(peer) && peer in state.household.members) sendReadiness(peer)
+    }
+
+    fun unclear(): Set<String> = readiness.unclear(state.household.members - state.self)
 
     fun notReady(): Set<String> = readiness.notReady(state.household.members - state.self)
 
@@ -247,12 +255,14 @@ internal class NodeDelivery(
     /** Tells the connected members at once and sends again what waited for the new composition. */
     suspend fun onGroupChanged() {
         messenger.sweep()
+        readiness.retain(state.household.members - state.self)
         (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
         remindLagging()
     }
 
     suspend fun sweep() {
         messenger.sweep()
+        readiness.retain(state.household.members - state.self)
         others.keys.retainAll(host.farewells.values + host.keyChanges.values.flatMap { listOf(it.last, it.next) })
         caughtUp.toMap().forEach { (peer, change) -> saveCaughtUp(DeviceId(peer), change) }
         remindLagging()

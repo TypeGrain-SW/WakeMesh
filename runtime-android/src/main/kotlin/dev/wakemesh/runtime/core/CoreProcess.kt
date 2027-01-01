@@ -33,6 +33,7 @@ import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.security.SecureTokenSource
 import dev.wakemesh.runtime.storage.DatabaseFactory
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.RoomNotReadyStore
 import dev.wakemesh.runtime.storage.RoomOutbox
 import dev.wakemesh.runtime.storage.RoomStateStore
 import java.time.ZoneId
@@ -100,7 +101,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             directBoot = DirectBootStorage.open(context),
             openMain = {
                 val database = DatabaseFactory.open(context)
-                MainStorage(RoomStateStore(database), RoomOutbox(database))
+                MainStorage(RoomStateStore(database), RoomOutbox(database), RoomNotReadyStore(database))
             },
             scheduler = AlarmClockScheduler(SystemAlarmClock(context, screens.home)),
             audio = audio,
