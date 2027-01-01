@@ -357,7 +357,11 @@ internal class NodeDelivery(
                 when {
                     envelope.senderId != peer.value -> refused("foreign frame")
                     payload is Payload.Membership -> onGroup(peer, MessageId(envelope.messageId), payload.message, protection.composition)
-                    else -> messenger.onMessage(result.message, envelope.messageId)
+                    else -> {
+                        messenger.onMessage(result.message, envelope.messageId)
+                        // A connection begins with the readiness. In the mailbox it may be the message that was lost.
+                        if (isMail && payload is Payload.SyncRequest && peer in state.household.members) sendReadiness(peer)
+                    }
                 }
             }
             is OpenResult.ExchangeOnly -> {

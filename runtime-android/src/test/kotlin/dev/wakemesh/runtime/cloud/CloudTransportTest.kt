@@ -8,6 +8,7 @@ import dev.wakemesh.domain.publicapi.PublicAction
 import dev.wakemesh.runtime.core.CoreDevice
 import dev.wakemesh.runtime.core.DevicePair
 import dev.wakemesh.runtime.core.Mailboxes
+import dev.wakemesh.runtime.core.PlatformFacts
 import dev.wakemesh.runtime.core.removeStation
 import dev.wakemesh.runtime.core.saved
 import dev.wakemesh.runtime.receiver.WakeSource
@@ -225,6 +226,39 @@ class CloudTransportTest {
         it.relay.lose(it.id(it.station))
         it.setWay(it.station, "wifi")
         it.settle(5_000)
+        it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `the phone learns through the relay that the station may not ring, also after a loss`() = inCloud {
+        it.pair.saveForBoth()
+        it.leaveHome()
+        it.station.facts = PlatformFacts(audible = false)
+        it.station.core.refreshIfOpen()
+        it.settle()
+        assertEquals(setOf(it.id(it.station)), it.phone.notReady.rows)
+
+        it.setWay(it.phone, null)
+        it.station.facts = PlatformFacts()
+        it.station.core.refreshIfOpen()
+        it.settle()
+        it.relay.lose(it.id(it.phone))
+        it.setWay(it.phone, "wifi")
+        it.settle(5_000)
+        assertEquals(emptySet<String>(), it.phone.notReady.rows)
+    }
+
+    @Test
+    fun `a station that is away learns the new key of the owner through the relay`() = inCloud {
+        it.leaveHome()
+        it.setWay(it.station, null)
+        it.phone.core.replaceSignKey()
+        it.pair.saveForBoth()
+        it.settle()
+        it.setWay(it.station, "mobile")
+        it.settle(5_000)
+        assertEquals(it.phone.state.household.membershipEpoch, it.station.state.household.membershipEpoch)
+        assertTrue(it.phone.memory.saved().keyChanges.isEmpty())
         it.assertSamePlans(1)
     }
 
