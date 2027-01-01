@@ -19,6 +19,7 @@ import dev.wakemesh.runtime.audio.DefaultRingNotification
 import dev.wakemesh.runtime.audio.PlaybackOutput
 import dev.wakemesh.runtime.audio.RingNotificationFactory
 import dev.wakemesh.runtime.core.ipc.CoreBinder
+import dev.wakemesh.runtime.diary.FileDiary
 import dev.wakemesh.runtime.lan.AndroidLanSystem
 import dev.wakemesh.runtime.lan.LanEvents
 import dev.wakemesh.runtime.lan.LanTransport
@@ -115,6 +116,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             signKeys = { keyStore },
             transport = lan,
             linkKeeper = SystemLinkKeeper(context),
+            diary = FileDiary.open(context, scope, TAG),
             log = { Log.w(TAG, it) },
         ),
         createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup, addresses), scope) },

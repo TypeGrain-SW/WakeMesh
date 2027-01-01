@@ -5,6 +5,7 @@ import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.domain.publicapi.PublicStationState
 import dev.wakemesh.runtime.audio.AlarmAudio
+import dev.wakemesh.runtime.diary.Diary
 import dev.wakemesh.runtime.scheduling.NoticeSink
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.PublicSettings
@@ -64,6 +65,7 @@ class CoreParts(
     val transport: PeerTransport = PeerTransport.None,
     val linkKeeper: LinkKeeper = LinkKeeper {},
     val storageNotice: StorageNotice = StorageNotice {},
+    val diary: Diary = Diary.None,
     /** Technical messages only: no names, tokens or IDs. */
     val log: (String) -> Unit = {},
 )

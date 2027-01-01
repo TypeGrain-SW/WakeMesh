@@ -202,9 +202,11 @@ class StorageRecoveryTest {
         device.advanceTo("${DAY}T07:01")
         assertEquals(setOf(device.occurrence(DAY)), device.playing)
 
+        device.diary.clear()
         device.unlock()
         assertEquals(Phase.DISMISSED, device.today())
         assertTrue(device.playing.isEmpty())
+        assertEquals(1, device.diary.count { it.startsWith("silent ") })
     }
 
     /** A database error that goes away while the process lives. */
