@@ -109,6 +109,8 @@ internal data class CoreView(
     val group: NodeGroup?,
     /** The other members by device ID. */
     val peers: Map<String, PeerContact>,
+    /** Members that have told that an alarm may not ring there. */
+    val notReady: Set<String>,
 )
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }

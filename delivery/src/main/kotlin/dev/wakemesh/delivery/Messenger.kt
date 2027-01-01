@@ -19,6 +19,7 @@ import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.WireError
 import dev.wakemesh.protocol.checkFreshness
 import dev.wakemesh.protocol.v1.Ack
+import dev.wakemesh.protocol.v1.DeviceStatus
 import dev.wakemesh.protocol.v1.Envelope
 
 /**
@@ -50,6 +51,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     }
 
     suspend fun onLinkUp(peer: DeviceId) {
+        // The node sends the present one.
+        dropFor(peer, Kind.DEVICE_STATUS)
         node.queue.all().filter { it.key.recipient == peer }
             .sortedBy { if (DeliveryPolicy.isAction(it.payload.kind)) 0 else 1 }
             .forEach { start(it.key) }
@@ -63,6 +66,12 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         useless.forEach { giveUp(it) }
         plans.retain(members)
         useless.filter { isMissed(it.payload.kind) }.map { it.key.recipient }.distinct().forEach { sync.request(it, "expired") }
+    }
+
+    /** Replaces a status that [peer] has not confirmed yet. Without a connection nothing is sent: the next one needs a new status. */
+    suspend fun sendStatus(peer: DeviceId, status: DeviceStatus) {
+        dropFor(peer, Kind.DEVICE_STATUS)
+        if (node.isConnected(peer)) enqueueStatus(peer, Payload.DeviceStatus(status), "status")
     }
 
     /** Stores the message for every recipient in one transaction, then sends. */
@@ -182,6 +191,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     private suspend fun handle(origin: Origin.Remote, payload: Payload, corr: String): Reply = when (payload) {
         is Payload.SyncRequest -> sync.onRequest(origin.senderId, corr)
         is Payload.Snapshot -> sync.onPage(origin, payload.message, corr)
+        is Payload.DeviceStatus -> {
+            node.onStatus(origin.senderId, payload.message)
+            ACCEPTED
+        }
         is Payload.AlarmTriggered -> {
             val known = node.state.occurrences[occurrenceId(payload.message.occurrenceId)]
             // The peer rings although this node knows the Stop: exchange the outcomes.

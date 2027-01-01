@@ -660,6 +660,94 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a station that can no longer ring takes back its receipt until it can again`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val station = it.station.state.self.value
+        val (ready, lost) = TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE) to TargetView(station, ArmedStatus.UNKNOWN, AlarmRisk.MAY_NOT_RING)
+        assertEquals(ready, ui.onStation())
+
+        suspend fun afterFacts(facts: PlatformFacts): TargetView {
+            it.station.facts = facts
+            it.station.core.refreshIfOpen()
+            runCurrent()
+            return ui.onStation()
+        }
+        assertEquals(lost, afterFacts(PlatformFacts(audible = false)))
+        assertEquals(ready, afterFacts(PlatformFacts()))
+        assertEquals(lost, afterFacts(PlatformFacts(exactAlarms = false)))
+
+        // It stays known without a connection, and the first status after a restart may have a smaller number.
+        it.loseLink()
+        assertEquals(lost, ui.onStation())
+        it.station.restartProcess()
+        it.station.facts = PlatformFacts()
+        it.station.core.refresh()
+        it.connect()
+        assertEquals(ready, ui.onStation())
+    }
+
+    @Test
+    fun `a station whose timer the system refuses takes back its receipt`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        it.station.alarms.allowed = false
+        it.station.alarms.timers.clear()
+        it.station.restartProcess()
+        it.station.core.refresh()
+        it.connect()
+        assertEquals(AlarmRisk.MAY_NOT_RING, ui.onStation().risk)
+
+        it.station.alarms.allowed = true
+        it.station.core.refresh()
+        runCurrent()
+        assertEquals(TargetView(it.station.state.self.value, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+    }
+
+    @Test
+    fun `a lost status is sent again and only the last one counts`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        it.onWay = { null }
+        listOf(false, true, false).forEach { audible ->
+            it.station.facts = PlatformFacts(audible = audible)
+            it.station.core.refresh()
+            runCurrent()
+        }
+        assertEquals(AlarmRisk.NONE, ui.onStation().risk)
+
+        it.onWay = { frame -> frame }
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(AlarmRisk.MAY_NOT_RING, ui.onStation().risk)
+    }
+
+    @Test
+    fun `a station with a full disk is not reported as ready`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        it.station.diskFull = true
+        it.station.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        runCurrent()
+        val isOk = checkNotNull(it.station.core.view.value).storageOk
+        assertFalse(isOk)
+        assertEquals(AlarmRisk.MAY_NOT_RING, ui.onStation().risk)
+
+        it.station.diskFull = false
+        it.station.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        runCurrent()
+        assertEquals(AlarmRisk.NONE, ui.onStation().risk)
+    }
+
+    @Test
     fun `a deleted alarm is reported as not confirmed until the station knows it`() = onPair {
         it.start()
         it.connect()

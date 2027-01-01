@@ -148,7 +148,9 @@ internal object PrivateViewBuilder {
 
     private fun target(id: DeviceId, next: Occurrence?, revision: Long, view: CoreView): TargetView {
         val isSelf = id == view.state.self
-        val armed = next?.let { armedStatus(it, id, isSelf, revision) } ?: ArmedStatus.UNKNOWN
+        // What the other device has told later takes back its receipt (R2).
+        val isTakenBack = !isSelf && id.value in view.notReady
+        val armed = next?.takeUnless { isTakenBack }?.let { armedStatus(it, id, isSelf, revision) } ?: ArmedStatus.UNKNOWN
         val risk = when {
             next == null -> AlarmRisk.UNKNOWN
             isSelf -> ownRisk(armed, view)
