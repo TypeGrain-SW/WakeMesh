@@ -137,6 +137,7 @@
     <string name="linked_address_text">Needed only when the devices do not find each other in one network. On that device open “Linked devices”: its address is shown there under “This device”. Enter it here</string>
     <string name="linked_connect">Connect</string>
     <string name="linked_awaits_key">It has not confirmed the new key of this phone yet. Until it does, it believes commands signed with the old key</string>
+    <string name="linked_other_group">The lists of linked devices here and there differ, so its rights may be out of date. On the phone, remove the station and pair it again</string>
     <string name="linked_forget">Forget</string>
     <string name="linked_forget_description">Forget: %1$s</string>
     <string name="linked_forget_question">Forget %1$s?</string>

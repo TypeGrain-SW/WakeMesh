@@ -21,7 +21,9 @@ internal fun DeviceParcel.toLinked() = LinkedDevice(
     isOwner = isOwner,
     canControlRing = canControlRing,
     isLeaving = isLeaving,
-    contact = plans?.let { PeerContact(isConnected, lastContactUtcMs.takeIf { last -> last >= 0 }, PlanDelivery.valueOf(it)) },
+    contact = plans?.let {
+        PeerContact(isConnected, lastContactUtcMs.takeIf { last -> last >= 0 }, PlanDelivery.valueOf(it), hasOtherGroup)
+    },
     address = address,
     awaitsKey = awaitsKey,
 )

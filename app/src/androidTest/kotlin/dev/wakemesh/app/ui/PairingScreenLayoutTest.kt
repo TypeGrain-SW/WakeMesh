@@ -278,6 +278,17 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     }
 
     @Test
+    fun aStationWithAnotherGroupIsShown() {
+        ui = PairingUi.Idle
+        val contact = PeerContact(isConnected = true, lastUtcMs = null, PlanDelivery.UNKNOWN)
+        devices = listOf(linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM).copy(contact = contact))
+        show()
+        compose.onAllNodesWithText(texts.getValue(R.string.linked_other_group), substring = true).assertCountEquals(0)
+        devices = devices.map { if (it.isSelf) it else it.copy(contact = contact.copy(hasOtherGroup = true)) }
+        compose.onNodeWithText(texts.getValue(R.string.linked_other_group), substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun aRemovedStationIsForgottenOnlyAfterTheQuestion() {
         ui = PairingUi.Idle
         devices = listOf(linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM), linked("1234cccc", StationRole.OFFICE, isLeaving = true))
@@ -315,7 +326,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring, R.string.linked_forget, R.string.linked_awaits_key, R.string.key_replace, R.string.key_awaited).associateWith { stringResource(it) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring, R.string.linked_forget, R.string.linked_awaits_key, R.string.linked_other_group, R.string.key_replace, R.string.key_awaited).associateWith { stringResource(it) }
                 WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing) }
             }
         }

@@ -541,6 +541,38 @@ class DeliveryTest {
     }
 
     @Test
+    fun `two compositions with one epoch are shown until the station is removed and paired again`() = onPair {
+        it.start()
+        it.connect()
+        suspend fun conflicts() = listOf(it.phone, it.station).map { device ->
+            PrivateUi(device).run {
+                runCurrent()
+                views.last().devices.mapNotNull { linked -> linked.contact }.any { contact -> contact.hasOtherGroup }
+            }
+        }
+        assertEquals(listOf(false, false), conflicts())
+
+        it.disconnect()
+        val known = checkNotNull(it.phone.memory.saved().group?.verified())
+        val station = it.station.identityOf()
+        val epoch = known.document.epoch + 1
+        it.phone.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.BEDROOM)), known.nextTrust)
+        it.station.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.OFFICE)), known.nextTrust)
+        it.connect()
+        assertEquals(listOf(true, true), conflicts())
+
+        it.removeStation()
+        assertTrue(it.station.isAlone())
+        val alone = checkNotNull(it.phone.memory.saved().group?.verified())
+        val again = it.owner().add(alone, station.asMember(DeviceRole.BEDROOM), mayReplace = false)
+        it.phone.core.changeGroup(again, alone.nextTrust)
+        it.station.core.changeGroup(again, alone.nextTrust)
+        it.disconnect()
+        it.connect()
+        assertEquals(listOf(false, false), conflicts())
+    }
+
+    @Test
     fun `only the owner removes, and only a station of its group`() = onPair {
         it.start()
         assertThrows<IllegalArgumentException> { it.station.core.removeMember(it.phone.state.self.value) }

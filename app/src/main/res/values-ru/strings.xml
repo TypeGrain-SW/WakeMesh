@@ -136,6 +136,7 @@
     <string name="linked_address_text">Нужно, только если устройства в одной сети не находят друг друга. Откройте на том устройстве «Связанные устройства»: его адрес показан там в строке «Это устройство». Введите его здесь</string>
     <string name="linked_connect">Соединить</string>
     <string name="linked_awaits_key">Ещё не подтвердила новый ключ этого телефона. До этого она верит командам, подписанным прежним ключом</string>
+    <string name="linked_other_group">Списки связанных устройств здесь и там расходятся, поэтому права могли устареть. На телефоне удалите станцию и свяжите её заново</string>
     <string name="linked_forget">Забыть</string>
     <string name="linked_forget_description">Забыть: %1$s</string>
     <string name="linked_forget_question">Забыть %1$s?</string>
