@@ -24,7 +24,9 @@ object EmergencyPlan {
         val self = key.deviceId
         val target = TargetPlan(
             deviceId = self,
-            offsetSec = 0,
+            // The real delay is unknown. With the largest one a Snooze counts nobody's delay, so this device rings
+            // exactly after the chosen time also when the journal meets the readable plan.
+            offsetSec = AlarmTarget.MAX_OFFSET_SEC,
             presenceRule = PresenceRule.ALWAYS,
             unknownPolicy = UnknownPolicy.RING,
             soundProfile = AlarmTarget.DEFAULT_SOUND,

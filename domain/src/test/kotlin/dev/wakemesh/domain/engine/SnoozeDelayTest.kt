@@ -102,7 +102,7 @@ class SnoozeDelayTest {
             node.apply(Input.UpsertAlarm(remote(P, "plan", node.clock.utcMs), workAlarm()))
             node.runTo(clock("07:01:00"))
             order.forEach {
-                node.apply(Input.RemoteSnooze(remote(B, "s$it", node.clock.utcMs), today, 42, 1, clock("07:11:00"), it))
+                node.apply(Input.RemoteSnooze(remote(B, "s${999 - it}", node.clock.utcMs), today, 42, 1, clock("07:11:00"), it))
             }
             return node
         }

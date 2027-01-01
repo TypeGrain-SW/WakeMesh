@@ -1,9 +1,11 @@
 package dev.wakemesh.runtime.storage
 
 import dev.wakemesh.domain.engine.WakeEngine
+import dev.wakemesh.domain.model.Authority
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
+import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.PresenceReport
@@ -14,6 +16,7 @@ import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.SnoozeVector
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
+import dev.wakemesh.domain.model.TriggerKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -97,6 +100,33 @@ class LockedMergeTest {
         assertEquals(base + 1_500_000, merged.today().targets.getValue(O).triggerUtcMs)
         val sent = merged.pendingEffects.values.filterIsInstance<Effect.Broadcast>().filter { it.message is Outbound.Snooze }
         assertEquals(listOf("s2"), sent.map { it.messageId.value })
+    }
+
+    @Test
+    fun `a snooze on a delayed station keeps its time and its delay for the others`() {
+        val vector = SnoozeVector(1, base + 900_000, B, MessageId("s1"), fromOffsetSec = 120)
+        val merged = merge(ring, LockedEvent.Snoozed(today, 42, vector, TimeSample(base + 300_000, 1, "boot-2")))
+        assertEquals(base + 900_000, merged.today().targets.getValue(B).triggerUtcMs)
+        assertEquals(base + 900_000 + 180_000, merged.today().targets.getValue(O).triggerUtcMs)
+        val sent = merged.pendingEffects.values.filterIsInstance<Effect.Broadcast>().single { it.message is Outbound.Snooze }
+        assertEquals(Outbound.Snooze(today, 42, 1, base + 900_000, 120), sent.message)
+    }
+
+    @Test
+    fun `a snooze of an emergency ring keeps the chosen time when the plan is readable again`() {
+        val station = planned.copy(self = O)
+        val key = TriggerKey(O, today, 42, 0)
+        val clock = FakeClock(base + 300_000)
+        val engine = WakeEngine()
+        val before = EmergencyPlan.stateFor(key, clock.now().utcMs)
+        val ringing = engine.reduce(before, Input.Reconcile(ReconcileReason.BOOT), clock.now()).state
+        assertEquals(Phase.RINGING, ringing.today().phase)
+        val origin = Origin.Local(Authority.PUBLIC, MessageId("s1"))
+        val snoozed = engine.reduce(ringing, Input.LocalSnooze(origin, today, 600), clock.now()).state
+        assertEquals(base + 900_000, snoozed.today().targets.getValue(O).triggerUtcMs)
+
+        val merged = LockedMerge.merge(station, LockedJournal.between(before, snoozed))
+        assertEquals(base + 900_000, merged.today().targets.getValue(O).triggerUtcMs)
     }
 
     @Test
