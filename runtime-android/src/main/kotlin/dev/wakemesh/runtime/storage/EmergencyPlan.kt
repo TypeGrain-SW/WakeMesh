@@ -20,13 +20,17 @@ import dev.wakemesh.domain.model.UnknownPolicy
 object EmergencyPlan {
     private const val SNOOZE_SEC = 600
 
+    /**
+     * The real delay is unknown. With the largest one a Snooze counts nobody's delay, so this device rings
+     * exactly after the chosen time also when the journal meets the readable plan.
+     */
+    const val OFFSET_SEC = AlarmTarget.MAX_OFFSET_SEC
+
     fun stateFor(key: TriggerKey, nowUtcMs: Long): State {
         val self = key.deviceId
         val target = TargetPlan(
             deviceId = self,
-            // The real delay is unknown. With the largest one a Snooze counts nobody's delay, so this device rings
-            // exactly after the chosen time also when the journal meets the readable plan.
-            offsetSec = AlarmTarget.MAX_OFFSET_SEC,
+            offsetSec = OFFSET_SEC,
             presenceRule = PresenceRule.ALWAYS,
             unknownPolicy = UnknownPolicy.RING,
             soundProfile = AlarmTarget.DEFAULT_SOUND,

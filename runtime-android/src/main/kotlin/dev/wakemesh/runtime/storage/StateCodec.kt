@@ -189,12 +189,12 @@ internal fun FieldWriter.time(value: TimeSample) {
 
 internal fun FieldReader.time() = TimeSample(long(), long(), text())
 
-internal fun FieldWriter.snooze(value: SnoozeVector) {
+internal fun FieldWriter.snooze(value: SnoozeVector, hasOffset: Boolean = true) {
     int(value.round)
     long(value.resumeUtcMs)
     text(value.senderId.value)
     text(value.messageId.value)
-    int(value.fromOffsetSec)
+    if (hasOffset) int(value.fromOffsetSec)
 }
 
 internal fun FieldReader.snooze(hasOffset: Boolean) =

@@ -78,12 +78,19 @@ class DirectBootStorage(directory: File, private val io: CoroutineDispatcher = D
     }
 
     private fun marker(state: State, events: List<LockedEvent>) =
-        InboxKey(state.self, MessageId("journal-${UUID.nameUUIDFromBytes(LockedJournal.encode(events))}"))
+        InboxKey(state.self, MessageId("journal-${UUID.nameUUIDFromBytes(LockedJournal.identity(events))}"))
 
-    /** State for [EmergencyPlan]; a Stop that is still readable in the journal keeps the node silent. */
+    /**
+     * State for [EmergencyPlan]; a Stop that is still readable in the journal keeps the node silent.
+     * A Snooze of the journal counts from the delay of the emergency plan: the real one is lost with the plan,
+     * and the difference would postpone this ring.
+     */
     suspend fun emergencyState(key: TriggerKey, nowUtcMs: Long): StoredState {
         val events = (readJournal() as? FileContent.Valid)?.value.orEmpty()
-        return StoredState(LockedMerge.merge(EmergencyPlan.stateFor(key, nowUtcMs), events), events.size.toLong())
+        val counted = events.map {
+            if (it is LockedEvent.Snoozed) it.copy(vector = it.vector.copy(fromOffsetSec = EmergencyPlan.OFFSET_SEC)) else it
+        }
+        return StoredState(LockedMerge.merge(EmergencyPlan.stateFor(key, nowUtcMs), counted), events.size.toLong())
     }
 
     private inner class LockedStateStore : StateStore {

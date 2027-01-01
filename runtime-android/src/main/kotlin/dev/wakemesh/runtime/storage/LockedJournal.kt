@@ -92,14 +92,22 @@ internal object LockedJournal {
         }
     }
 
-    fun encode(events: List<LockedEvent>): ByteArray = encodePayload(VERSION) {
+    fun encode(events: List<LockedEvent>): ByteArray = encode(events, VERSION)
+
+    /**
+     * Bytes that identify [events] in the mark of a merged journal. They keep the format of version 1 for ever:
+     * otherwise an update of the app would not recognise a journal that is merged but not deleted yet.
+     */
+    fun identity(events: List<LockedEvent>): ByteArray = encode(events, version = 1)
+
+    private fun encode(events: List<LockedEvent>, version: Int): ByteArray = encodePayload(version) {
         list(events) { event ->
             text(kindOf(event))
             occurrenceId(event.occurrenceId)
             long(event.planRevision)
             when (event) {
                 is LockedEvent.Snoozed -> {
-                    snooze(event.vector)
+                    snooze(event.vector, hasOffset = version >= 2)
                     time(event.at)
                 }
                 is LockedEvent.RingStarted -> {

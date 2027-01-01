@@ -3,6 +3,8 @@ package dev.wakemesh.runtime.storage
 import dev.wakemesh.domain.engine.WakeEngine
 import dev.wakemesh.domain.model.Authority
 import dev.wakemesh.domain.model.Effect
+import dev.wakemesh.domain.model.InboxEntry
+import dev.wakemesh.domain.model.InboxKey
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Origin
@@ -13,6 +15,8 @@ import dev.wakemesh.domain.model.PresenceRule
 import dev.wakemesh.domain.model.PresenceState
 import dev.wakemesh.domain.model.PresenceStatus
 import dev.wakemesh.domain.model.ReconcileReason
+import dev.wakemesh.domain.model.Reply
+import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.domain.model.SnoozeVector
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.domain.model.TimeSample
@@ -22,12 +26,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class LockedMergeTest {
+    @TempDir
+    lateinit var root: File
+
     private val today = occ("2027-01-04")
     private val evening = at("2027-01-03T22:00")
     private val base = at("2027-01-04T07:00")
@@ -127,6 +135,45 @@ class LockedMergeTest {
 
         val merged = LockedMerge.merge(station, LockedJournal.between(before, snoozed))
         assertEquals(base + 900_000, merged.today().targets.getValue(O).triggerUtcMs)
+    }
+
+    /** The timer may come a little early; it must not wait for the delay that only the lost plan knew. */
+    @Test
+    fun `a snooze from the journal rings on time when the plan is lost`() = runTest {
+        listOf(0, 300).forEach { offset ->
+            listOf(-3_000L, -200L, 50L).forEach { shift ->
+                val directory = File(root, "$offset$shift")
+                val storage = DirectBootStorage(directory, Dispatchers.Unconfined)
+                storage.update(StoredState(planned.copy(self = O), 1), evening)
+                val locked = (storage.lockedStore().load() as LoadResult.Loaded).stored
+                val resume = base + 900_000
+                val vector = SnoozeVector(1, resume, O, MessageId("s1"), fromOffsetSec = offset)
+                val event = LockedEvent.Snoozed(today, 42, vector, TimeSample(base + 300_000, 1, "boot-2"))
+                storage.lockedStore().commit(locked, LockedMerge.merge(locked.state, listOf(event)))
+
+                val key = TriggerKey(O, today, 42, 1)
+                val clock = FakeClock(resume + shift)
+                val emergency = storage.emergencyState(key, clock.now().utcMs).state
+                val fired = WakeEngine().reduce(emergency, Input.TimerFired(key), clock.now()).state
+                assertEquals(Phase.RINGING, fired.today().phase, "offset $offset, $shift ms")
+            }
+        }
+    }
+
+    /** The app was updated while the journal could not be deleted: its mark was made from the old bytes. */
+    @Test
+    fun `a journal of version 1 that is already merged stays recognised`() = runTest {
+        val bytes = File("src/test/resources/dev/wakemesh/runtime/storage/payloads-v1.txt").readLines()
+            .single { it.startsWith("journal ") }.substringAfter(' ').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        DurableFile(root, "journal", { raw: ByteArray -> raw }, { it }).write(bytes)
+        val storage = DirectBootStorage(root, Dispatchers.Unconfined)
+        assertEquals(Phase.DISMISSED, storage.merge(planned, base).today().phase, "an unknown journal is merged")
+
+        val mark = InboxKey(planned.self, MessageId("journal-${UUID.nameUUIDFromBytes(bytes)}"))
+        val known = planned.copy(inbox = planned.inbox + (mark to InboxEntry(Reply(ResultCode.APPLIED), base)))
+        assertEquals(known, storage.merge(known, base))
+        storage.forgetJournal(StoredState(known, 2), base)
+        assertEquals(FileContent.Missing, storage.readJournal())
     }
 
     @Test
