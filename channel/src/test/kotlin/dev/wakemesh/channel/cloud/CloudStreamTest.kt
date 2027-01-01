@@ -265,15 +265,21 @@ class CloudStreamTest {
 
     /** The network takes nothing more, so the ping itself never ends. */
     @Test
-    fun `a ping that cannot be written does not keep the connection`() {
+    fun `a ping that cannot be written does not keep the connection`() = closesAfterPing { closed ->
+        closed.await()
+        throw IOException("closed")
+    }
+
+    /** The platform TLS reports some faults without a checked exception. */
+    @Test
+    fun `a ping that fails in an unexpected way ends the connection`() = closesAfterPing { error("broken") }
+
+    private fun closesAfterPing(ping: (closed: CountDownLatch) -> Unit) {
         val closed = CountDownLatch(1)
         val answer = CompletableFuture<ByteArrayInputStream>()
         val output = object : ByteArrayOutputStream() {
             override fun write(bytes: ByteArray) {
-                if (answer.isDone) {
-                    closed.await()
-                    throw IOException("closed")
-                }
+                if (answer.isDone) return ping(closed)
                 super.write(bytes)
                 val key = toString(Charsets.UTF_8).substringAfter("Sec-WebSocket-Key: ").substringBefore("\r\n")
                 answer.complete(accepting(key).byteInputStream())
