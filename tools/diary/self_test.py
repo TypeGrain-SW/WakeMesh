@@ -70,6 +70,7 @@ class DiaryReportTest(unittest.TestCase):
     def test_a_refused_timer_is_found(self):
         refused = line(-HOUR, f"arm-failed occ=a round=0 rev=1 due={DUE}")
         self.assertEqual(["arm-failed"], self.missing(refused, until=-HOUR))
+        self.assertEqual(["arm-failed"], self.missing(refused), "one alarm is reported once")
         self.assertEqual([], self.missing(refused, line(-60_000, f"armed occ=a round=0 rev=1 due={DUE}"), until=0))
 
     def test_a_snooze_needs_a_timer(self):
@@ -102,6 +103,8 @@ class DiaryReportTest(unittest.TestCase):
     def test_a_ring_after_the_stop(self):
         ring = [line(300_000, f"ring occ=a round=0 rev=1 due={DUE + 300_000}"), line(300_500, "sound occ=a round=0 rev=1")]
         self.assertEqual(([], 1), self.stops(*night("O")[:2], *ring))
+        caught_up = [line(302_000, "stop occ=a round=0 rev=1 by=B msg=m"), line(302_050, "silent occ=a round=0 rev=1")]
+        self.assertEqual(([], 1), self.stops(*night("O")[:2], *ring, *caught_up), "it came too late")
         moved = [text.replace("rev=1", "rev=2") for text in ring]
         self.assertEqual(([], 0), self.stops(*night("O")[:2], *moved), "the phone has moved the date")
 

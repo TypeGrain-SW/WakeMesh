@@ -169,6 +169,13 @@ class DiaryTest {
     }
 
     @Test
+    fun `nothing follows the mark of a full day`() {
+        val files = DiaryFiles(directory, maxBytesPerDay = 200)
+        for (line in listOf("x".repeat(200), "alive")) files.append(time(0), listOf(line))
+        assertEquals(listOf("full"), File(directory, "2027-01-04.log").readLines().map { it.substringAfterLast(' ') })
+    }
+
+    @Test
     fun `it stops at the limit of the day and goes on the next day`() {
         val files = DiaryFiles(directory, maxBytesPerDay = 100)
         repeat(50) { files.append(time(0), listOf("alive")) }
