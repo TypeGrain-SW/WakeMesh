@@ -83,12 +83,13 @@ RFC §8 фиксирует номера полей Envelope, OccurrenceAction и
 
 ### Состав группы
 
-`Membership`: `document` (1) и `signature` (2). `MembershipDocument`: `group_id` (1), `epoch` (2), `owner_id` (3), `members` (4). `Member`: `device_id` (1), `role` (2), `rights` (3), `tls_key` (4), `sign_key` (5), `hpke_key` (6). Ключи `tls` и `sign` передаются как SPKI DER, `hpke` как открытый ключ KEM по RFC 9180.
+`Membership`: `document` (1) и `signature` (2). `MembershipDocument`: `group_id` (1), `epoch` (2), `owner_id` (3), `members` (4), `cloud_route` (5). `Member`: `device_id` (1), `role` (2), `rights` (3), `tls_key` (4), `sign_key` (5), `hpke_key` (6). Ключи `tls` и `sign` передаются как SPKI DER, `hpke` как открытый ключ KEM по RFC 9180.
 
 - Подписываются байты `"WakeMesh/WM1/membership" 0x00 document`. Префикс не даёт выдать подпись кадра за подпись состава.
 - `WireCodec` проверяет только размеры. Содержимое разбирает `VerifiedMembership.verify` после проверки подписи. Конструктор `VerifiedMembership` закрыт, другого способа получить этот тип нет. Криптография подключается через `SignatureVerifier`.
 - Ключ для проверки берётся из сопряжения или предыдущего принятого состава (`nextTrust`), но не из проверяемого документа. Группа и владелец должны совпасть с известными.
 - Проверяются UUID, эпоха больше нуля, владелец среди участников, уникальность `deviceId` и всех ключей. Формат ключа проверяет слой безопасности.
+- `cloud_route` это адрес группы у облачного посредника ([ADR-008](008-cloud-relay.md)). Пустой означает, что владелец облако не включал. Поле необязательное: прежние документы действуют, а прежняя версия приложения поле пропускает. Номер группы виден в локальной сети, поэтому адресом быть не может.
 - Право одно: `CONTROL_ACTIVE`, Stop и Snooze текущего сигнала не для цели, `Household.controllers` в domain. Владельцу оно не нужно.
 - Хранить и пересылать `VerifiedMembership.message`, а не заново собранный документ.
 

@@ -580,6 +580,24 @@ class PairingExchangeTest {
     }
 
     @Test
+    fun `the address at the relay stays in the next compositions until the owner takes it away`() {
+        val route = "3f0c7a52-90de-4b1c-8a6f-5d2e71b9c048"
+        val office = Device("20000000-0000-4000-8000-000000000003", "OFFICE", newKeyStore().identity)
+        val first = owner.found(GROUP, 2, member(station))
+        assertEquals("", first.document.cloudRoute)
+        val on = owner.useCloud(first, route)
+        assertEquals(3, on.document.epoch)
+        assertEquals(first.document.membersList, on.document.membersList)
+        val added = owner.add(on, office.identity.asMember(DeviceRole.OFFICE), mayReplace = false)
+        val removed = owner.remove(added, station.identity.deviceId)
+        val renewed = owner.replaceSignKey(removed, TestNode("", "").signKey)
+        assertEquals(List(4) { route }, listOf(on, added, removed, renewed).map { it.document.cloudRoute })
+        assertEquals("", owner.useCloud(removed, null).document.cloudRoute)
+        assertThrows<IllegalArgumentException> { owner.useCloud(on, route) }
+        assertThrows<CompositionException> { owner.useCloud(first, GROUP) }
+    }
+
+    @Test
     fun `a new signing key of the owner is announced with the previous one`() {
         val first = owner.found(GROUP, 2, member(station))
         val next = TestNode("", "")

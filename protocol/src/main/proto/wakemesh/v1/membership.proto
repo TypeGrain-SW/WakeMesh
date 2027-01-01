@@ -22,6 +22,9 @@ message MembershipDocument {
   // The only author of the composition and of the shared schedule. Must be one of the members.
   string owner_id = 3;
   repeated Member members = 4;
+  // Address of the group at the cloud relay (ADR-008): a random UUID made for it, never the group_id.
+  // Empty: the owner has not turned the cloud on, and no member may send anything there.
+  string cloud_route = 5;
 }
 
 message Member {
