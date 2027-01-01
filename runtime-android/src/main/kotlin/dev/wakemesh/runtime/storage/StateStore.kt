@@ -7,12 +7,14 @@ import dev.wakemesh.domain.model.State
 /**
  * @property farewells removed devices that have not confirmed it yet, by device ID. Each with the last composition
  * that it was in: only with that one it still understands this node.
+ * @property keyChanges devices that may not know the present signing key of this owner, by device ID
  */
 data class StoredState(
     val state: State,
     val sequence: Long,
     val group: GroupRecord? = null,
     val farewells: Map<String, GroupRecord> = emptyMap(),
+    val keyChanges: Map<String, KeyChange> = emptyMap(),
 )
 
 sealed interface LoadResult {
@@ -37,7 +39,7 @@ interface StateStore {
     suspend fun create(state: State): StoredState
 
     /**
-     * Atomically replaces [base] by [next] together with its Inbox, pending effects, [group] and [farewells].
+     * Atomically replaces [base] by [next] together with its Inbox, pending effects, [group], [farewells] and [keyChanges].
      *
      * @throws StaleCommitException when [base] is not the last commit.
      * @throws StorageException when nothing was saved; the effects must not run then.
@@ -47,6 +49,7 @@ interface StateStore {
         next: State,
         group: GroupRecord? = base.group,
         farewells: Map<String, GroupRecord> = base.farewells,
+        keyChanges: Map<String, KeyChange> = base.keyChanges,
     ): StoredState
 
     /** Diagnostic counter of executions of a pending effect. */

@@ -181,6 +181,8 @@ class PairingManager(
         /** A member goes on with the keys that the others know. */
         protected fun keysOf(node: NodeGroup): NodeKeys {
             val record = node.group ?: return host.keys(mayReplace = true)
+            // A station has only one signing key, and a new pairing is the way out when its record is damaged.
+            if (record.trust.ownerId != node.deviceId) return host.keys(mayReplace = false)
             val composition = record.verified() ?: throw Problem(PairingProblem.STORAGE)
             return host.keys(mayReplace = false).signingIn(composition, node.deviceId) ?: throw Problem(PairingProblem.STORAGE)
         }

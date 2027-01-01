@@ -196,6 +196,18 @@ class SecureFrameTest {
     }
 
     @Test
+    fun `the epoch of a frame counts only with the signature of its sender`() {
+        val opener = FrameOpener(office.id, office.hpke, WireCodec())
+        // Neither the content nor the epoch of this node matters.
+        assertEquals(2, opener.signedEpoch(frame, composition(epoch = 3), bedroom.id))
+        assertEquals(2, opener.signedEpoch(forged(plaintext = byteArrayOf(1, 2, 3)), composition(), bedroom.id))
+        assertEquals(null, opener.signedEpoch(frame, composition(), phone.id))
+        assertEquals(null, opener.signedEpoch(forged(FrameHeader(GROUP, phone.id, office.id, 2)), composition(), phone.id))
+        assertEquals(null, opener.signedEpoch(byteArrayOf(1, 2, 3), composition(), bedroom.id))
+        assertEquals(null, FrameOpener(phone.id, phone.hpke, WireCodec()).signedEpoch(frame, composition(), bedroom.id))
+    }
+
+    @Test
     fun `broken content keeps the sender for the answer`() {
         val refused = refusal(open(forged(plaintext = byteArrayOf(1, 2, 3))))
         assertEquals(FrameRefusal.CONTENT, refused.refusal)

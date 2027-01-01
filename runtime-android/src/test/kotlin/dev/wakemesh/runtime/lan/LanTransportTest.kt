@@ -108,10 +108,10 @@ class LanTransportTest {
         }
     }
 
-    private inner class Node(number: Int, private val own: NodeKeys = testKeys(newKeyStore().identity)) : LanEvents {
+    private inner class Node(number: Int, private val own: NodeKeys = testKeys(newKeyStore().identity), place: Int = 1) : LanEvents {
         val id = "%08d-0000-4000-8000-000000000000".format(number)
         val identity = NodeIdentity(id, own.tlsPublicKey, own.signKey, own.hpke.publicKey)
-        val network = MutableStateFlow<LanNetwork?>(Loopback(1))
+        val network = MutableStateFlow<LanNetwork?>(Loopback(place))
         val group = MutableStateFlow<NodeGroup?>(null)
         val ups = CopyOnWriteArrayList<String>()
         val downs = CopyOnWriteArrayList<String>()
@@ -287,13 +287,13 @@ class LanTransportTest {
     fun `where the discovery is blocked, a device that moves tells its new address by its call`() {
         air.isBlocked = true
         val owner = Node(13)
-        val office = Node(14)
+        // There from the beginning: a loopback connection from the old address would survive the move.
+        val office = Node(14, place = 2)
         val officeName = lanName(GROUP, office.id)
         owner.addresses.save(officeName, Loopback(1).address)
         office.addresses.save(lanName(GROUP, owner.id), Loopback(1).address)
         val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
         owner.join(composition)
-        office.network.value = Loopback(2)
         office.join(composition)
 
         await("connection") { owner isConnectedTo office && office isConnectedTo owner }

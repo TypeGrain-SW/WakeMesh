@@ -111,6 +111,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             zone = ZoneId::systemDefault,
             facts = platform::facts,
             nodeKeys = { keyStore.require() },
+            signKeys = { keyStore },
             transport = lan,
             linkKeeper = SystemLinkKeeper(context),
             log = { Log.w(TAG, it) },

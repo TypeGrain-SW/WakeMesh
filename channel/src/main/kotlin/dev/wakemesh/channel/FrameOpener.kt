@@ -74,30 +74,43 @@ class FrameOpener(private val selfId: String, private val keys: HpkeKeys, privat
             is ParseResult.Parsed -> parsed.frame
             is ParseResult.Failed -> return OpenResult.Rejected(parsed.refusal)
         }
+        refusalOf(frame, composition)?.let { return OpenResult.Rejected(it) }
         val header = frame.header
-        val document = composition.document
-        if (header.groupId != document.groupId || header.recipientId != selfId) {
-            return OpenResult.Rejected(FrameRefusal.NOT_FOR_US)
-        }
-        val sender = document.membersList.firstOrNull { it.deviceId == header.senderId && it.deviceId != selfId }
-            ?: return OpenResult.Rejected(FrameRefusal.UNKNOWN_SENDER)
-        val context = header.context()
-        if (!isSigned(frame, context, sender.signKey)) return OpenResult.Rejected(FrameRefusal.SIGNATURE)
-
+        val senderId = header.senderId
         val plaintext = try {
-            keys.open(frame.sealed, context)
+            keys.open(frame.sealed, header.context())
         } catch (_: GeneralSecurityException) {
-            return OpenResult.Rejected(FrameRefusal.DECRYPTION, sender.deviceId)
+            return OpenResult.Rejected(FrameRefusal.DECRYPTION, senderId)
         }
         val message = when (val decoded = codec.decode(plaintext)) {
             is DecodeResult.Decoded -> decoded
             is DecodeResult.Rejected ->
-                return OpenResult.Rejected(FrameRefusal.CONTENT, sender.deviceId, decoded.error)
+                return OpenResult.Rejected(FrameRefusal.CONTENT, senderId, decoded.error)
         }
         if (!header.matches(message.envelope)) {
-            return OpenResult.Rejected(FrameRefusal.HEADER_MISMATCH, sender.deviceId)
+            return OpenResult.Rejected(FrameRefusal.HEADER_MISMATCH, senderId)
         }
-        return judge(message, document.epoch, nowUtcMs)
+        return judge(message, composition.document.epoch, nowUtcMs)
+    }
+
+    /**
+     * The epoch that [senderId] was in when it made this frame, whatever the content is. Null when the frame is not
+     * for this node or the keys in [composition] do not prove the sender.
+     */
+    fun signedEpoch(bytes: ByteArray, composition: VerifiedMembership, senderId: String): Long? {
+        val frame = (parseFrame(bytes) as? ParseResult.Parsed)?.frame ?: return null
+        val isProven = frame.header.senderId == senderId && refusalOf(frame, composition) == null
+        return if (isProven) frame.header.epoch else null
+    }
+
+    /** Null when the frame is for this node and its sender is proven. */
+    private fun refusalOf(frame: ParsedFrame, composition: VerifiedMembership): FrameRefusal? {
+        val header = frame.header
+        val document = composition.document
+        if (header.groupId != document.groupId || header.recipientId != selfId) return FrameRefusal.NOT_FOR_US
+        val sender = document.membersList.firstOrNull { it.deviceId == header.senderId && it.deviceId != selfId }
+            ?: return FrameRefusal.UNKNOWN_SENDER
+        return if (isSigned(frame, header.context(), sender.signKey)) null else FrameRefusal.SIGNATURE
     }
 
     private fun judge(message: DecodeResult.Decoded, currentEpoch: Long, nowUtcMs: Long): OpenResult {

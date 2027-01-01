@@ -19,13 +19,11 @@ import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.EnvelopeHeader
 import dev.wakemesh.protocol.Kind
-import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.receiver.WakeSource
-import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.security.SessionManager
 import dev.wakemesh.runtime.storage.StorageException
@@ -47,89 +45,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
-private const val GROUP = "10000000-0000-4000-8000-000000000001"
-private const val THIRD = "c0000000-0000-4000-8000-000000000001"
-
-/** A phone and a station with real storage formats, encryption and signatures. Only the network is a list. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DeliveryTest {
     @TempDir
     lateinit var directory: File
 
-    private inner class Pair(val test: TestScope) {
-        // The generated IDs of both devices would be equal otherwise.
-        val phone = CoreDevice(test, File(directory, "phone").apply { mkdirs() }, idPrefix = "a0000000")
-        val station = CoreDevice(test, File(directory, "station").apply { mkdirs() }, idPrefix = "b0000000")
-        var isUp = false
-            private set
-
-        /** Changes or loses (null) a frame on its way. */
-        var onWay: (ByteArray) -> ByteArray? = { it }
-        lateinit var composition: VerifiedMembership
-
-        suspend fun start(rights: Set<MemberRight> = setOf(MemberRight.CONTROL_ACTIVE)) {
-            phone.core.refresh()
-            station.core.refresh()
-            phone.transport = wire(phone, station)
-            station.transport = wire(station, phone)
-            composition = owner().found(GROUP, 2, station.identityOf().asMember(DeviceRole.BEDROOM, rights))
-            phone.core.changeGroup(composition, composition.nextTrust)
-            station.core.changeGroup(composition, composition.nextTrust)
-        }
-
-        fun owner() = GroupOwner(phone.identityOf(), phone.keys.signer)
-
-
-        private fun wire(from: CoreDevice, to: CoreDevice) = object : PeerTransport {
-            override fun isConnected(peer: DeviceId) = isUp && peer == to.state.self
-
-            override fun send(peer: DeviceId, frame: ByteArray) {
-                val arriving = onWay(frame) ?: return
-                test.backgroundScope.launch { if (isUp) to.core.onFrame(from.state.self, arriving) }
-            }
-        }
-
-        suspend fun connect(stationFirst: Boolean = false, phoneSpeaks: Boolean = true) {
-            isUp = true
-            if (stationFirst) station.core.onLinkUp(phone.state.self)
-            if (phoneSpeaks) phone.core.onLinkUp(station.state.self)
-            if (!stationFirst) station.core.onLinkUp(phone.state.self)
-            test.runCurrent()
-        }
-
-        fun disconnect() {
-            isUp = false
-        }
-
-        /** As the transport does it once the silence is noticed. */
-        suspend fun loseLink() {
-            disconnect()
-            phone.core.onLinkDown(station.state.self)
-            station.core.onLinkDown(phone.state.self)
-        }
-
-        suspend fun saveForBoth(time: String = "07:00") {
-            val both = daily(phone, time).copy(offsetsSec = mapOf(phone.state.self.value to 0, station.state.self.value to 0))
-            assertEquals(EditResult.SAVED, phone.save(both))
-            test.runCurrent()
-        }
-
-        suspend fun advanceBothTo(local: String) {
-            phone.advanceTo(local)
-            station.advanceTo(local)
-            test.runCurrent()
-        }
-
-        fun ring(): OccurrenceId = phone.occurrence("2027-01-04")
-    }
-
-    private fun CoreDevice.identityOf() = keys.identityOf(state.self.value)
-
-    private fun NodeKeys.identityOf(id: String) = NodeIdentity(id, tlsPublicKey, signKey, hpke.publicKey)
-
-    private fun strangerKeys() = testKeys(newKeyStore().identity)
-
-    private fun onPair(block: suspend TestScope.(Pair) -> Unit) = runTest { block(Pair(this)) }
+    private fun onPair(block: suspend TestScope.(DevicePair) -> Unit) = runTest { block(DevicePair(this, directory)) }
 
     private suspend fun CoreDevice.press(action: PublicAction): PublicActionResult =
         hub.openPublic(OWN_UID) {}.act(OWN_UID, checkNotNull(public.station.ringing).token, action)
@@ -299,7 +220,7 @@ class DeliveryTest {
 
         val other = testKeys(newKeyStore().identity)
         val replacement = NodeIdentity("c0000000-0000-4000-8000-000000000001", other.tlsPublicKey, other.signKey, other.hpke.publicKey)
-        val next = it.owner().found(GROUP, 3, replacement.asMember(DeviceRole.BEDROOM))
+        val next = it.owner().found(PAIR_GROUP, 3, replacement.asMember(DeviceRole.BEDROOM))
         it.phone.core.changeGroup(next, next.nextTrust)
         assertTrue(it.phone.outbox.rows.isEmpty())
         it.connect()
@@ -359,9 +280,9 @@ class DeliveryTest {
     }
 
     /** A frame of the phone in the epoch that the station knows. */
-    private suspend fun Pair.sendToStation(document: VerifiedMembership) {
+    private suspend fun DevicePair.sendToStation(document: VerifiedMembership) {
         val header = EnvelopeHeader(
-            GROUP, phone.state.self.value, station.state.self.value, "d0000000-0000-4000-8000-000000000001",
+            PAIR_GROUP, phone.state.self.value, station.state.self.value, "d0000000-0000-4000-8000-000000000001",
             composition.document.epoch, phone.clock.utcMs, phone.clock.utcMs + 60_000,
         )
         val sealer = FrameSealer(phone.state.self.value, phone.keys.signer, WireCodec())
@@ -371,7 +292,7 @@ class DeliveryTest {
 
     private val CoreDevice.epoch get() = state.household.membershipEpoch
 
-    private fun Pair.withThird(epoch: Long = 3): VerifiedMembership {
+    private fun DevicePair.withThird(epoch: Long = 3): VerifiedMembership {
         val third = strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)
         return (composition.document.epoch until epoch).fold(composition) { last, _ -> owner().add(last, third, mayReplace = true) }
     }
@@ -430,30 +351,17 @@ class DeliveryTest {
 
         // Signed with a key that is not the key of the owner, although the document says so.
         val forged = GroupOwner(own.copy(signKey = stranger.signKey), stranger.signer)
-        it.sendToStation(forged.found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
-        it.sendToStation(it.owner().found(GROUP, 1, station.asMember(DeviceRole.BEDROOM)))
-        it.sendToStation(it.owner().found(GROUP, 2, station.asMember(DeviceRole.OFFICE)))
-        it.sendToStation(forged.found(GROUP, 9, strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)))
+        it.sendToStation(forged.found(PAIR_GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(PAIR_GROUP, 1, station.asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(PAIR_GROUP, 2, station.asMember(DeviceRole.OFFICE)))
+        it.sendToStation(forged.found(PAIR_GROUP, 9, strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)))
         // The place of this station belongs to another device.
-        it.sendToStation(it.owner().found(GROUP, 9, station.copy(hpkeKey = stranger.hpke.publicKey).asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(PAIR_GROUP, 9, station.copy(hpkeKey = stranger.hpke.publicKey).asMember(DeviceRole.BEDROOM)))
         runCurrent()
         assertEquals(before, it.station.state.household)
 
-        it.sendToStation(it.owner().found(GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
+        it.sendToStation(it.owner().found(PAIR_GROUP, 9, station.asMember(DeviceRole.BEDROOM)))
         assertEquals(9, it.station.epoch)
-    }
-
-    private suspend fun Pair.removeStation() {
-        phone.core.removeMember(station.state.self.value)
-        test.runCurrent()
-    }
-
-    private suspend fun CoreDevice.isAlone() = state.household.members == setOf(state.self) && memory.saved().group == null
-
-    private suspend fun Pair.startWithAlarm() {
-        start()
-        connect()
-        saveForBoth()
     }
 
     @Test
@@ -599,7 +507,7 @@ class DeliveryTest {
         assertEquals(2, it.phone.epoch)
     }
 
-    private suspend fun Pair.managing(device: CoreDevice) = PrivateUi(device, manages = true).also { test.runCurrent() }
+    private suspend fun DevicePair.managing(device: CoreDevice) = PrivateUi(device, manages = true).also { test.runCurrent() }
 
     @Test
     fun `the phone lists its stations and shows a removed one until it confirms`() = onPair {
@@ -1114,7 +1022,7 @@ class DeliveryTest {
     fun `addresses are shown, and a new one is taken only after a fresh managing confirmation`() = onPair {
         it.start()
         val (phone, station) = it.phone.state.self to it.station.state.self
-        val taken = mutableListOf<kotlin.Pair<DeviceId, String>>()
+        val taken = mutableListOf<Pair<DeviceId, String>>()
         val addresses = mapOf(phone to "192.0.2.1", station to "192.0.2.2")
         val inner = it.phone.transport
         it.phone.transport = object : PeerTransport by inner {

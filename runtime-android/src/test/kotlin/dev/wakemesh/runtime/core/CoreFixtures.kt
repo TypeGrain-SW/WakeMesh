@@ -20,6 +20,7 @@ import dev.wakemesh.runtime.scheduling.FakeAudio
 import dev.wakemesh.runtime.pairing.LoopbackHost
 import dev.wakemesh.runtime.pairing.PairingManager
 import dev.wakemesh.runtime.pairing.PairingState
+import dev.wakemesh.runtime.pairing.TestSignKeys
 import dev.wakemesh.runtime.pairing.testKeys
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
@@ -105,7 +106,8 @@ class CoreDevice(
     var audio: AlarmAudio = FakeAudio()
     val outbox = MemoryOutbox()
     var transport: PeerTransport = PeerTransport.None
-    val keys by lazy { testKeys(newKeyStore().identity) }
+    val signKeys by lazy { TestSignKeys(testKeys(newKeyStore().identity)) }
+    val keys get() = signKeys.keys
     val logs = mutableListOf<String>()
 
     /** What the keeper was told, and whether something played at that moment. */
@@ -173,6 +175,7 @@ class CoreDevice(
                 zone = { ZONE },
                 facts = { facts },
                 nodeKeys = { keys },
+                signKeys = { signKeys },
                 transport = object : PeerTransport {
                     override fun isConnected(peer: DeviceId) = transport.isConnected(peer)
 

@@ -5,6 +5,7 @@ import dev.wakemesh.domain.model.TriggerKey
 import dev.wakemesh.runtime.scheduling.EffectExecutor
 import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.GroupRecord
+import dev.wakemesh.runtime.storage.KeyChange
 import dev.wakemesh.runtime.storage.LockedEvent
 import dev.wakemesh.runtime.storage.LockedJournal
 import dev.wakemesh.runtime.storage.StateStore
@@ -70,9 +71,10 @@ internal class NodeRuntime(
         mustPersist: Boolean,
         group: GroupRecord? = persisted.group,
         farewells: Map<String, GroupRecord> = persisted.farewells,
+        keyChanges: Map<String, KeyChange> = persisted.keyChanges,
     ) {
         try {
-            persisted = store.commit(persisted, next, group, farewells)
+            persisted = store.commit(persisted, next, group, farewells, keyChanges)
             stored = persisted
             writeFailed = false
             clearJournal()

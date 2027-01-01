@@ -33,6 +33,14 @@ data class GroupRecord(val trust: MembershipTrust, val message: ByteString) {
     }
 }
 
+/**
+ * The owner has replaced its signing key and one device has not confirmed it yet (ADR-007).
+ *
+ * @property last the last composition that the device may know. Only the previous key in it can reach the device.
+ * @property next the first composition with the new key, signed with the previous one
+ */
+data class KeyChange(val last: GroupRecord, val next: GroupRecord)
+
 /** What the engine needs to know about a composition: no keys and no roles. */
 fun VerifiedMembership.toHousehold() = Household(
     ownerId = DeviceId(document.ownerId),

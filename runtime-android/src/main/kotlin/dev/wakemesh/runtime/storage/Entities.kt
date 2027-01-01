@@ -80,6 +80,18 @@ data class FarewellRow(
     val message: ByteArray,
 )
 
+/** A device that has not confirmed the new signing key of the owner, see [KeyChange]. */
+@Entity(tableName = "key_change")
+data class KeyChangeRow(
+    @PrimaryKey val deviceId: String,
+    val groupId: String,
+    val ownerId: String,
+    val lastSignKey: ByteArray,
+    val lastMessage: ByteArray,
+    val nextSignKey: ByteArray,
+    val nextMessage: ByteArray,
+)
+
 /** One message for one recipient, as the delivery has put it in the queue. */
 @Entity(tableName = "outbox", indices = [Index("messageId", "recipientId", unique = true)])
 data class OutboxRow(
