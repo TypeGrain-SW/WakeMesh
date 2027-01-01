@@ -226,7 +226,14 @@ class LanTransport(
             // It has called in the meantime, and its own address is the right one.
             if (links.isConnected(peer)) return ConnectResult.STARTED
             addresses.save(lanName(groupId, peer), address)
-            if (network == null) return ConnectResult.NO_NETWORK
+            if (network == null) {
+                return when (system.access) {
+                    LanAccess.DENIED -> ConnectResult.NO_PERMISSION
+                    LanAccess.NO_NETWORK -> ConnectResult.NO_NETWORK
+                    // Allowed a moment ago: the network is on its way here.
+                    LanAccess.READY -> ConnectResult.STARTED
+                }
+            }
             links.connectToHost(peer, InetSocketAddress(address, lanPort(groupId, peer)))
             return ConnectResult.STARTED
         }

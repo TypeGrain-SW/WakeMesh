@@ -15,10 +15,20 @@ interface LanNetwork {
     fun bind(socket: Socket)
 }
 
+enum class LanAccess {
+    /** The owner has not allowed the application to use the local network. */
+    DENIED,
+    NO_NETWORK,
+    READY,
+}
+
 /** What the system knows about the local network (RFC section 9). */
 interface LanSystem {
     /** Null while there is no local network or the owner has not allowed to use it. */
     val network: Flow<LanNetwork?>
+
+    /** Right now, for an answer to the owner: [network] may follow a little later. */
+    val access: LanAccess
 
     /** Tells the devices around that [name] listens on [port], until it is closed. [onFailed] comes from any thread. */
     fun announce(network: LanNetwork, name: String, port: Int, onFailed: () -> Unit): Closeable

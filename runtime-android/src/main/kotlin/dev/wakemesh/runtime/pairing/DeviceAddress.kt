@@ -16,7 +16,7 @@ fun isDeviceAddress(text: String): Boolean = deviceAddress(text) != null
 internal fun deviceAddress(text: String): InetAddress? {
     val bytes = (if (':' in text) ipv6(text) else ipv4(text)) ?: return null
     return InetAddress.getByAddress(bytes).takeUnless {
-        it.isAnyLocalAddress || it.isMulticastAddress || it.isLinkLocalAddress || bytes.all { byte -> byte == 0xFF.toByte() }
+        it.isAnyLocalAddress || it.isMulticastAddress || it.isLinkLocalAddress || it.address.all { byte -> byte == 0xFF.toByte() }
     }
 }
 

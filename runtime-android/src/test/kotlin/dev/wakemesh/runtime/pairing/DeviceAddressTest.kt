@@ -24,7 +24,7 @@ class DeviceAddressTest {
 
     @Test
     fun `an address of no single device is refused`() {
-        listOf("0.0.0.0", "255.255.255.255", "224.0.0.251", "169.254.1.1", "::", "ff02::fb", "fe80::1", "::ffff:e000:fb").forEach {
+        listOf("0.0.0.0", "255.255.255.255", "224.0.0.251", "169.254.1.1", "::", "ff02::fb", "fe80::1", "::ffff:e000:fb", "::ffff:ffff:ffff").forEach {
             assertFalse(isDeviceAddress(it), it)
         }
     }

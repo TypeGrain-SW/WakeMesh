@@ -61,7 +61,13 @@ class LanTransportTest {
         var isBlocked = false
         private val searches = CopyOnWriteArrayList<Pair<Set<String>, (String, InetSocketAddress) -> Unit>>()
 
+        /** What the system answers while there is no network yet. */
+        @Volatile
+        var access = LanAccess.NO_NETWORK
+
         inner class System(override val network: MutableStateFlow<LanNetwork?>) : LanSystem {
+            override val access get() = this@Air.access
+
             override fun announce(network: LanNetwork, name: String, port: Int, onFailed: () -> Unit): Closeable {
                 check(crashes.getAndDecrement() <= 0) { "a bug in the system" }
                 if (refusals.getAndDecrement() > 0) return Closeable {}.also { onFailed() }
@@ -329,6 +335,10 @@ class LanTransportTest {
         owner.network.value = null
         owner.join(composition)
         await("session") { owner.transport.connectTo(officeId, "127.0.0.1") == ConnectResult.NO_NETWORK }
+        air.access = LanAccess.DENIED
+        assertEquals(ConnectResult.NO_PERMISSION, owner.transport.connectTo(officeId, "127.0.0.1"))
+        air.access = LanAccess.READY
+        assertEquals(ConnectResult.STARTED, owner.transport.connectTo(officeId, "127.0.0.1"))
         assertEquals("127.0.0.1", owner.transport.addressOf(officeId))
         assertEquals(Loopback(1).address, owner.addresses.find(lanName(GROUP, office.id)))
 
