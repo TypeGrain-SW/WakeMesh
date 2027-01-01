@@ -16,8 +16,8 @@ STOP_LIMIT_MS = 2_000
 GAP_MS = 3 * 3_600_000
 # A timer may still fire or be explained a little after its time.
 DUE_GRACE_MS = 60_000
-# What may follow a timer. A Snooze is not here: it needs a timer of its own.
-EXPLAINED = {"ring", "stop", "armed", "off", "snooze"}
+# They replace or end a timer before its time.
+CHANGES = {"stop", "armed", "arm-failed", "off", "snooze"}
 LOST = -1
 MIN_RINGS, MIN_STOPS = 30, 100
 
@@ -94,15 +94,14 @@ def unexplained(entries: list[Entry], until: int) -> list[Entry]:
     missing = []
     for index, entry in enumerate(entries):
         due = entry.number("resume" if entry.event == "snooze" else "due")
-        later = [e.event for e in entries[index + 1:] if e.data.get("occ") == entry.data.get("occ")]
-        is_over = due is not None and due + DUE_GRACE_MS <= until
+        later = [e for e in entries[index + 1:] if e.data.get("occ") == entry.data.get("occ")]
         if entry.event == "closed":
-            # Silence because of presence is a decision, and TIMED_OUT comes after a ring. A later plan may still ring.
-            is_missing = entry.data.get("phase") == "MISSED" and not EXPLAINED & set(later)
+            # Silence because of presence is a decision, and TIMED_OUT comes after a ring.
+            is_missing = entry.data.get("phase") == "MISSED" and not any(e.event == "ring" and key(e) == key(entry) for e in later)
         elif entry.event == "arm-failed":
-            is_missing = not EXPLAINED & set(later)
+            is_missing = not is_explained(entry, due, later)
         elif entry.event == "armed" or entry.event == "snooze" and was_waiting(entries[:index], entry):
-            is_missing = is_over and not (EXPLAINED | {"arm-failed", "closed"}) & set(later)
+            is_missing = due is not None and due + DUE_GRACE_MS <= until and not is_explained(entry, due, later)
         else:
             is_missing = False
         if is_missing:
@@ -110,10 +109,23 @@ def unexplained(entries: list[Entry], until: int) -> list[Entry]:
     return missing
 
 
+def is_explained(entry: Entry, due: int | None, later: list[Entry]) -> bool:
+    """Only the ring or the end of this very plan, or a change before its time.
+
+    What comes afterwards is no excuse: a Stop on another device also reaches a station that has overslept.
+    """
+    return any(
+        e.event in ("ring", "closed") and key(e) == key(entry)
+        or e.event in CHANGES and due is not None and e.utc <= due + LATE_LIMIT_MS
+        for e in later
+    )
+
+
 def was_waiting(earlier: list[Entry], snooze: Entry) -> bool:
     """A device that follows the alarm without ringing also hears about a Snooze."""
-    last = next((e.event for e in reversed(earlier) if e.data.get("occ") == snooze.data.get("occ")), None)
-    return last in ("armed", "ring", "sound", "sound-failed", "silent")
+    about = (e.event for e in reversed(earlier) if e.data.get("occ") == snooze.data.get("occ"))
+    last = next((event for event in about if event not in ("silent", "snooze")), None)
+    return last in ("armed", "arm-failed", "ring", "sound", "sound-failed")
 
 
 def gaps(entries: list[Entry]) -> list[int]:
@@ -147,10 +159,13 @@ def reaction(about: list[Entry], stop: Entry) -> int | None:
     taken = next((i for i, e in enumerate(about) if e.event == "stop" and e.data.get("msg") == stop.data.get("msg")), None)
     until = len(about) if taken is None else taken
     was_on = rings_at(about, stop)
+    # While the Stop was on its way a ring may still begin.
+    limit = stop.utc if taken is None else stop.utc + STOP_LIMIT_MS
     rang_later = any(
-        e.event == "ring" and e.utc > stop.utc and (e.number("rev") or 0) <= (stop.number("rev") or 0) for e in about[:until]
+        e.event == "ring" and e.utc > limit and (e.number("rev") or 0) <= (stop.number("rev") or 0) for e in about[:until]
     )
-    if not was_on and not rang_later:
+    rang_meanwhile = any(e.event == "ring" and stop.utc < e.utc <= limit for e in about[:until])
+    if not was_on and not rang_later and not rang_meanwhile:
         return None
     if taken is not None:
         silent = next((e.utc for e in about[taken:] if e.event == "silent"), None)

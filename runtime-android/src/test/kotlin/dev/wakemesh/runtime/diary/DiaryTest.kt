@@ -76,9 +76,20 @@ class DiaryTest {
     }
 
     @Test
+    fun `deleting an alarm with a refused timer explains the silence`() = onDevice {
+        it.alarms.failure = IllegalStateException("refused")
+        it.save(daily(it))
+        assertTrue("arm-failed" in it.events(), it.diary.toString())
+        it.diary.clear()
+        it.save(AlarmEdit.Remove(it.onlyAlarm().alarmId.value, it.onlyAlarm().latestRevision))
+        assertEquals(listOf("off"), it.events().filter("off"::equals))
+    }
+
+    @Test
     fun `a removal from the group explains only the alarms of the phone`() = runTest {
         val pair = DevicePair(this, directory).apply { startWithAlarm() }
         assertEquals(EditResult.SAVED, PrivateUi(pair.station, manages = true).edit(daily(pair.station, "08:00")))
+        assertEquals(1, pair.station.diary.count { it.matches(Regex("group epoch=\\d+ members=2")) })
         val own = pair.station.onlyArmed("08:00")
         val shared = pair.station.onlyArmed("07:00")
         pair.station.diary.clear()
@@ -159,6 +170,14 @@ class DiaryTest {
         assertEquals(2, names().size)
         files.append(time(1), listOf("alive"))
         assertEquals(listOf("2027-01-04.log", "2027-01-05.log"), names(), "the future one goes when the clock is right")
+    }
+
+    @Test
+    fun `a clock that fell back does not delete the real days`() {
+        val files = DiaryFiles(directory)
+        for (day in 10..12) files.append(time(day), listOf("alive"))
+        files.append(time(0), listOf("alive"))
+        assertEquals(4, names().size)
     }
 
     @Test

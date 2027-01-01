@@ -41,8 +41,11 @@ internal class DiaryFiles(private val directory: File, private val maxBytesPerDa
     private fun forgetOld(today: LocalDate, at: TimeSample) {
         val files = directory.listFiles().orEmpty().mapNotNull { file -> dateOf(file)?.let { it to file } }.sortedBy { it.first }
         val isClockSettled = at.monotonicMs >= SETTLED_CLOCK_MS
-        // A date in the future comes from a wrong clock.
-        val old = files.filter { (date, _) -> isClockSettled && (date <= today.minusDays(DAYS) || date > today.plusDays(1)) }
+        // A date in the future comes from a wrong clock, and a diary of yesterday shows that it was not today's.
+        val isTodayRight = files.any { (date, _) -> date == today.minusDays(1) }
+        val old = files.filter { (date, _) ->
+            isClockSettled && (date <= today.minusDays(DAYS) || isTodayRight && date > today.plusDays(1))
+        }
         // Limits the size when the clock jumps from day to day.
         val surplus = files.dropLast(DAYS.toInt() - 1)
         (old + surplus).forEach { (_, file) -> file.delete() }

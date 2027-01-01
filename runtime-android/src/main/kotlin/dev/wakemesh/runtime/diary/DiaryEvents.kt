@@ -36,11 +36,11 @@ internal object DiaryEvents {
         }
     }
 
-    /** A timer that is no longer needed: the date was skipped, or the alarm was deleted or moved to other devices. */
+    /** A timer, also a refused one, that is no longer needed: the date was skipped, or the alarm was deleted or moved to other devices. */
     private fun off(before: State, after: State): List<String> = before.occurrences.values.mapNotNull { old ->
-        val wasArmed = old.isWaiting && old.targets[before.self]?.armState == ArmState.ARMED
+        val wasWanted = old.isWaiting && (old.targets[before.self]?.armState ?: ArmState.IDLE) != ArmState.IDLE
         val new = after.occurrences[old.id]?.takeIf { after.self in it.targets && it.phase != Phase.SKIPPED }
-        if (wasArmed && new == null) "off ${old.place()}" else null
+        if (wasWanted && new == null) "off ${old.place()}" else null
     }
 
     private fun line(event: LockedEvent, occurrence: Occurrence, after: State): String {

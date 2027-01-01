@@ -67,6 +67,23 @@ class DiaryReportTest(unittest.TestCase):
         later = line(-HOUR, f"armed occ=a round=0 rev=2 due={DUE + 9 * HOUR}")
         self.assertEqual([], self.missing(later), "the plan was moved")
 
+    def test_a_late_event_is_no_excuse(self):
+        closed = line(HOUR, "closed occ=a round=0 rev=1 phase=MISSED")
+        stop = "stop occ=a round=0 rev=1 by=P msg=m"
+        snooze = f"snooze occ=a round=1 rev=1 resume={DUE + 600_000} by=P msg=s"
+        self.assertEqual(["closed"], self.missing(closed, line(HOUR, stop)), "the station was off")
+        self.assertEqual(["closed"], self.missing(closed, line(HOUR, snooze)))
+        self.assertEqual(["armed"], self.missing(line(20_000, stop)), "the timer was lost")
+        self.assertEqual([], self.missing(line(-60_000, stop)), "stopped before its time")
+        self.assertEqual(["armed"], self.missing(line(300_000, snooze), line(600_000, f"ring occ=a round=1 rev=1 due={DUE + 600_000}")))
+        again = [line(HOUR, f"armed occ=a round=0 rev=2 due={DUE + HOUR + 60_000}")]
+        again += [line(HOUR + 60_000, f"ring occ=a round=0 rev=2 due={DUE + HOUR + 60_000}")]
+        self.assertEqual(["closed"], self.missing(closed, *again), "a new plan does not excuse the old one")
+        self.assertEqual(["armed"], self.missing(*again))
+        self.assertEqual([], self.missing(line(HOUR, f"ring occ=a round=0 rev=1 due={DUE}")), "late, which the delay shows")
+        refused = line(-HOUR, f"arm-failed occ=a round=0 rev=1 due={DUE}")
+        self.assertEqual(["arm-failed"], self.missing(refused, line(20_000, stop)))
+
     def test_a_refused_timer_is_found(self):
         refused = line(-HOUR, f"arm-failed occ=a round=0 rev=1 due={DUE}")
         self.assertEqual(["arm-failed"], self.missing(refused, until=-HOUR))
@@ -78,6 +95,10 @@ class DiaryReportTest(unittest.TestCase):
         again = [line(9_100, f"armed occ=a round=1 rev=1 due={DUE + 600_000}"), line(600_100, f"ring occ=a round=1 rev=1 due={DUE + 600_000}")]
         self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze))
         self.assertEqual([], self.missing(*night("B")[2:], snooze, *again))
+        twice = line(9_500, f"snooze occ=a round=2 rev=1 resume={DUE + 900_000} by=B msg=t")
+        self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze, twice))
+        timed_out = [line(600_000, "closed occ=a round=0 rev=1 phase=TIMED_OUT"), line(600_050, "silent occ=a round=0 rev=1")]
+        self.assertEqual([], self.missing(*night("B")[2:], *timed_out, line(601_000, snooze.split(" ", 3)[3])))
         suppressed = line(0, "closed occ=a round=0 rev=1 phase=SUPPRESSED")
         self.assertEqual([], self.missing(suppressed, snooze), "this device stays silent")
 
@@ -99,6 +120,12 @@ class DiaryReportTest(unittest.TestCase):
         self.assertEqual(([], 0), self.stops(*night("O"), *own))
         late = [line(65_000, "stop occ=a round=0 rev=1 by=O msg=n"), line(65_050, "silent occ=a round=0 rev=1")]
         self.assertEqual(1, self.stops(*night("O"), *late)[1], "the first Stop had not worked")
+
+    def test_a_ring_that_begins_while_the_stop_is_on_its_way(self):
+        ring = [line(5_500, f"ring occ=a round=0 rev=1 due={DUE}"), line(6_000, "sound occ=a round=0 rev=1")]
+        taken = [line(6_500, "stop occ=a round=0 rev=1 by=B msg=m"), line(6_550, "silent occ=a round=0 rev=1")]
+        self.assertEqual(([1_550], 0), self.stops(*night("O")[:2], *ring, *taken))
+        self.assertEqual(([], 1), self.stops(*night("O")[:2], *ring), "it never came")
 
     def test_a_ring_after_the_stop(self):
         ring = [line(300_000, f"ring occ=a round=0 rev=1 due={DUE + 300_000}"), line(300_500, "sound occ=a round=0 rev=1")]
