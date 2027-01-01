@@ -57,13 +57,16 @@ def percentile(values: list[int], share: float) -> int:
     return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
 
 
+def is_over(values: list[int], limit: int) -> bool:
+    return bool(values) and percentile(values, 0.95) > limit
+
+
 def summary(values: list[int], limit: int, enough: int) -> str:
     if not values:
         return "no data"
-    p95 = percentile(values, 0.95)
-    verdict = "within" if p95 <= limit else "OVER"
+    verdict = "OVER" if is_over(values, limit) else "within"
     few = f" (too few, {enough} are needed)" if len(values) < enough else ""
-    return f"n={len(values)}{few} p50={percentile(values, 0.5)} p95={p95} p99={percentile(values, 0.99)} max={max(values)} ms, {verdict} {limit} ms"
+    return f"n={len(values)}{few} p50={percentile(values, 0.5)} p95={percentile(values, 0.95)} p99={percentile(values, 0.99)} max={max(values)} ms, {verdict} {limit} ms"
 
 
 def key(entry: Entry) -> tuple[str | None, ...]:
@@ -207,14 +210,14 @@ def report(diaries: dict[str, list[Entry]], broken: dict[str, int], until: int) 
         if len(diaries) > 1 and not identities(entries):
             lines.append("  UNKNOWN DEVICE: its own Stops cannot be checked")
             problems = True
-        problems |= bool(mute or missing or broken[name] or counts["full"])
+        problems |= bool(mute or missing or broken[name] or counts["full"] or is_over(delays, LATE_LIMIT_MS))
     if len(diaries) > 1:
         delays, lost = stop_delays(diaries)
         lines += [
             f"Stop to silence on another device: {summary(delays, STOP_LIMIT_MS, MIN_STOPS)}, not delivered: {lost}",
             "  The clocks of the devices differ, so this delay has the error of their difference.",
         ]
-        problems |= lost > 0
+        problems |= lost > 0 or is_over(delays, STOP_LIMIT_MS)
     lines.append("The player moved, which does not prove an audible sound (R5).")
     return lines, problems
 

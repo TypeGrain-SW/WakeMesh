@@ -150,6 +150,13 @@ class DiaryReportTest(unittest.TestCase):
             self.assertIn("p50=800", text)
             self.assertEqual(1, self.call(f"B={root / 'B'}", f"O={root / 'O.log'}")[0], "a ring without sound")
             self.assertEqual(2, self.call(f"X={root / 'missing'}")[0])
+            (root / "late.log").write_text("\n".join(night("B", sound=3_001) + PRESSED), encoding="utf-8")
+            self.assertEqual(1, self.call(f"B={root / 'late.log'}")[0], "the sound was late")
+            slow = night("O") + [HEARD[0], line(7_001, "silent occ=a round=0 rev=1")]
+            (root / "slow.log").write_text("\n".join(slow), encoding="utf-8")
+            code, text = self.call(f"B={root / 'B'}", f"O={root / 'slow.log'}")
+            self.assertEqual(1, code, "Stop was slow")
+            self.assertIn("OVER 2000 ms", text)
             (root / "empty.log").write_text("", encoding="utf-8")
             self.assertEqual(2, self.call(f"X={root / 'empty.log'}")[0])
             (root / "cut.log").write_text("\n".join(night("B") + PRESSED + [line(HOUR, "full")]), encoding="utf-8")
