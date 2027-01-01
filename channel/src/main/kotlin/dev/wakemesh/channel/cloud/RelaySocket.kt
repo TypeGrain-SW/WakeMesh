@@ -62,7 +62,8 @@ internal class RelaySocket private constructor(
                     try {
                         // The write may block too, and then there would be no next round.
                         Watchdog.limit(intervalMs, ::close, { IOException("ping", it) }) { write(PING, ByteArray(0)) }
-                    } catch (_: IOException) {
+                    } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+                        // Any fault: one that got out of here would end all later rounds without a word.
                         close()
                     } finally {
                         writing.unlock()
