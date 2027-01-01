@@ -171,11 +171,8 @@ class CloudRelayTest {
 
     @Test
     fun `a request whose time is over before it has a connection ends as well`() = answeringSlowly { address ->
-        val slow = object : AbstractMap<String, String>() {
-            override val entries: Set<Map.Entry<String, String>>
-                get() = emptySet<Map.Entry<String, String>>().also { Thread.sleep(300) }
-        }
-        val _ = assertThrows(SocketTimeoutException::class.java) { RelayHttp(address, 200).request("GET", "/", slow, null, 100) }
+        val slow = RelayHttp(address, 200, addresses = { name -> InetAddress.getAllByName(name).also { Thread.sleep(600) } })
+        val _ = assertThrows(SocketTimeoutException::class.java) { slow.request("GET", "/", emptyMap(), null, 100) }
     }
 
     /** The pause between two bytes is short, so a limit for one read never ends it. */

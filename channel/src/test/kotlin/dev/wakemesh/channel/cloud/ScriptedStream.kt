@@ -28,9 +28,7 @@ internal class ServerSide(val request: String, val headers: Map<String, String>,
     }
 
     fun accept(extra: String = "") {
-        val key = headers.getValue("sec-websocket-key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        val answer = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest(key.encodeToByteArray()))
-        text("HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $answer\r\n$extra\r\n")
+        text(accepting(headers.getValue("sec-websocket-key"), extra))
     }
 
     fun frame(first: Int, body: ByteArray) {
@@ -69,6 +67,12 @@ internal class ServerSide(val request: String, val headers: Map<String, String>,
         const val CLOSE = 0x88
         const val PING = 0x89
         const val PONG = 0x8a
+
+        fun accepting(key: String, extra: String = ""): String {
+            val digest = MessageDigest.getInstance("SHA-1").digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".encodeToByteArray())
+            val answer = Base64.getEncoder().encodeToString(digest)
+            return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $answer\r\n$extra\r\n"
+        }
 
         fun message(cursor: Long, body: ByteArray): ByteArray =
             ByteArrayOutputStream().also { DataOutputStream(it).writeLong(cursor) }.toByteArray() + body

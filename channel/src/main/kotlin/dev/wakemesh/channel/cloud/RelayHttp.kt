@@ -40,6 +40,7 @@ internal class RelayHttp(
     private val base: URI,
     private val timeoutMs: Int,
     private val tls: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+    private val addresses: (String) -> Array<InetAddress> = InetAddress::getAllByName,
 ) {
     /** The name of the server as it sees itself. */
     val host: String
@@ -120,12 +121,12 @@ internal class RelayHttp(
     private fun dial(current: AtomicReference<Socket?>, isLate: AtomicBoolean): Socket {
         val port = if (base.port == -1) base.toURL().defaultPort else base.port
         var failure: IOException? = null
-        for (address in InetAddress.getAllByName(base.host)) {
+        for (address in addresses(base.host)) {
             val socket = Socket()
             current.set(socket)
             if (isLate.get()) break
             try {
-                socket.connect(InetSocketAddress(address, port), timeoutMs / CONNECT_ATTEMPTS)
+                socket.connect(InetSocketAddress(address, port), minOf(timeoutMs / CONNECT_ATTEMPTS, CONNECT_MS))
                 // Receipts are small and must not wait for each other.
                 socket.tcpNoDelay = true
                 return socket
@@ -156,7 +157,10 @@ internal class RelayHttp(
         /** For tests with a local relay. */
         const val LOOPBACK = "127.0.0.1"
 
-        /** So many addresses fit into the time limit when none of them answers. */
+        /** At least so many addresses fit into the time limit when none of them answers. */
         const val CONNECT_ATTEMPTS = 3
+
+        /** Leaves time for the others, TLS and the answer when a network drops all packets to some addresses. */
+        const val CONNECT_MS = 5_000
     }
 }

@@ -1,5 +1,6 @@
 package dev.wakemesh.channel.cloud
 
+import dev.wakemesh.channel.Watchdog
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.FilterInputStream
@@ -59,7 +60,8 @@ internal class RelaySocket private constructor(
                 // A blocked writer is as good as a ping: nothing comes back either, and the next round ends it.
                 if (writing.tryLock()) {
                     try {
-                        write(PING, ByteArray(0))
+                        // The write may block too, and then there would be no next round.
+                        Watchdog.limit(intervalMs, ::close, { IOException("ping", it) }) { write(PING, ByteArray(0)) }
                     } catch (_: IOException) {
                         close()
                     } finally {

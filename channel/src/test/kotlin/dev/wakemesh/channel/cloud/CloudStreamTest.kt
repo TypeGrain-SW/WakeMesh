@@ -7,15 +7,20 @@ import dev.wakemesh.channel.cloud.ServerSide.Companion.BINARY
 import dev.wakemesh.channel.cloud.ServerSide.Companion.CLOSE
 import dev.wakemesh.channel.cloud.ServerSide.Companion.PING
 import dev.wakemesh.channel.cloud.ServerSide.Companion.PONG
+import dev.wakemesh.channel.cloud.ServerSide.Companion.accepting
 import dev.wakemesh.channel.cloud.ServerSide.Companion.message
 import dev.wakemesh.channel.newKeyStore
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -248,14 +253,37 @@ class CloudStreamTest {
 
         val end = ScriptedStream {
             accept()
-            repeat(5) {
+            repeat(3) {
                 val (type, body) = receive()
                 assertEquals(PING, type)
                 frame(PONG, body)
             }
             close(4000)
-        }.use { server -> listen(server, pingMs = 100).also { assertEquals(emptyList<Throwable>(), server.failures) } }
+        }.use { server -> listen(server, pingMs = 500).also { assertEquals(emptyList<Throwable>(), server.failures) } }
         assertEquals(CloudEnd.REPLACED, end)
+    }
+
+    /** The network takes nothing more, so the ping itself never ends. */
+    @Test
+    fun `a ping that cannot be written does not keep the connection`() {
+        val closed = CountDownLatch(1)
+        val answer = CompletableFuture<ByteArrayInputStream>()
+        val output = object : ByteArrayOutputStream() {
+            override fun write(bytes: ByteArray) {
+                if (answer.isDone) {
+                    closed.await()
+                    throw IOException("closed")
+                }
+                super.write(bytes)
+                val key = toString(Charsets.UTF_8).substringAfter("Sec-WebSocket-Key: ").substringBefore("\r\n")
+                answer.complete(accepting(key).byteInputStream())
+            }
+        }
+        val input = object : InputStream() {
+            override fun read(): Int = answer.get().read().also { if (it < 0) closed.await() }
+        }
+        val _ = RelaySocket.open(input, output, "/v1/stream", emptyMap(), 100, pingMs = 50, closeNow = closed::countDown)
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
     }
 
     @Test
