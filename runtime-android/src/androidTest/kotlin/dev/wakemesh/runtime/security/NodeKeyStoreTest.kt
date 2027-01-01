@@ -165,6 +165,65 @@ class NodeKeyStoreTest {
         assertTrue(stationStore.load() is NodeKeysState.Unusable)
     }
 
+    private fun NodeKeys.signs(): Boolean {
+        val message = byteArrayOf(1, 2, 3)
+        return EcdsaP256Verifier.verify(signKey, message, ByteString.copyFrom(signer.sign(message)))
+    }
+
+    @Test
+    fun theSigningKeyIsReplacedInSteps() {
+        val created = phoneStore.create()
+        val added = phoneStore.addSignKey(created.signKey)
+        assertNotEquals(created.signKey, added.signKey)
+        assertTrue(added.signs())
+
+        // After a restart both are here until the old one is not needed any more.
+        val both = store("phone").ready()
+        assertEquals(created.tlsPublicKey, both.tlsPublicKey)
+        assertEquals(created.hpke.publicKey, both.hpke.publicKey)
+        listOf(created.signKey, added.signKey).forEach {
+            val keys = checkNotNull(both.signingWith(it))
+            assertEquals(it, keys.signKey)
+            assertTrue(keys.signs())
+        }
+
+        phoneStore.keepSignKey(added.signKey)
+        val renewed = store("phone").ready()
+        assertEquals(added.signKey, renewed.signKey)
+        assertEquals(created.hpke.publicKey, renewed.hpke.publicKey)
+        assertNull(renewed.signingWith(created.signKey))
+
+        // And once more, back into the first place.
+        val third = phoneStore.addSignKey(added.signKey)
+        phoneStore.keepSignKey(third.signKey)
+        assertEquals(third.signKey, store("phone").ready().signKey)
+        phoneStore.delete()
+        assertEquals(NodeKeysState.Missing, phoneStore.load())
+    }
+
+    @Test
+    fun anAttemptToReplaceTheSigningKeyMayBeRepeatedOrGivenUp() {
+        val created = phoneStore.create()
+        val first = phoneStore.addSignKey(created.signKey)
+        val second = phoneStore.addSignKey(created.signKey)
+        val keys = store("phone").ready()
+        assertNull(keys.signingWith(first.signKey))
+        assertTrue(checkNotNull(keys.signingWith(second.signKey)).signs())
+        assertTrue(checkNotNull(keys.signingWith(created.signKey)).signs())
+
+        assertTrue(runCatching { phoneStore.addSignKey(first.signKey) }.exceptionOrNull() is StorageException)
+        assertTrue(runCatching { phoneStore.keepSignKey(first.signKey) }.exceptionOrNull() is StorageException)
+        phoneStore.keepSignKey(created.signKey)
+        assertEquals(created.signKey, store("phone").ready().signKey)
+    }
+
+    @Test
+    fun keysOfAnotherIdentityAreNotAcceptedAfterAReplacementEither() {
+        listOf(phoneStore, stationStore).forEach { it.addSignKey(it.create().signKey) }
+        File(directory, "phone/hpke").copyTo(File(directory, "station/hpke"), overwrite = true)
+        assertTrue(stationStore.load() is NodeKeysState.Unusable)
+    }
+
     @Test
     fun privateKeysStayInTheKeystoreAndNeedNobody() {
         val keys = stationStore.create()

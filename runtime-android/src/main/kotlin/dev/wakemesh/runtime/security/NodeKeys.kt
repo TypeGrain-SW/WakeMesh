@@ -12,9 +12,17 @@ class NodeKeys internal constructor(
     val signKey: ByteString,
     val signer: FrameSigner,
     val hpke: HpkeKeys,
+    /** While the signing key is being replaced, all that are here, by their public key (ADR-007). */
+    private val signers: Map<ByteString, FrameSigner> = mapOf(signKey to signer),
 ) {
     /** X.509 SubjectPublicKeyInfo, DER. Goes into `Member.tls_key`. */
     val tlsPublicKey: ByteString get() = ByteString.copyFrom(tls.certificate.publicKey.encoded)
+
+    /**
+     * The same node with the signing key [key]. The composition in force says which one that is.
+     * Null when it is not here.
+     */
+    fun signingWith(key: ByteString): NodeKeys? = signers[key]?.let { NodeKeys(tls, key, it, hpke, signers) }
 
     override fun toString(): String = "NodeKeys"
 }

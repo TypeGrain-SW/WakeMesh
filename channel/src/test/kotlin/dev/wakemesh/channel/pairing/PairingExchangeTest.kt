@@ -1,6 +1,7 @@
 package dev.wakemesh.channel.pairing
 
 import com.google.protobuf.ByteString
+import dev.wakemesh.channel.EcdsaP256Verifier
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.PinnedConnection
 import dev.wakemesh.channel.PinnedTls
@@ -12,6 +13,7 @@ import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.protocol.DeviceRole
 import dev.wakemesh.protocol.MemberRight
 import dev.wakemesh.protocol.MembershipOrder
+import dev.wakemesh.protocol.MembershipResult
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.v1.PairingClaim
 import dev.wakemesh.protocol.v1.PairingMessage
@@ -575,5 +577,28 @@ class PairingExchangeTest {
         assertThrows<IllegalArgumentException> { owner.remove(alone, station.identity.deviceId) }
         assertThrows<IllegalArgumentException> { owner.remove(first, phone.identity.deviceId) }
         assertEquals(4, owner.add(alone, member(station), mayReplace = false).document.epoch)
+    }
+
+    @Test
+    fun `a new signing key of the owner is announced with the previous one`() {
+        val first = owner.found(GROUP, 2, member(station))
+        val next = TestNode("", "")
+        val announced = owner.replaceSignKey(first, next.signKey)
+        assertEquals(3, announced.document.epoch)
+        assertEquals(first.document.membersList.drop(1), announced.document.membersList.drop(1))
+        // What a station does with it: the trust comes from the composition before.
+        assertTrue(VerifiedMembership.verify(announced.message, first.nextTrust, EcdsaP256Verifier) is MembershipResult.Verified)
+        assertEquals(next.signKey, announced.nextTrust.ownerSignKey)
+
+        val renewed = GroupOwner(phone.identity.copy(signKey = next.signKey), next.signer)
+        val later = renewed.remove(announced, station.identity.deviceId)
+        assertTrue(VerifiedMembership.verify(later.message, announced.nextTrust, EcdsaP256Verifier) is MembershipResult.Verified)
+        // A station that has missed the announcement refuses it, and nobody can go on with the old key.
+        assertTrue(VerifiedMembership.verify(later.message, first.nextTrust, EcdsaP256Verifier) is MembershipResult.Rejected)
+        val outdated = owner.remove(announced, station.identity.deviceId)
+        assertTrue(VerifiedMembership.verify(outdated.message, announced.nextTrust, EcdsaP256Verifier) is MembershipResult.Rejected)
+
+        assertThrows<IllegalArgumentException> { owner.replaceSignKey(first, phone.identity.signKey) }
+        assertThrows<CompositionException> { owner.replaceSignKey(first, station.identity.signKey) }
     }
 }
