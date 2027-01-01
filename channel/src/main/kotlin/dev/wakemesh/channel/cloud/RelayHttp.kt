@@ -123,12 +123,20 @@ internal class RelayHttp(
                 val socket = if (base.scheme == "https") secure(plain) else plain
                 RelaySocket.open(
                     socket.getInputStream().buffered(), socket.getOutputStream(), host, path, headers, maxMessage, pingMs,
-                    closeNow = { plain.closeQuietly() },
+                    // In this order: closing TLS alone could wait for the other side.
+                    closeNow = {
+                        plain.closeQuietly()
+                        socket.closeQuietly()
+                    },
                 )
             }
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        } catch (e: IOException) {
             current.get()?.closeQuietly()
             throw e
+        } catch (e: RuntimeException) {
+            // The platform TLS reports some faults without a checked exception.
+            current.get()?.closeQuietly()
+            throw IOException("no connection", e)
         }
     }
 
