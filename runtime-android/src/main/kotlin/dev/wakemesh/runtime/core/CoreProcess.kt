@@ -22,6 +22,7 @@ import dev.wakemesh.runtime.core.ipc.CoreBinder
 import dev.wakemesh.runtime.lan.AndroidLanSystem
 import dev.wakemesh.runtime.lan.LanEvents
 import dev.wakemesh.runtime.lan.LanTransport
+import dev.wakemesh.runtime.lan.StoredPeerAddresses
 import dev.wakemesh.runtime.lan.SystemLinkKeeper
 import dev.wakemesh.runtime.pairing.AndroidPairingHost
 import dev.wakemesh.runtime.pairing.PairingManager
@@ -73,6 +74,8 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
     /** Slow, and locked before the first unlock, so it opens at the first message. */
     private val keyStore by lazy { NodeKeyStore(context) }
 
+    private val addresses = StoredPeerAddresses(context)
+
     private val lan = LanTransport(
         system = AndroidLanSystem(context) { Log.w(TAG, it) },
         keys = { keyStore.require() },
@@ -83,6 +86,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
 
             override suspend fun onFrame(peer: DeviceId, frame: ByteArray) = core.onFrame(peer, frame)
         },
+        addresses = addresses,
         log = { Log.w(TAG, it) },
     )
 
@@ -111,7 +115,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             linkKeeper = SystemLinkKeeper(context),
             log = { Log.w(TAG, it) },
         ),
-        createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup), scope) },
+        createPairing = { PairingManager(AndroidPairingHost(context, it::nodeGroup, it::changeGroup, addresses), scope) },
     )
     val core: NodeCore get() = hub.core
     val binder: CoreBinder = CoreBinder(hub)

@@ -145,6 +145,11 @@ class PeerLinks(
         }
     }
 
+    /** As [connect], but leaves an address of the same host alone: its port may be newer. */
+    fun connectIfMoved(peer: String, address: InetSocketAddress): Unit = lock.withLock {
+        if (endpoints[peer]?.address?.address != address.address) connect(peer, address)
+    }
+
     /** No more attempts to connect. A connection that exists stays. */
     fun forget(peer: String) = lock.withLock {
         endpoints.remove(peer)?.attempt?.first?.closeQuietly()
@@ -152,6 +157,9 @@ class PeerLinks(
     }
 
     fun isConnected(peer: String): Boolean = lock.withLock { peer in links }
+
+    /** Where a connected [peer] is. */
+    fun addressOf(peer: String): InetAddress? = lock.withLock { links[peer] }?.address
 
     /** Does not wait. True does not mean that [peer] gets the frame. */
     fun send(peer: String, frame: ByteArray): Boolean {

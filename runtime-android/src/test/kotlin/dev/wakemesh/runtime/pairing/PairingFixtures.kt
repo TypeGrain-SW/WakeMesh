@@ -45,6 +45,8 @@ class LoopbackHost(private val core: NodeCore, private val clock: () -> Long) : 
     override suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) =
         core.changeGroup(membership, trust)
 
+    override fun rememberAddress(groupId: String, deviceId: String, address: InetAddress) = Unit
+
     override fun keys(mayReplace: Boolean) = loopbackKeys
 
     override fun localAddress(): InetAddress = InetAddress.getLoopbackAddress()

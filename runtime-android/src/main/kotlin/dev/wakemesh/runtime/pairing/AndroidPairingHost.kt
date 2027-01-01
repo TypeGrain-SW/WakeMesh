@@ -13,6 +13,8 @@ import android.os.SystemClock
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.core.NodeGroup
+import dev.wakemesh.runtime.lan.PeerAddresses
+import dev.wakemesh.runtime.lan.lanName
 import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.NodeKeysState
@@ -35,6 +37,7 @@ internal class AndroidPairingHost(
     private val context: Context,
     private val readGroup: suspend () -> NodeGroup,
     private val writeGroup: suspend (VerifiedMembership, MembershipTrust) -> Unit,
+    private val addresses: PeerAddresses,
     openKeys: () -> NodeKeyStore = { NodeKeyStore(context) },
 ) : PairingHost {
     private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
@@ -48,6 +51,9 @@ internal class AndroidPairingHost(
 
     override suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) =
         writeGroup(membership, trust)
+
+    override fun rememberAddress(groupId: String, deviceId: String, address: InetAddress) =
+        addresses.save(lanName(groupId, deviceId), address)
 
     override fun keys(mayReplace: Boolean): NodeKeys {
         if (!mayReplace) return store.require()

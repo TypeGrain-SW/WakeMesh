@@ -106,6 +106,9 @@ interface PairingHost {
     /** @throws dev.wakemesh.runtime.storage.StorageException */
     suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust)
 
+    /** The station [deviceId] of this group has just answered at [address]. Called before the group changes. */
+    fun rememberAddress(groupId: String, deviceId: String, address: InetAddress)
+
     /**
      * Keys of this node. Blocks.
      *

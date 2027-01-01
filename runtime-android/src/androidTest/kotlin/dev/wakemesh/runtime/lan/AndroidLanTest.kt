@@ -14,6 +14,7 @@ import dev.wakemesh.runtime.pairing.mayUseLocalNetwork
 import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.storage.GroupRecord
 import java.io.File
+import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +52,7 @@ class AndroidLanTest {
         val identity = NodeIdentity(id, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
         val group = MutableStateFlow<NodeGroup?>(null)
         val frames = CopyOnWriteArrayList<ByteArray>()
-        val transport = LanTransport(AndroidLanSystem(context) {}, { keys }, this)
+        val transport = LanTransport(AndroidLanSystem(context) {}, { keys }, this, NoAddresses)
 
         override suspend fun onLinkUp(peer: DeviceId) = Unit
 
@@ -66,6 +67,15 @@ class AndroidLanTest {
         }
 
         infix fun isConnectedTo(other: Node) = transport.isConnected(DeviceId(other.id))
+    }
+
+    /** This test is about the discovery. */
+    private object NoAddresses : PeerAddresses {
+        override fun find(name: String): InetAddress? = null
+
+        override fun save(name: String, address: InetAddress) = Unit
+
+        override fun keepOnly(names: Set<String>) = Unit
     }
 
     private lateinit var phone: Node
