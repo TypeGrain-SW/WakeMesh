@@ -82,6 +82,24 @@ data class NodeGroup(
     val farewells: Map<String, GroupRecord> = emptyMap(),
 )
 
+/** Whether a peer has the plans that this node has sent to it. */
+enum class PlanDelivery {
+    CONFIRMED,
+
+    /** The peer has not confirmed the last changes, so it may ring by its old plan. */
+    WAITING,
+
+    /** Nothing was heard for so long that unconfirmed changes may have been given up, or since the start of the process. */
+    UNKNOWN,
+}
+
+data class PeerContact(
+    val isConnected: Boolean,
+    /** Null when nothing was heard since the start of the process. */
+    val lastUtcMs: Long?,
+    val plans: PlanDelivery,
+)
+
 /** Input for private views. It never leaves the core process as a whole. */
 internal data class CoreView(
     val state: State,
@@ -89,6 +107,8 @@ internal data class CoreView(
     val storageOk: Boolean,
     /** Null while the main storage is not open. */
     val group: NodeGroup?,
+    /** The other members by device ID. */
+    val peers: Map<String, PeerContact>,
 )
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }

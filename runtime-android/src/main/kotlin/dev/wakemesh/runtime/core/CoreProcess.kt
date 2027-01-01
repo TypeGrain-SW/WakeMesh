@@ -79,6 +79,8 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
         events = object : LanEvents {
             override suspend fun onLinkUp(peer: DeviceId) = core.onLinkUp(peer)
 
+            override suspend fun onLinkDown(peer: DeviceId) = core.onLinkDown(peer)
+
             override suspend fun onFrame(peer: DeviceId, frame: ByteArray) = core.onFrame(peer, frame)
         },
         log = { Log.w(TAG, it) },

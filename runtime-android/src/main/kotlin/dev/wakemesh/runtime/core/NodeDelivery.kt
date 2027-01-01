@@ -82,6 +82,10 @@ internal class WaitingMessages(
         if (messages.remove(key)?.isDurable == true) onDisk { outbox.remove(key) }
     }
 
+    /** They have not confirmed a plan. An expired one counts until it is forgotten. */
+    fun peersWithUnconfirmedPlans(): Set<DeviceId> =
+        messages.values.filter { DeliveryPolicy.isSchedule(it.payload.kind) }.map { it.key.recipient }.toSet()
+
     private suspend fun onDisk(change: suspend () -> Unit) = try {
         change()
     } catch (_: StorageException) {
@@ -133,7 +137,7 @@ internal interface DeliveryHost {
 
 /** Connects the shared delivery to the storage, the keys and the transport of this device (ADR-004). */
 internal class NodeDelivery(
-    override val queue: MessageQueue,
+    override val queue: WaitingMessages,
     private val host: DeliveryHost,
     private val parts: CoreParts,
 ) : DeliveryNode {
@@ -145,15 +149,39 @@ internal class NodeDelivery(
     private var protection: Protection? = null
     private val farewells = HashMap<String, Protection>()
 
+    /** Only in memory: after a restart the first connection tells more than an old time. */
+    private val lastContacts = HashMap<DeviceId, Long>()
+
     suspend fun enqueue(effect: Effect.Broadcast) = messenger.enqueue(effect, effect.messageId.value)
 
     suspend fun requestSnapshot(peer: DeviceId) = messenger.sync.request(peer, "revision-conflict")
 
     /** The composition goes first: a peer with an older one could not use anything else. */
     suspend fun onLinkUp(peer: DeviceId) {
+        lastContacts[peer] = utcMs
         if (peer.value in host.farewells) return sendFarewell(peer)
         sendGroup(peer)
         messenger.onLinkUp(peer)
+    }
+
+    /** The peer was there until now, or for at most the silence that ends a connection less. */
+    fun onLinkDown(peer: DeviceId) {
+        lastContacts[peer] = utcMs
+    }
+
+    fun contacts(): Map<String, PeerContact> {
+        val unconfirmed = queue.peersWithUnconfirmedPlans()
+        return (state.household.members - state.self).associate { peer ->
+            val isConnected = isConnected(peer)
+            val last = lastContacts[peer]
+            val plans = when {
+                peer in unconfirmed -> PlanDelivery.WAITING
+                // A plan that was not confirmed for so long has left the queue.
+                isConnected || last != null && utcMs - last < DeliveryPolicy.SCHEDULE_TTL_MS -> PlanDelivery.CONFIRMED
+                else -> PlanDelivery.UNKNOWN
+            }
+            peer.value to PeerContact(isConnected, last, plans)
+        }
     }
 
     /** Tells the connected members at once and sends again what waited for the new composition. */
@@ -173,6 +201,7 @@ internal class NodeDelivery(
      * passes messages on yet.
      */
     suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
+        lastContacts[peer] = utcMs
         if (peer.value in host.farewells) return onFarewellAnswer(peer, frame)
         val protection = protection() ?: return
         when (val result = protection.opener.open(frame, protection.composition, utcMs)) {

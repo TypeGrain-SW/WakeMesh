@@ -28,6 +28,7 @@
     <string name="schedule_edit">עריכת השעון המעורר</string>
     <string name="schedule_empty">אין עדיין שעונים מעוררים</string>
     <string name="alarm_disabled">כבוי</string>
+    <string name="alarm_of_phone">הוגדר בטלפון. אפשר לשנות או לדלג שם</string>
     <string name="station_removed">התחנה כבר לא בקבוצה</string>
     <string name="status_armed">מוגדר בתחנה: %1$s</string>
     <string name="status_contact">קשר אחרון: %1$s</string>
@@ -37,6 +38,9 @@
     <string name="armed_failed">שגיאה, לא הוגדר</string>
     <string name="armed_unknown">אין מידע</string>
     <string name="contact_unknown">אין מידע</string>
+    <string name="contact_now">מחובר כעת</string>
+    <string name="plan_waiting">%1$s: השינויים האחרונים עדיין לא אושרו. עד שיתחבר, ייתכן שהמכשיר יצלצל לפי התוכנית הישנה</string>
+    <string name="plan_unknown">%1$s: אין מידע על התוכנית. עד שיתחבר, ייתכן שהמכשיר יצלצל לפי תוכנית ישנה</string>
     <string name="risk_none">לא נמצא</string>
     <string name="risk_may_not_ring">ייתכן שלא יצלצל</string>
     <string name="risk_may_ring_extra">ייתכן צלצול מיותר</string>
@@ -104,7 +108,7 @@
     <string name="auth_no_core">אין חיבור לשירות השעון המעורר</string>
     <string name="auth_retry">ניסיון נוסף</string>
     <string name="devices_title">מכשירים</string>
-    <string name="pair_not_yet">בינתיים זה רק מקשר בין המכשירים. שעונים מעוררים עדיין לא מועברים ביניהם: הגדירו אותם בכל מכשיר</string>
+    <string name="pair_done_next">מעכשיו השעונים המעוררים עוברים בין המכשירים. בכל שעון מעורר בוחרים היכן יצלצל: אלה שהוגדרו קודם יצלצלו היכן שצלצלו</string>
     <string name="alarm_skipped">דילוג: %1$s</string>
     <string name="schedule_station">המכשיר הזה הוא תחנה. כדי לשנות כאן שעונים מעוררים, אשרו שוב שזה אתם</string>
     <string name="linked_title">מכשירים מקושרים</string>
@@ -117,7 +121,7 @@
     <string name="linked_remove">הסרה</string>
     <string name="linked_remove_description">הסרה: %1$s</string>
     <string name="linked_remove_question">להסיר את %1$s?</string>
-    <string name="linked_remove_text">שעונים מעוררים שהוגדרו בתחנה עצמה יישארו בה ולא יעברו לטלפון הזה: אם הם נחוצים, הגדירו אותם כאן. אם התחנה לא מחוברת כעת, ייתכן שתצלצל גם לפי התוכנית מהטלפון הזה עד שתתחבר. כדי להחזיר אותה, קשרו את המכשירים מחדש</string>
+    <string name="linked_remove_text">שעונים מעוררים מהטלפון הזה שצלצלו רק שם יצלצלו בטלפון. שעונים מעוררים שהוגדרו בתחנה עצמה יישארו בה ולא יעברו לטלפון הזה: אם הם נחוצים, הגדירו אותם כאן. אם התחנה לא מחוברת כעת, ייתכן שתצלצל גם לפי התוכנית מהטלפון הזה עד שתתחבר. כדי להחזיר אותה, קשרו את המכשירים מחדש</string>
     <string name="linked_not_removed">ההסרה לא אושרה. בדקו ברשימה: אם התחנה עדיין שם, נסו שוב</string>
     <string name="linked_may_not_ring">ייתכן ששעון מעורר במכשיר הזה לא יצלצל. חזרו לשעונים המעוררים כדי לראות למה</string>
     <string name="linked_removing">מסירים…</string>

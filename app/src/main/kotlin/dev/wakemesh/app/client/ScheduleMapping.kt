@@ -6,7 +6,6 @@ import dev.wakemesh.app.ui.schedule.ArmedState
 import dev.wakemesh.app.ui.schedule.RepeatMode
 import dev.wakemesh.app.ui.schedule.RiskState
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
-import dev.wakemesh.app.ui.schedule.Station
 import dev.wakemesh.app.ui.schedule.StationStatus
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
@@ -20,20 +19,20 @@ private const val MINUTES_PER_HOUR = 60
 
 internal fun ScheduleParcel.toSnapshot() = ScheduleSnapshot(
     zone = ZoneId.of(zoneId),
-    // Pairing (A08) adds the other stations.
-    stations = listOf(Station(selfId, name = null)),
-    alarms = alarms.map { it.toItem(selfId) },
+    selfId = selfId,
+    alarms = alarms.map { it.toItem() },
     issues = issues.map(ReadinessIssue::valueOf).toSet(),
     canEdit = canEdit,
     devices = devices.map { it.toLinked() },
 )
 
-private fun AlarmViewParcel.toItem(selfId: String) = AlarmItem(
+private fun AlarmViewParcel.toItem() = AlarmItem(
     draft = alarm.toDraft(),
-    status = listOf(StationStatus(selfId, ArmedState.valueOf(armed), null, RiskState.valueOf(risk))),
+    status = targets.map { StationStatus(it.deviceId, ArmedState.valueOf(it.armed), RiskState.valueOf(it.risk)) },
     nextDate = nextDate?.let(LocalDate::parse),
     nextUtcMs = nextUtcMs.takeIf { it >= 0 },
     skippedDates = skippedDates.map(LocalDate::parse),
+    canChange = canChange,
 )
 
 private fun AlarmParcel.toDraft() = AlarmDraft(

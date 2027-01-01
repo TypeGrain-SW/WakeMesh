@@ -77,6 +77,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     private val form = PairingForm()
     private var inputs = 0
     private var devices by mutableStateOf(emptyList<LinkedDevice>())
+    private var mayNotRing = false
     private lateinit var texts: Map<Int, String>
 
     @Test
@@ -190,6 +191,15 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     }
 
     @Test
+    fun aRiskOfThisDeviceIsShownAboveTheList() {
+        ui = PairingUi.Idle
+        mayNotRing = true
+        devices = listOf(linked("aaaa-1", isSelf = true), linked("bbbb-1", StationRole.BEDROOM))
+        show()
+        compose.onNodeWithText(texts.getValue(R.string.linked_may_not_ring)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun aStationOnlyLooksAtTheGroup() {
         ui = PairingUi.Idle
         devices = listOf(linked("aaaa-1"), linked("bbbb-1", StationRole.BEDROOM, isSelf = true), linked("cccc-1", StationRole.OFFICE))
@@ -215,8 +225,8 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone).associateWith { stringResource(it) }
-                WakeMeshTheme { PairingScreen(ui, form, actions, devices) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring).associateWith { stringResource(it) }
+                WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing) }
             }
         }
     }

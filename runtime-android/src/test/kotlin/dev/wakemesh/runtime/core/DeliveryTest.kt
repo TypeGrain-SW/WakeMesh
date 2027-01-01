@@ -29,6 +29,7 @@ import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.security.SessionManager
 import dev.wakemesh.runtime.storage.StorageException
+import dev.wakemesh.runtime.storage.at
 import java.io.File
 import java.time.LocalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -98,6 +99,13 @@ class DeliveryTest {
 
         fun disconnect() {
             isUp = false
+        }
+
+        /** As the transport does it once the silence is noticed. */
+        suspend fun loseLink() {
+            disconnect()
+            phone.core.onLinkDown(station.state.self)
+            station.core.onLinkDown(phone.state.self)
         }
 
         suspend fun saveForBoth(time: String = "07:00") {
@@ -598,13 +606,14 @@ class DeliveryTest {
         it.phone.core.refresh()
         assertTrue(it.managing(it.phone).views.last().devices.isEmpty())
         it.startWithAlarm()
-        it.disconnect()
+        it.loseLink()
         val (phone, station) = it.phone.state.self.value to it.station.state.self.value
         val ui = it.managing(it.phone)
+        val contact = PeerContact(isConnected = false, it.phone.clock.utcMs, PlanDelivery.CONFIRMED)
         assertEquals(
             listOf(
-                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
-                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false),
+                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, contact = null),
+                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false, contact),
             ),
             ui.views.last().devices,
         )
@@ -617,6 +626,110 @@ class DeliveryTest {
         it.connect()
         assertTrue(ui.views.last().devices.isEmpty())
         assertTrue(it.managing(it.station).views.last().devices.isEmpty())
+    }
+
+    private fun PrivateUi.station() = views.last().devices.single { !it.isSelf }
+
+    private fun PrivateUi.onStation() = views.last().alarms.single().targets.single { it.deviceId == station().deviceId }
+
+    @Test
+    fun `an alarm is confirmed on the station only by its receipt for the current plan`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+        assertEquals(true, ui.station().contact?.isConnected)
+
+        // Without a connection the receipt stays true, but nothing newer is known.
+        it.loseLink()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.UNKNOWN), ui.onStation())
+        assertEquals(false, ui.station().contact?.isConnected)
+
+        val alarm = ui.views.last().alarms.single()
+        val later = daily(it.phone, "08:00", alarm.spec.alarmId.value, alarm.revision).copy(offsetsSec = mapOf(phone to 0, station to 0))
+        assertEquals(EditResult.SAVED, ui.edit(later))
+        assertEquals(TargetView(station, ArmedStatus.UNKNOWN, AlarmRisk.MAY_NOT_RING), ui.onStation())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
+
+        it.connect()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+    }
+
+    @Test
+    fun `a deleted alarm is reported as not confirmed until the station knows it`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.loseLink()
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        assertTrue(ui.views.last().alarms.isEmpty())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
+
+        // After a day the message is given up, and the station may still have the old plan.
+        it.phone.clock.advanceTo(it.phone.clock.utcMs + 25 * 3_600_000L)
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(PlanDelivery.UNKNOWN, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `after a restart nothing is claimed about a station that is away`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.disconnect()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        val ui = it.managing(it.phone)
+        assertEquals(PeerContact(isConnected = false, lastUtcMs = null, PlanDelivery.UNKNOWN), ui.station().contact)
+        assertEquals(ArmedStatus.ARMED, ui.onStation().armed)
+    }
+
+    @Test
+    fun `the phone shows an alarm that rings only on the station`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(station to 300))))
+        runCurrent()
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(listOf(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE)), alarm.targets)
+        assertEquals(at("2027-01-04T07:05"), alarm.nextUtcMs)
+        assertEquals("2027-01-04", alarm.nextDate.toString())
+        assertTrue(it.phone.nextTimer == null)
+    }
+
+    @Test
+    fun `a station shows the alarms of the phone but changes only its own`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.station)
+        val shown = ui.views.last().alarms.single()
+        assertFalse(shown.canChange)
+        assertEquals(setOf(phone, station), shown.targets.filter { target -> target.armed == ArmedStatus.ARMED }.map { target -> target.deviceId }.toSet())
+        val id = shown.spec.alarmId.value
+        assertNotEquals(EditResult.SAVED, ui.edit(daily(it.station, "08:00", id, shown.revision)))
+        // A station may not plan for others.
+        assertNotEquals(EditResult.SAVED, ui.edit(daily(it.station).copy(offsetsSec = mapOf(phone to 0, station to 0))))
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.station, "09:00")))
+        assertEquals(listOf(false, true), ui.views.last().alarms.map { alarm -> alarm.canChange })
+
+        // Taken out of the alarm, the station still tells when it rings.
+        val onPhone = it.managing(it.phone)
+        assertTrue(onPhone.views.last().alarms.single().canChange)
+        assertEquals(EditResult.SAVED, onPhone.edit(daily(it.phone, "07:00", id, shown.revision).copy(offsetsSec = mapOf(phone to 60))))
+        runCurrent()
+        val left = ui.views.last().alarms.first()
+        assertEquals(at("2027-01-04T07:01"), left.nextUtcMs)
+        assertEquals(listOf(TargetView(phone, ArmedStatus.UNKNOWN, AlarmRisk.UNKNOWN)), left.targets)
     }
 
     @Test

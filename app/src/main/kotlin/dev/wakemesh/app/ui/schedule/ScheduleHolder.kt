@@ -96,8 +96,8 @@ class ScheduleHolder(
 
     fun create() {
         val session = sessions.value ?: return
-        val stations = session.schedule.value?.stations ?: return
-        open(session, AlarmDraft(targets = stations.associate { it.deviceId to 0 }))
+        val stations = session.schedule.value?.stationIds ?: return
+        open(session, AlarmDraft(targets = stations.associateWith { 0 }))
     }
 
     fun edit(alarmId: String) {
@@ -208,7 +208,7 @@ class ScheduleHolder(
 
     private fun errorsOf(draft: AlarmDraft, snapshot: ScheduleSnapshot): Set<DraftError> = validateDraft(
         draft = draft,
-        stationIds = snapshot.stations.mapTo(mutableSetOf()) { it.deviceId },
+        stationIds = snapshot.stationIds.toSet(),
         now = ZonedDateTime.ofInstant(clock.instant(), draft.zone ?: snapshot.zone),
     )
 }

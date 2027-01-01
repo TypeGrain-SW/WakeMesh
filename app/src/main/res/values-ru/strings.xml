@@ -28,6 +28,7 @@
     <string name="schedule_edit">Изменить будильник</string>
     <string name="schedule_empty">Будильников пока нет</string>
     <string name="alarm_disabled">Выключен</string>
+    <string name="alarm_of_phone">Поставлен на телефоне. Изменить или пропустить можно там</string>
     <string name="station_removed">Станции больше нет в группе</string>
     <string name="status_armed">Установлено: %1$s</string>
     <string name="status_contact">Последний контакт: %1$s</string>
@@ -37,6 +38,9 @@
     <string name="armed_failed">ошибка, не установлено</string>
     <string name="armed_unknown">нет сведений</string>
     <string name="contact_unknown">нет сведений</string>
+    <string name="contact_now">на связи</string>
+    <string name="plan_waiting">%1$s: последние изменения ещё не подтверждены. До соединения это устройство может звонить по старому плану</string>
+    <string name="plan_unknown">%1$s: нет сведений о плане. До соединения это устройство может звонить по старому плану</string>
     <string name="risk_none">не обнаружен</string>
     <string name="risk_may_not_ring">может не прозвонить</string>
     <string name="risk_may_ring_extra">может прозвонить лишний раз</string>
@@ -104,7 +108,7 @@
     <string name="auth_no_core">Нет связи со службой будильника</string>
     <string name="auth_retry">Повторить</string>
     <string name="devices_title">Устройства</string>
-    <string name="pair_not_yet">Пока это только связывает устройства. Будильники между ними ещё не передаются: ставьте их на каждом устройстве</string>
+    <string name="pair_done_next">Теперь будильники передаются между устройствами. Где звонить, выбирается в каждом будильнике: поставленные раньше звонят там же, где и раньше</string>
     <string name="alarm_skipped">Пропуск: %1$s</string>
     <string name="schedule_station">Это устройство — станция. Чтобы менять здесь будильники, подтвердите ещё раз, что это вы</string>
     <string name="linked_title">Связанные устройства</string>
@@ -117,7 +121,7 @@
     <string name="linked_remove">Удалить</string>
     <string name="linked_remove_description">Удалить: %1$s</string>
     <string name="linked_remove_question">Удалить %1$s?</string>
-    <string name="linked_remove_text">Будильники, поставленные на самой станции, останутся на ней и на телефон не перейдут: если они нужны, поставьте их здесь. Если станция сейчас не на связи, до соединения она может звонить и по плану с этого телефона. Чтобы вернуть её, свяжите устройства заново</string>
+    <string name="linked_remove_text">Будильники с этого телефона, которые звонили только там, будут звонить на телефоне. Будильники, поставленные на самой станции, останутся на ней и на телефон не перейдут: если они нужны, поставьте их здесь. Если станция сейчас не на связи, до соединения она может звонить и по плану с этого телефона. Чтобы вернуть её, свяжите устройства заново</string>
     <string name="linked_not_removed">Удаление не подтверждено. Посмотрите в список: если станция ещё там, повторите</string>
     <string name="linked_may_not_ring">Будильник на этом устройстве может не прозвонить. Вернитесь к будильникам, там видна причина</string>
     <string name="linked_removing">Удаляем…</string>

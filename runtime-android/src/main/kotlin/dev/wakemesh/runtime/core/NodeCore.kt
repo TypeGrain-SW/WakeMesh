@@ -124,7 +124,10 @@ class NodeCore(
             // A CHECK during a sounding ring has nothing to repair. A reconciliation would announce the ring again.
             if (!isCheck || !watchdog.allSound(runtime.stored.state)) reduce(runtime, input, source)
             if (isCheck) watchdog.follow(runtime.stored.state, renews = true)
-            if (input == PERIODIC) runtime.delivery?.sweep()
+            if (input == PERIODIC) {
+                runtime.delivery?.sweep()
+                publishPeers(runtime)
+            }
         }
     }
 
@@ -169,11 +172,23 @@ class NodeCore(
     }
 
     /** The transport has a new connection to [peer]. What was sent before may be lost. */
-    suspend fun onLinkUp(peer: DeviceId) = guarded("link") { serial { runtime(WakeSource.SYSTEM).delivery?.onLinkUp(peer) } }
+    suspend fun onLinkUp(peer: DeviceId) = withPeers("link") { onLinkUp(peer) }
+
+    suspend fun onLinkDown(peer: DeviceId) = withPeers("link") { onLinkDown(peer) }
 
     /** [frame] came over the connection to [peer]. Without an answer the peer sends it again. */
-    suspend fun onFrame(peer: DeviceId, frame: ByteArray) =
-        guarded("frame") { serial { runtime(WakeSource.SYSTEM).delivery?.onFrame(peer, frame) } }
+    suspend fun onFrame(peer: DeviceId, frame: ByteArray) = withPeers("frame") { onFrame(peer, frame) }
+
+    private suspend fun withPeers(what: String, step: suspend NodeDelivery.() -> Unit) = guarded(what) {
+        serial {
+            val runtime = runtime(WakeSource.SYSTEM)
+            try {
+                runtime.delivery?.step()
+            } finally {
+                publishPeers(runtime)
+            }
+        }
+    }
 
     /** The only command of a locked screen and of the ring notification. */
     suspend fun act(caller: Caller, token: String, action: PublicAction): PublicActionResult = serial {
@@ -520,7 +535,14 @@ class NodeCore(
         override fun later(delayMs: Long, work: suspend () -> Unit) {
             scope.launch {
                 delay(delayMs)
-                guarded("delivery") { serial { if (node === runtime) work() } }
+                guarded("delivery") {
+                    serial {
+                        if (node === runtime) {
+                            work()
+                            publishPeers(runtime)
+                        }
+                    }
+                }
             }
         }
     }
@@ -551,8 +573,15 @@ class NodeCore(
             },
         )
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
-        mutableView.value = CoreView(state, facts, runtime.storageOk, group)
+        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers())
         mutableGroup.value = group
+    }
+
+    private fun NodeRuntime.peers(): Map<String, PeerContact> = delivery?.contacts().orEmpty()
+
+    /** An answer or a connection changes only this, so the facts of the platform are not read again. */
+    private fun publishPeers(runtime: NodeRuntime) {
+        mutableView.value = mutableView.value?.copy(peers = runtime.peers())
     }
 
     private fun isConfirmedByAll(state: State, input: Input): Boolean {

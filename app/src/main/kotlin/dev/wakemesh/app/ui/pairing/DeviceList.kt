@@ -74,7 +74,7 @@ private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?) {
 
 /** The place and the code of the device. */
 @Composable
-private fun deviceName(device: LinkedDevice): String {
+internal fun deviceName(device: LinkedDevice): String {
     @StringRes val place = when {
         device.isOwner -> R.string.linked_phone
         else -> device.role?.title() ?: R.string.linked_station

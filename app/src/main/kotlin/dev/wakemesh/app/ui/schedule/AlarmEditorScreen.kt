@@ -197,7 +197,7 @@ private fun DayChip(isoDay: Int, selected: Boolean, locale: Locale, onChange: ((
 @Composable
 private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> AlarmDraft) -> Unit) {
     val targets = ui.draft.targets
-    val stationIds = ui.snapshot.stations.map { it.deviceId }
+    val stationIds = ui.snapshot.stationIds
     Column {
         Text(
             stringResource(R.string.editor_targets),
@@ -207,7 +207,7 @@ private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> Al
         // Stations removed from the group stay visible, so the user can see and clear them.
         (stationIds + (targets.keys - stationIds.toSet())).forEach { deviceId ->
             val delaySec = targets[deviceId]
-            val name = stationName(ui.snapshot.stations, deviceId)
+            val name = stationName(ui.snapshot, deviceId)
             Row(
                 Modifier
                     .fillMaxWidth()

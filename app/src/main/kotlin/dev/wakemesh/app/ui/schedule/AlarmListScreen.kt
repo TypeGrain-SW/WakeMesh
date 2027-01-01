@@ -33,6 +33,10 @@ import dev.wakemesh.app.ui.common.formatDate
 import dev.wakemesh.app.ui.common.formatMoment
 import dev.wakemesh.app.ui.common.formatTime
 import dev.wakemesh.app.ui.common.isolateAuto
+import dev.wakemesh.app.ui.pairing.LinkedDevice
+import dev.wakemesh.app.ui.pairing.deviceName
+import dev.wakemesh.runtime.core.PeerContact
+import dev.wakemesh.runtime.core.PlanDelivery
 import dev.wakemesh.runtime.core.ReadinessIssue
 import java.time.LocalDate
 
@@ -71,6 +75,8 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
         }
         if (!snapshot.canEdit) item { StationCard(actions.onUnlockEditing) }
         items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
+        // Only the phone sends plans.
+        if (!snapshot.isStation) items(snapshot.others.filter { it.contact?.plans != PlanDelivery.CONFIRMED }) { PlanCard(it) }
         ui.error?.let { error ->
             item {
                 Text(
@@ -109,16 +115,30 @@ private fun IssueCard(issue: ReadinessIssue, onFix: (ReadinessIssue) -> Unit) {
     }
 }
 
+/** Also about alarms that are off, moved to another device or deleted: they have no line of their own. */
+@Composable
+private fun PlanCard(device: LinkedDevice) {
+    val isWaiting = device.contact?.plans == PlanDelivery.WAITING
+    Card(Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(if (isWaiting) R.string.plan_waiting else R.string.plan_unknown, deviceName(device)),
+            Modifier.padding(16.dp),
+            color = if (isWaiting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions) {
     val snapshot = ui.snapshot
     val draft = item.draft
+    val canChange = snapshot.canEdit && item.canChange
     val editLabel = stringResource(R.string.schedule_edit)
     Card(Modifier.fillMaxWidth()) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clickable(enabled = snapshot.canEdit, onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(actions.onEdit) }
+                .clickable(enabled = canChange, onClickLabel = editLabel, role = Role.Button) { draft.alarmId?.let(actions.onEdit) }
                 .padding(16.dp),
         ) {
             Text(formatTime(draft.time, tick.style), style = MaterialTheme.typography.displaySmall)
@@ -126,17 +146,19 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
             if (draft.label.isNotBlank()) Text(isolateAuto(draft.label))
             if (!draft.enabled) Text(stringResource(R.string.alarm_disabled), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (draft.enabled) Text(nextRingText(item, tick))
+            if (!item.canChange) Text(stringResource(R.string.alarm_of_phone), color = MaterialTheme.colorScheme.onSurfaceVariant)
             // The buttons that name these dates are not shown there.
-            if (!snapshot.canEdit) item.skippedDates.forEach { Text(stringResource(R.string.alarm_skipped, formatDate(it, tick.style.locale))) }
+            if (!canChange) item.skippedDates.forEach { Text(stringResource(R.string.alarm_skipped, formatDate(it, tick.style.locale))) }
         }
-        if (snapshot.canEdit) SkipButtons(item, tick, ui.isBusy, actions.onSkip)
+        if (canChange) SkipButtons(item, tick, ui.isBusy, actions.onSkip)
         // An alarm that is off has no timers, so there is nothing to report about them.
         val shownTargets = if (draft.enabled && item.nextUtcMs != null) draft.targets else emptyMap()
         shownTargets.forEach { (deviceId, delaySec) ->
             HorizontalDivider()
             StationStatusRow(
-                name = stationName(snapshot.stations, deviceId),
-                isSelf = snapshot.stations.any { it.deviceId == deviceId && it.name == null },
+                name = stationName(snapshot, deviceId),
+                isSelf = deviceId == snapshot.selfId,
+                contact = snapshot.others.find { it.deviceId == deviceId }?.contact,
                 delaySec = delaySec,
                 status = item.status.find { it.deviceId == deviceId },
                 tick = tick,
@@ -146,11 +168,10 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
 }
 
 @Composable
-internal fun stationName(stations: List<Station>, deviceId: String): String =
-    when (val station = stations.find { it.deviceId == deviceId }) {
-        null -> stringResource(R.string.station_removed)
-        else -> station.name?.let(::isolateAuto) ?: stringResource(R.string.station_self)
-    }
+internal fun stationName(snapshot: ScheduleSnapshot, deviceId: String): String = when (deviceId) {
+    snapshot.selfId -> stringResource(R.string.station_self)
+    else -> snapshot.others.find { it.deviceId == deviceId }?.let { deviceName(it) } ?: stringResource(R.string.station_removed)
+}
 
 @Composable
 private fun nextRingText(item: AlarmItem, tick: ClockTick): String =
@@ -184,17 +205,26 @@ private fun SkipButtons(
 
 /** Installed, last contact and risk are separate lines. A missing status shows as unknown, not as an error. */
 @Composable
-private fun StationStatusRow(name: String, isSelf: Boolean, delaySec: Int, status: StationStatus?, tick: ClockTick) {
+private fun StationStatusRow(
+    name: String,
+    isSelf: Boolean,
+    contact: PeerContact?,
+    delaySec: Int,
+    status: StationStatus?,
+    tick: ClockTick,
+) {
     val armed = status?.armed ?: ArmedState.UNKNOWN
     val risk = status?.risk ?: RiskState.UNKNOWN
-    val contact = status?.lastContactUtcMs?.let { formatMoment(it, tick.nowUtcMs, tick.style) }
-        ?: stringResource(R.string.contact_unknown)
+    val lastContact = when {
+        contact?.isConnected == true -> stringResource(R.string.contact_now)
+        else -> contact?.lastUtcMs?.let { formatMoment(it, tick.nowUtcMs, tick.style) } ?: stringResource(R.string.contact_unknown)
+    }
     Column(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text("$name · ${delayText(delaySec)}", style = MaterialTheme.typography.titleSmall)
         StatusLine(R.string.status_armed, stringResource(armed.message()), armedColor(armed))
-        if (!isSelf) StatusLine(R.string.status_contact, contact, MaterialTheme.colorScheme.onSurface)
+        if (!isSelf) StatusLine(R.string.status_contact, lastContact, MaterialTheme.colorScheme.onSurface)
         StatusLine(R.string.status_risk, stringResource(risk.message()), riskColor(risk))
     }
 }
