@@ -66,12 +66,25 @@ class FragmentTest {
     }
 
     @Test
+    fun `a second urgent frame waits for the end of the first`() {
+        val sender = FragmentSender(20)
+        val stop = frame(16)
+        val snooze = frame(24)
+        sender.offer(stop, isUrgent = true)
+        val first = checkNotNull(sender.next())
+        sender.offer(snooze, isUrgent = true)
+        val frames = accept(listOf(first) + generateSequence(sender::next)).filterNotNull()
+        assertEquals(listOf(stop, snooze).map { it.toList() }, frames.map { it.toList() })
+    }
+
+    @Test
     fun `a full queue refuses a frame and keeps a place for urgent ones`() {
         val sender = FragmentSender(20)
-        val accepted = generateSequence { sender.offer(frame(8), isUrgent = false) }.takeWhile { it }.count()
+        val accepted = (1..20).count { sender.offer(frame(8), isUrgent = false) }
         assertEquals(16, accepted)
-        assertTrue(sender.offer(frame(8), isUrgent = true))
-        sender.next()
+        val acceptedUrgent = (1..20).count { sender.offer(frame(8), isUrgent = true) }
+        assertEquals(16, acceptedUrgent)
+        repeat(acceptedUrgent) { sender.next() }
         sender.next()
         assertTrue(sender.offer(frame(8), isUrgent = false))
     }
@@ -157,6 +170,15 @@ class FragmentTest {
         assertNull(assembler.accept(part(2, 1, 2, 16, 8)), "the second one has waited longest")
         assertEquals(24, assembler.accept(part(1, 2, 3, 24, 8))?.size)
         assertEquals(16, assembler.accept(part(3, 1, 2, 16, 8))?.size)
+    }
+
+    @Test
+    fun `a frame in one part does not push out the two that wait`() {
+        assembler.accept(part(1, 0, 2, 16, 8))
+        assembler.accept(part(2, 0, 2, 16, 8))
+        assertEquals(8, assembler.accept(part(3, 0, 1, 8, 8))?.size)
+        assertEquals(16, assembler.accept(part(1, 1, 2, 16, 8))?.size)
+        assertEquals(16, assembler.accept(part(2, 1, 2, 16, 8))?.size)
     }
 
     @Test
