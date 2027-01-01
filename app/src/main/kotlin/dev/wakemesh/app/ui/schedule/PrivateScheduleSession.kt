@@ -22,6 +22,9 @@ interface PrivateScheduleSession {
 
     suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult
 
+    /** The person has read that the phone has removed this station. */
+    suspend fun dismissRemoval(): EditResult
+
     /** The user has just done something here. Without it the session ends after 30 s. */
     fun touch()
 }
@@ -34,6 +37,8 @@ data class ScheduleSnapshot(
     /** False on a station: editing there needs one more confirmation. */
     val canEdit: Boolean = true,
     val devices: List<LinkedDevice> = emptyList(),
+    /** The phone has removed this station, and the person has not dismissed the notice. */
+    val wasRemoved: Boolean = false,
 ) {
     val isStation: Boolean get() = devices.any { it.isSelf && !it.isOwner }
 

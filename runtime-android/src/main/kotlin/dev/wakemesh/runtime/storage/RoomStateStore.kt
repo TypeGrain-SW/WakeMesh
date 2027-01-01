@@ -27,7 +27,8 @@ class RoomStateStore(database: WakeMeshDatabase) : StateStore {
         group: GroupRecord?,
         farewells: Map<String, GroupRecord>,
         keyChanges: Map<String, KeyChange>,
-    ): StoredState = write(base, StoredState(next, base.sequence + 1, group, farewells, keyChanges))
+        wasRemoved: Boolean,
+    ): StoredState = write(base, StoredState(next, base.sequence + 1, group, farewells, keyChanges, wasRemoved))
 
     override suspend fun countAttempt(id: EffectId) = guarded { dao.countAttempt(id.value) }
 

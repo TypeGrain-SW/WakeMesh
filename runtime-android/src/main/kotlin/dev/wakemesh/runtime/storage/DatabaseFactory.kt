@@ -60,7 +60,13 @@ object WakeMeshMigrations {
             db.execSQL("CREATE TABLE IF NOT EXISTS `not_ready` (`deviceId` TEXT NOT NULL, PRIMARY KEY(`deviceId`))")
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE, NOT_READY)
+    /** Whether the person still has to learn that the phone has removed this station. */
+    private val WAS_REMOVED = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) =
+            db.execSQL("ALTER TABLE `node` ADD COLUMN `wasRemoved` INTEGER NOT NULL DEFAULT 0")
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE, NOT_READY, WAS_REMOVED)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

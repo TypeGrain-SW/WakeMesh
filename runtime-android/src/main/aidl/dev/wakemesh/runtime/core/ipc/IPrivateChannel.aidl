@@ -16,6 +16,8 @@ interface IPrivateChannel {
     String save(String sessionId, in AlarmParcel alarm);
     String remove(String sessionId, String alarmId, long baseRevision);
     String skip(String sessionId, String alarmId, String date, boolean skip);
+    /** Hides the notice that the phone has removed this station. */
+    String dismissRemoval(String sessionId);
     /**
      * Pairing. False means that nothing was done: the session has ended, its confirmation is too old, or an
      * argument is unknown. The course is reported by onPairing.

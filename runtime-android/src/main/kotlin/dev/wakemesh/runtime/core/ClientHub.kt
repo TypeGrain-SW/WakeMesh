@@ -152,6 +152,11 @@ class ClientHub(
             return core.edit(caller, sessionId, edit)
         }
 
+        suspend fun dismissRemoval(uid: Int, sessionId: String): EditResult {
+            verify(caller, uid)
+            return core.dismissRemoval(caller, sessionId)
+        }
+
         /** See [PairingAccess.run]. */
         suspend fun pair(uid: Int, sessionId: String, command: PairingCommand): Boolean {
             verify(caller, uid)

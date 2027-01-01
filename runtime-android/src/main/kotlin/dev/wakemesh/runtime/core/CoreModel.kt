@@ -119,6 +119,8 @@ internal data class CoreView(
     val unclear: Set<String> = emptySet(),
     /** Devices that have not confirmed the new signing key of this phone, also removed ones. */
     val awaitKey: Set<String> = emptySet(),
+    /** See [dev.wakemesh.runtime.storage.StoredState.wasRemoved]. */
+    val wasRemoved: Boolean = false,
 )
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }

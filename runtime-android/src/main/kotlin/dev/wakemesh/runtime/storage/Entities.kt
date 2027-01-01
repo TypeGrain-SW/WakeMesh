@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.storage
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -16,6 +17,8 @@ data class NodeRow(
     val sequence: Long,
     val deviceId: String,
     val payload: ByteArray,
+    /** See [StoredState.wasRemoved]. */
+    @ColumnInfo(defaultValue = "0") val wasRemoved: Boolean = false,
 ) {
     companion object {
         const val SINGLE_ID = 0

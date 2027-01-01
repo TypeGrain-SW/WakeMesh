@@ -325,6 +325,30 @@ class RoomStateStoreTest {
     }
 
     @Test
+    fun planOfVersion6SurvivesTheMigration() = runBlocking {
+        val rows = RowChanges.between(null, StoredState(planned(), 3))
+        migrations.createDatabase(NAME, 6).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            execSQL("INSERT INTO not_ready VALUES ('B')")
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val store = RoomStateStore(migrated)
+        val loaded = store.load() as LoadResult.Loaded
+        store.commit(loaded.stored, loaded.stored.state, wasRemoved = true)
+        val removed = store.load() as LoadResult.Loaded
+        val notReady = RoomNotReadyStore(migrated).load()
+        migrated.close()
+        assertEquals(planned().alarms, loaded.stored.state.alarms)
+        assertEquals(false, loaded.stored.wasRemoved)
+        assertEquals(true, removed.stored.wasRemoved)
+        assertEquals(setOf("B"), notReady)
+    }
+
+    @Test
     fun devicesThatMayNotRingSurviveReopening() = runBlocking {
         RoomNotReadyStore(database).run {
             add("B")

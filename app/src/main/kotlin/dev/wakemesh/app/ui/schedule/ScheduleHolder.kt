@@ -28,7 +28,7 @@ sealed interface ScheduleUi {
     data class Alarms(
         val snapshot: ScheduleSnapshot,
         val isBusy: Boolean = false,
-        /** Why the last skip was refused. */
+        /** Why the last change in the list was refused. */
         val error: EditResult? = null,
     ) : ScheduleUi
 
@@ -146,14 +146,18 @@ class ScheduleHolder(
         run(current) { it.delete(alarmId, current.draft.baseRevision ?: 0) }
     }
 
-    fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) {
+    fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) = runInList { it.setSkipped(alarmId, date, skipped) }
+
+    fun dismissRemoval() = runInList { it.dismissRemoval() }
+
+    private fun runInList(action: suspend (PrivateScheduleSession) -> EditResult) {
         val session = sessions.value ?: return
         val before = list.value
         if (before?.session === session && before.isBusy) return
         val busy = ListState(session, isBusy = true, error = null)
         if (!list.compareAndSet(before, busy)) return
         editJob = scope.launch {
-            val result = call { session.setSkipped(alarmId, date, skipped) }
+            val result = call { action(session) }
             list.compareAndSet(busy, ListState(session, isBusy = false, error = result.takeIf { it != EditResult.SAVED }))
         }
     }

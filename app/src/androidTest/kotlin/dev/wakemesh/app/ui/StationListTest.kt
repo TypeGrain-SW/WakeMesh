@@ -98,6 +98,16 @@ class StationListTest {
     }
 
     @Test
+    fun aStationTellsThatItWasRemoved() {
+        var snapshot by mutableStateOf(sampleSnapshot().copy(issues = emptySet(), devices = emptyList(), alarms = emptyList(), wasRemoved = true))
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {}, onRemovalSeen = { snapshot = snapshot.copy(wasRemoved = false) })
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+        compose.onNodeWithText(text(R.string.removed_notice)).assertExists()
+        compose.onNodeWithText(text(R.string.removed_seen)).performClick()
+        compose.onNodeWithText(text(R.string.removed_notice)).assertDoesNotExist()
+    }
+
+    @Test
     fun anAlarmOfThePhoneIsNotChangedOnAStation() {
         val sample = sampleSnapshot().copy(issues = emptySet())
         val snapshot = sample.copy(

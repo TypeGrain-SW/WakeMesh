@@ -62,6 +62,7 @@ fun PrivateView.toParcel() = ScheduleParcel().also { parcel ->
     parcel.alarms = alarms.map { it.toParcel() }.toTypedArray()
     parcel.canEdit = canEdit
     parcel.devices = devices.map { it.toParcel() }.toTypedArray()
+    parcel.wasRemoved = wasRemoved
 }
 
 private fun DeviceView.toParcel() = DeviceParcel().also {
