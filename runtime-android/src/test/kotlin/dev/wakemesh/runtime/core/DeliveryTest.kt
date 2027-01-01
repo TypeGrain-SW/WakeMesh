@@ -812,6 +812,35 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a ring of the time before a move is reported until it is over`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val edit = daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(edit))
+        runCurrent()
+        suspend fun plans(): PlanDelivery? {
+            advanceTimeBy(21 * 60_000L)
+            runCurrent()
+            return it.managing(it.phone).station().contact?.plans
+        }
+        it.advanceBothTo("2027-01-04T07:10")
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        val moved = edit.copy(alarmId = alarm.spec.alarmId.value, baseRevision = alarm.revision, time = LocalTime.of(6, 0))
+        assertEquals(EditResult.SAVED, ui.edit(moved))
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.advanceBothTo("2027-01-04T07:30")
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.station.press(PublicAction.SNOOZE)
+        assertEquals(PlanDelivery.WAITING, plans())
+        // The delay of the station counts after a snooze too.
+        it.advanceBothTo("2027-01-04T08:10")
+        it.station.press(PublicAction.STOP)
+        assertEquals(PlanDelivery.CONFIRMED, plans())
+    }
+
+    @Test
     fun `a snoozed alarm that is still planned does not look like an old plan`() = onPair {
         it.start()
         it.connect()

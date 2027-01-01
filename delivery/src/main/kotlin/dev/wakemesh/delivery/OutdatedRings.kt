@@ -16,15 +16,14 @@ internal fun State.outdatedRingUntilUtcMs(writer: DeviceId, nowUtcMs: Long): Lon
     .maxOrNull()
 
 private fun State.outdatedUntilUtcMs(occurrence: Occurrence, nowUtcMs: Long): Long? {
-    val trigger = occurrence.targets[self]?.triggerUtcMs ?: return null
-    val planned = plannedRingUtcMs(occurrence)
+    val target = occurrence.targets[self] ?: return null
+    // By the first ring of the date: a snooze has its own time, which no plan contains.
+    if (plannedRingUtcMs(occurrence) == occurrence.baseUtcMs + target.offsetSec * MS_PER_SECOND) return null
     return when {
         // It may be snoozed again, and nobody knows when it ends.
-        occurrence.phase == Phase.RINGING -> (nowUtcMs + RINGING_RECHECK_MS).takeIf { planned == null }
-        !occurrence.isWaiting || trigger <= nowUtcMs -> null
-        // A snooze has its own time. It is usual while the plan still has this date.
-        occurrence.round > 0 -> trigger.takeIf { planned == null }
-        else -> trigger.takeIf { it != planned }
+        occurrence.phase == Phase.RINGING -> nowUtcMs + RINGING_RECHECK_MS
+        occurrence.isWaiting -> target.triggerUtcMs.takeIf { it > nowUtcMs }
+        else -> null
     }
 }
 
