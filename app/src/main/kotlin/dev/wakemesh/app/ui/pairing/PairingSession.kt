@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui.pairing
 
+import dev.wakemesh.runtime.core.PeerContact
 import dev.wakemesh.runtime.pairing.PairingProblem
 import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +60,8 @@ data class LinkedDevice(
     val canControlRing: Boolean,
     /** Removed, but it does not know it yet and may still ring by its old plan. */
     val isLeaving: Boolean,
+    /** Null for this device and for one that was removed. */
+    val contact: PeerContact? = null,
 ) {
     /** Tells two stations of one place apart: each shows its own code on its own screen. */
     val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT).chunked(CODE_LENGTH / 2).joinToString("-")

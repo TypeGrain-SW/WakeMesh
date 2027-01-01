@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -31,6 +32,9 @@ interface PrivateEvents {
 
     fun onSessionEnded(reason: EndReason)
 }
+
+/** How late a view may learn that only the time has changed it. */
+private const val VIEW_TICK_MS = 5_000L
 
 /** A foreign UID, or a UID that differs from the one that opened the channel. */
 class ForeignCallerException : SecurityException("The caller does not belong to this application")
@@ -171,10 +175,17 @@ class ClientHub(
 
         private fun subscribe(sessionId: String) {
             val updates = scope.launch {
-                core.view.filterNotNull().collect {
-                    // The session may have ended while this job was waiting for a thread.
-                    val session = sessions.session(caller, sessionId) ?: return@collect
-                    events.onSchedule(sessionId, PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs, session.role))
+                var shown: PrivateView? = null
+                core.view.filterNotNull().collectLatest {
+                    while (true) {
+                        // The session may have ended while this job was waiting for a thread.
+                        val session = sessions.session(caller, sessionId) ?: return@collectLatest
+                        val view = PrivateViewBuilder.build(it, parts.zone(), parts.now().utcMs, session.role)
+                        if (view != shown) events.onSchedule(sessionId, view)
+                        shown = view
+                        // The time alone ends a ring of another device: nothing changes in the core then.
+                        delay(VIEW_TICK_MS)
+                    }
                 }
             }
             subscription.getAndSet(updates)?.cancel()

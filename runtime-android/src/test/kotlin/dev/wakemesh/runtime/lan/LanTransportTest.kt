@@ -85,6 +85,7 @@ class LanTransportTest {
         val network = MutableStateFlow<LanNetwork?>(Loopback(1))
         val group = MutableStateFlow<NodeGroup?>(null)
         val ups = CopyOnWriteArrayList<String>()
+        val downs = CopyOnWriteArrayList<String>()
         val frames = CopyOnWriteArrayList<Pair<String, ByteArray>>()
         val logs = CopyOnWriteArrayList<String>()
         var failures = 0
@@ -95,6 +96,10 @@ class LanTransportTest {
 
         override suspend fun onLinkUp(peer: DeviceId) {
             ups += peer.value
+        }
+
+        override suspend fun onLinkDown(peer: DeviceId) {
+            downs += peer.value
         }
 
         override suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
@@ -158,6 +163,14 @@ class LanTransportTest {
         assertEquals(phone.id, station.frames.first().first)
         assertArrayEquals(byteArrayOf(1, 2), station.frames.first().second)
         assertTrue(station.ups.isNotEmpty() && phone.ups.isNotEmpty())
+    }
+
+    @Test
+    fun `the end of a connection is reported, also when this node leaves the group`() {
+        pair()
+        phone.group.value = NodeGroup(phone.id, 3, null)
+        await("end") { station.id in phone.downs && phone.id in station.downs }
+        assertFalse(phone isConnectedTo station)
     }
 
     @Test

@@ -55,6 +55,8 @@ class AndroidLanTest {
 
         override suspend fun onLinkUp(peer: DeviceId) = Unit
 
+        override suspend fun onLinkDown(peer: DeviceId) = Unit
+
         override suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
             frames += frame
         }

@@ -206,7 +206,7 @@ class ScheduleHolderTest {
 private class ScriptedSession : PrivateScheduleSession {
     private val alarm = AlarmDraft("alarm-1", 4L, isoDays = setOf(1), targets = mapOf("b" to 90))
     override val schedule = MutableStateFlow<ScheduleSnapshot?>(
-        ScheduleSnapshot(ZoneId.of("Asia/Jerusalem"), listOf(Station("b", "Bedroom")), listOf(AlarmItem(alarm, emptyList()))),
+        ScheduleSnapshot(ZoneId.of("Asia/Jerusalem"), selfId = "b", listOf(AlarmItem(alarm, emptyList()))),
     )
     val saved = mutableListOf<AlarmDraft>()
     val answer = CompletableDeferred<EditResult>()

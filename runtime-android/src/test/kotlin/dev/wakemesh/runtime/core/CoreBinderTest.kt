@@ -101,7 +101,7 @@ class CoreBinderTest {
 
         assertEquals("SAVED", channel.save(session, edit))
         val saved = screen.schedules.last().second.alarms.single()
-        assertEquals("ARMED", saved.armed)
+        assertEquals("ARMED", saved.targets.single().armed)
         assertEquals("SAVED", channel.skip(session, saved.alarm.alarmId, saved.nextDate, true))
         assertEquals(at("2027-01-05T07:00"), device.nextTimer)
         assertEquals("CONFLICT", channel.remove(session, saved.alarm.alarmId, 7))

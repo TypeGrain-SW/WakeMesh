@@ -6,15 +6,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.ClockTick
 import dev.wakemesh.app.ui.common.TimeStyle
 import dev.wakemesh.app.ui.common.WakeMeshTheme
 import dev.wakemesh.app.ui.fake.sampleSnapshot
+import dev.wakemesh.app.ui.schedule.AlarmDraft
+import dev.wakemesh.app.ui.schedule.AlarmEditorScreen
 import dev.wakemesh.app.ui.schedule.AlarmListScreen
+import dev.wakemesh.app.ui.schedule.EditorActions
 import dev.wakemesh.app.ui.schedule.ListActions
 import dev.wakemesh.app.ui.schedule.ScheduleUi
 import java.time.LocalDate
@@ -56,5 +63,67 @@ class StationListTest {
         compose.onNodeWithText(text(R.string.schedule_station)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.schedule_add)).performClick()
         assertEquals(listOf("unlock", "create"), clicks)
+    }
+
+    private val tick = ClockTick(1_798_700_400_000, TimeStyle(ZoneId.of("Asia/Jerusalem"), Locale.US, is24Hour = true))
+
+    /** station-o has not confirmed the last changes, station-b has. Both belong to the alarm. */
+    @Test
+    fun everyStationOfAnAlarmShowsItsOwnState() {
+        val snapshot = sampleSnapshot().copy(issues = emptySet())
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+
+        fun reach(vararg parts: String) {
+            val line = parts.map { hasText(it, substring = true) }.reduce { all, next -> all and next }
+            val _ = compose.onNode(hasScrollToNodeAction()).performScrollToNode(line)
+        }
+        reach(text(R.string.plan_waiting).substringAfter("%1\$s"))
+        compose.onNodeWithText(text(R.string.plan_unknown).substringAfter("%1\$s"), substring = true).assertDoesNotExist()
+        reach(text(R.string.pair_role_bedroom), text(R.string.armed_yes), text(R.string.risk_none))
+        reach(text(R.string.pair_role_office), text(R.string.contact_unknown), text(R.string.risk_may_not_ring))
+    }
+
+    @Test
+    fun aRemovedStationThatMayStillRingIsShown() {
+        val sample = sampleSnapshot().copy(issues = emptySet())
+        val snapshot = sample.copy(
+            devices = sample.devices.filter { it.deviceId == "station-o" }.map { it.copy(isLeaving = true, contact = null) },
+            alarms = emptyList(),
+        )
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+        compose.onNodeWithText(text(R.string.linked_leaving), substring = true).assertExists()
+        compose.onNodeWithText(text(R.string.pair_role_office), substring = true).assertExists()
+    }
+
+    @Test
+    fun anAlarmOfThePhoneIsNotChangedOnAStation() {
+        val sample = sampleSnapshot().copy(issues = emptySet())
+        val snapshot = sample.copy(
+            devices = sample.devices.map { it.copy(isSelf = !it.isOwner && it.deviceId == "station-b") },
+            selfId = "station-b",
+            alarms = sample.alarms.map { it.copy(canChange = false) },
+        )
+        val actions = ListActions({}, {}, { _, _, _ -> }, {}, {}, {}, {})
+        compose.setContent { WakeMeshTheme { AlarmListScreen(ScheduleUi.Alarms(snapshot), tick, actions) } }
+        compose.onNodeWithText(text(R.string.alarm_of_phone), substring = true).assertExists()
+        // Add, devices and close.
+        assertEquals(3, compose.onAllNodes(hasClickAction() and isEnabled()).fetchSemanticsNodes().size)
+        compose.onNodeWithText(text(R.string.plan_waiting).substringAfter("%1\$s"), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aStationIsChosenInTheEditor() {
+        val snapshot = sampleSnapshot()
+        var draft by mutableStateOf(AlarmDraft(targets = mapOf(snapshot.selfId to 0)))
+        val actions = EditorActions(onChange = { draft = it(draft) }, {}, {}, {}, {}, {}, {})
+        compose.setContent {
+            WakeMeshTheme { AlarmEditorScreen(ScheduleUi.Editing(draft, snapshot, emptySet(), false, null, null), tick, actions) }
+        }
+        compose.onNodeWithText(text(R.string.pair_role_office), substring = true).performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.station_self)).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(mapOf("station-o" to 0), draft.targets)
     }
 }

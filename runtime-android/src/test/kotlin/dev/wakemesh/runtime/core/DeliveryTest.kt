@@ -29,6 +29,7 @@ import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.security.OWN_UID
 import dev.wakemesh.runtime.security.SessionManager
 import dev.wakemesh.runtime.storage.StorageException
+import dev.wakemesh.runtime.storage.at
 import java.io.File
 import java.time.LocalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -98,6 +99,13 @@ class DeliveryTest {
 
         fun disconnect() {
             isUp = false
+        }
+
+        /** As the transport does it once the silence is noticed. */
+        suspend fun loseLink() {
+            disconnect()
+            phone.core.onLinkDown(station.state.self)
+            station.core.onLinkDown(phone.state.self)
         }
 
         suspend fun saveForBoth(time: String = "07:00") {
@@ -598,13 +606,14 @@ class DeliveryTest {
         it.phone.core.refresh()
         assertTrue(it.managing(it.phone).views.last().devices.isEmpty())
         it.startWithAlarm()
-        it.disconnect()
+        it.loseLink()
         val (phone, station) = it.phone.state.self.value to it.station.state.self.value
         val ui = it.managing(it.phone)
+        val contact = PeerContact(isConnected = false, it.phone.clock.utcMs, PlanDelivery.CONFIRMED)
         assertEquals(
             listOf(
-                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
-                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false),
+                DeviceView(phone, "PHONE", isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, contact = null),
+                DeviceView(station, "BEDROOM", isSelf = false, isOwner = false, canControlRing = true, isLeaving = false, contact),
             ),
             ui.views.last().devices,
         )
@@ -617,6 +626,387 @@ class DeliveryTest {
         it.connect()
         assertTrue(ui.views.last().devices.isEmpty())
         assertTrue(it.managing(it.station).views.last().devices.isEmpty())
+    }
+
+    private fun PrivateUi.station() = views.last().devices.single { !it.isSelf }
+
+    private fun PrivateUi.onStation() = views.last().alarms.single().targets.single { it.deviceId == station().deviceId }
+
+    @Test
+    fun `an alarm is confirmed on the station only by its receipt for the current plan`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+        assertEquals(true, ui.station().contact?.isConnected)
+
+        // Without a connection the receipt stays true, but nothing newer is known.
+        it.loseLink()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.UNKNOWN), ui.onStation())
+        assertEquals(false, ui.station().contact?.isConnected)
+
+        val alarm = ui.views.last().alarms.single()
+        val later = daily(it.phone, "08:00", alarm.spec.alarmId.value, alarm.revision).copy(offsetsSec = mapOf(phone to 0, station to 0))
+        assertEquals(EditResult.SAVED, ui.edit(later))
+        assertEquals(TargetView(station, ArmedStatus.UNKNOWN, AlarmRisk.MAY_NOT_RING), ui.onStation())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
+
+        it.connect()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+    }
+
+    @Test
+    fun `a deleted alarm is reported as not confirmed until the station knows it`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.loseLink()
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        assertTrue(ui.views.last().alarms.isEmpty())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
+
+        // After a day the message is given up, but the station may still have the old plan.
+        it.phone.clock.advanceTo(at("2027-01-05T06:30"))
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        val later = it.managing(it.phone)
+        assertEquals(PlanDelivery.WAITING, later.station().contact?.plans)
+
+        it.station.clock.advanceTo(it.phone.clock.utcMs)
+        it.connect()
+        assertEquals(PlanDelivery.CONFIRMED, later.station().contact?.plans)
+        assertTrue(it.station.state.alarms.values.all { record -> record.deleted })
+    }
+
+    @Test
+    fun `a skip that did not reach the station is reported until a late ring there`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))))
+        runCurrent()
+        it.loseLink()
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Skip(alarm.spec.alarmId.value, checkNotNull(alarm.nextDate), skip = true)))
+
+        it.phone.advanceTo("2027-01-04T07:05")
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        // The station learns the skip after the start of the date, so its late ring stays.
+        it.station.clock.advanceTo(at("2027-01-04T07:10"))
+        it.phone.clock.advanceTo(at("2027-01-04T07:10"))
+        it.connect()
+        val late = it.managing(it.phone)
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, late.station().contact?.plans)
+        // Also for a phone that has forgotten what it lost.
+        it.loseLink()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        it.connect()
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a deletion that is late over a living connection leaves the warning until the old ring`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 600))))
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, ui.station().contact?.plans)
+
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T06:59")) }
+        it.onWay = { null }
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T07:01")) }
+        it.onWay = { frame -> frame }
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(it.station.onlyAlarm().deleted)
+        assertEquals(at("2027-01-04T07:10"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a change after the start is not confirmed by a copy that comes after a full disk`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        val edit = daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))
+        assertEquals(EditResult.SAVED, ui.edit(edit))
+        runCurrent()
+        it.advanceBothTo("2027-01-04T07:10")
+        it.station.diskFull = true
+        val alarm = ui.views.last().alarms.single()
+        val off = edit.copy(alarmId = alarm.spec.alarmId.value, baseRevision = alarm.revision, enabled = false)
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(off))
+        runCurrent()
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.station.diskFull = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a deleted alarm that is snoozed on the station is reported until its last ring`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(daily(it.phone).copy(offsetsSec = mapOf(station to 0))))
+        runCurrent()
+        it.loseLink()
+        suspend fun plans(): PlanDelivery? {
+            advanceTimeBy(21 * 60_000L)
+            runCurrent()
+            return it.managing(it.phone).station().contact?.plans
+        }
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.SNOOZE)
+        it.advanceBothTo("2027-01-04T07:02")
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        it.connect()
+        assertEquals(at("2027-01-04T07:10"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, plans())
+
+        it.advanceBothTo("2027-01-04T07:10")
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.station.press(PublicAction.SNOOZE)
+        runCurrent()
+        assertEquals(PlanDelivery.WAITING, plans())
+
+        it.advanceBothTo("2027-01-04T07:20")
+        it.station.press(PublicAction.STOP)
+        assertEquals(PlanDelivery.CONFIRMED, plans())
+    }
+
+    @Test
+    fun `a ring of the time before a move is reported until it is over`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val edit = daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(edit))
+        runCurrent()
+        suspend fun plans(): PlanDelivery? {
+            advanceTimeBy(21 * 60_000L)
+            runCurrent()
+            return it.managing(it.phone).station().contact?.plans
+        }
+        it.advanceBothTo("2027-01-04T07:10")
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        val moved = edit.copy(alarmId = alarm.spec.alarmId.value, baseRevision = alarm.revision, time = LocalTime.of(6, 0))
+        assertEquals(EditResult.SAVED, ui.edit(moved))
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.advanceBothTo("2027-01-04T07:30")
+        assertEquals(PlanDelivery.WAITING, plans())
+        it.station.press(PublicAction.SNOOZE)
+        assertEquals(PlanDelivery.WAITING, plans())
+        // The delay of the station counts after a snooze too.
+        it.advanceBothTo("2027-01-04T08:10")
+        it.station.press(PublicAction.STOP)
+        assertEquals(PlanDelivery.CONFIRMED, plans())
+    }
+
+    @Test
+    fun `a ring whose timer is late is reported like one that is ahead`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(station to 0))))
+        runCurrent()
+        // The time has come, but the system has not delivered the timer yet.
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T07:00") + 1_000) }
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertTrue(it.station.playing.isEmpty())
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:01")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a snoozed alarm that is still planned does not look like an old plan`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.advanceBothTo("2027-01-04T07:00")
+        it.station.press(PublicAction.SNOOZE)
+        runCurrent()
+        it.loseLink()
+        it.connect()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
+    fun `a station that is taken out after the start shows the alarm until its last ring`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))))
+        runCurrent()
+        it.advanceBothTo("2027-01-04T07:10")
+        val alarm = it.managing(it.phone).views.last().alarms.single()
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(daily(it.phone, "07:00", alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertEquals(at("2027-01-04T07:30"), it.managing(it.station).views.last().alarms.single().nextUtcMs)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        runCurrent()
+        assertTrue(it.managing(it.station).views.last().alarms.isEmpty())
+    }
+
+    @Test
+    fun `a snapshot of several pages is confirmed only when the station has saved all of it`() = onPair {
+        it.start()
+        // More alarms than one page has records.
+        repeat(70) { _ -> it.saveForBoth() }
+        // Their own messages expire, so only the snapshot can confirm them.
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-05T06:30")) }
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        it.station.diskFull = true
+        it.connect()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertNotEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+
+        // The process forgets the pages that it has received.
+        it.station.restartProcess()
+        it.station.core.refresh()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertNotEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+
+        it.station.diskFull = false
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+        assertEquals(70, it.station.memory.saved().state.alarms.size)
+    }
+
+    @Test
+    fun `a plan that the station refuses is not confirmed until they compare their states`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val alarm = ui.views.last().alarms.single()
+        // The clock of the station is far ahead, so every message looks expired to it.
+        val right = it.station.clock.utcMs
+        it.station.clock.advanceTo(right + 30 * 3_600_000L)
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        assertEquals(PlanDelivery.WAITING, ui.station().contact?.plans)
+    }
+
+    @Test
+    fun `after a restart nothing is claimed about a station that is away`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        it.disconnect()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        val ui = it.managing(it.phone)
+        assertEquals(PeerContact(isConnected = false, lastUtcMs = null, PlanDelivery.UNKNOWN), ui.station().contact)
+        assertEquals(ArmedStatus.ARMED, ui.onStation().armed)
+    }
+
+    @Test
+    fun `the phone shows an alarm that rings only on the station`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(station to 300))))
+        runCurrent()
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(listOf(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE)), alarm.targets)
+        assertEquals(at("2027-01-04T07:05"), alarm.nextUtcMs)
+        assertEquals("2027-01-04", alarm.nextDate.toString())
+        assertTrue(it.phone.nextTimer == null)
+
+        // The date has started, so it cannot be skipped, but the station rings five minutes later.
+        suspend fun shownAt(local: String): AlarmView {
+            it.phone.clock.advanceTo(at(local))
+            ui.client.touch(OWN_UID, ui.sessionId)
+            advanceTimeBy(10_000)
+            runCurrent()
+            return ui.views.last().alarms.single()
+        }
+        val started = shownAt("2027-01-04T07:01")
+        assertEquals(at("2027-01-04T07:05"), started.nextUtcMs)
+        assertEquals(null, started.nextDate)
+        assertEquals(alarm.targets, started.targets)
+        // Nothing has changed in the core, only the time.
+        assertEquals(at("2027-01-05T07:05"), shownAt("2027-01-04T07:06").nextUtcMs)
+    }
+
+    @Test
+    fun `a station shows the alarms of the phone but changes only its own`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.station)
+        val shown = ui.views.last().alarms.single()
+        assertFalse(shown.canChange)
+        assertEquals(setOf(phone, station), shown.targets.filter { target -> target.armed == ArmedStatus.ARMED }.map { target -> target.deviceId }.toSet())
+        val id = shown.spec.alarmId.value
+        assertNotEquals(EditResult.SAVED, ui.edit(daily(it.station, "08:00", id, shown.revision)))
+        // A station may not plan for others.
+        assertNotEquals(EditResult.SAVED, ui.edit(daily(it.station).copy(offsetsSec = mapOf(phone to 0, station to 0))))
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.station, "09:00")))
+        assertEquals(listOf(false, true), ui.views.last().alarms.map { alarm -> alarm.canChange })
+
+        // Later changes do not come to a station that was taken out, so it does not show the alarm.
+        val onPhone = it.managing(it.phone)
+        assertTrue(onPhone.views.last().alarms.single().canChange)
+        assertEquals(EditResult.SAVED, onPhone.edit(daily(it.phone, "07:00", id, shown.revision)))
+        runCurrent()
+        assertEquals(listOf(true), ui.views.last().alarms.map { alarm -> alarm.canChange })
     }
 
     @Test

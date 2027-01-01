@@ -27,6 +27,9 @@ import kotlinx.coroutines.runBlocking
 interface LanEvents {
     suspend fun onLinkUp(peer: DeviceId)
 
+    /** May come twice, or after a new connection has replaced the old one: ask [PeerTransport.isConnected]. */
+    suspend fun onLinkDown(peer: DeviceId)
+
     suspend fun onFrame(peer: DeviceId, frame: ByteArray)
 }
 
@@ -139,11 +142,13 @@ class LanTransport(
         @Volatile
         private var isSearchNeeded = false
 
+        private val bridge = Bridge()
+
         val links = PeerLinks(
             identity = own.tls,
             selfId = selfId,
             members = { members },
-            events = Bridge(),
+            events = bridge,
             pauseMs = ::pauseMs,
             prepare = { socket, _ -> (network ?: throw IOException("no local network")).bind(socket) },
             timing = timing,
@@ -195,7 +200,10 @@ class LanTransport(
         override fun close() {
             search?.close()
             announcement?.close()
+            val connected = members.keys.filter(links::isConnected)
             links.close()
+            // The links say nothing about their own end.
+            connected.forEach(bridge::onDown)
         }
     }
 
@@ -208,8 +216,7 @@ class LanTransport(
 
         override fun onFrame(peer: String, frame: ByteArray) = pass { events.onFrame(DeviceId(peer), frame) }
 
-        // The core asks isConnected before it sends.
-        override fun onDown(peer: String) = Unit
+        override fun onDown(peer: String) = pass { events.onLinkDown(DeviceId(peer)) }
 
         /** A failure of one message must not end the thread that all connections share. */
         @Suppress("TooGenericExceptionCaught")

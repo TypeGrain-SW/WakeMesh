@@ -22,6 +22,9 @@ import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
 import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
+import dev.wakemesh.runtime.core.ipc.TargetParcel
+import dev.wakemesh.runtime.core.PeerContact
+import dev.wakemesh.runtime.core.PlanDelivery
 import dev.wakemesh.runtime.core.ipc.DeviceParcel
 import dev.wakemesh.runtime.core.ipc.ICore
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
@@ -184,8 +187,13 @@ private fun schedule() = ScheduleParcel().apply {
                 snoozeSec = 300
                 label = "Work"
             }
-            armed = ArmedStatus.FAILED.name
-            risk = AlarmRisk.MAY_NOT_RING.name
+            targets = arrayOf(
+                TargetParcel().apply {
+                    deviceId = "self"
+                    armed = ArmedStatus.FAILED.name
+                    risk = AlarmRisk.MAY_NOT_RING.name
+                },
+            )
             nextDate = "2027-01-04"
             nextUtcMs = 42
             skippedDates = arrayOf("2027-01-10")
@@ -384,6 +392,36 @@ class CoreClientsTest {
         session.pairing.await { it == PairingUi.Refused }
         session.cancel()
         session.pairing.await { it == PairingUi.Idle }
+    }
+
+    @Test
+    fun `an alarm can ring on this device and on the members, and only its own risk warns here`() {
+        fun member(id: String, lastUtcMs: Long) = DeviceParcel().apply {
+            deviceId = id
+            role = "BEDROOM"
+            lastContactUtcMs = lastUtcMs
+            plans = PlanDelivery.WAITING.name
+        }
+        val session = signIn()
+        core.privateCallback.onSchedule(
+            "s1",
+            schedule().apply {
+                devices += arrayOf(member("b", lastUtcMs = 7), member("c", lastUtcMs = -1))
+                alarms.single().targets.single().deviceId = "b"
+            },
+        )
+        val shown = checkNotNull(session.schedule.value)
+        assertEquals(listOf("self", "b", "c"), shown.stationIds)
+        assertEquals(
+            listOf(7L, null).map { PeerContact(isConnected = false, it, PlanDelivery.WAITING) },
+            shown.others.map { it.contact },
+        )
+        assertFalse(shown.mayNotRing)
+
+        core.privateCallback.onSchedule("s1", schedule().apply { devices.single { it.isSelf }.isOwner = false })
+        val station = checkNotNull(session.schedule.value)
+        assertEquals(listOf("self"), station.stationIds)
+        assertFalse(station.alarms.single().canChange)
     }
 
     @Test

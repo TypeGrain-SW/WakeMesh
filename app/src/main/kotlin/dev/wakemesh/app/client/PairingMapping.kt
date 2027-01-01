@@ -4,6 +4,8 @@ import dev.wakemesh.app.ui.pairing.Check
 import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
+import dev.wakemesh.runtime.core.PeerContact
+import dev.wakemesh.runtime.core.PlanDelivery
 import dev.wakemesh.runtime.core.ipc.DeviceParcel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.PairingStage
@@ -19,6 +21,7 @@ internal fun DeviceParcel.toLinked() = LinkedDevice(
     isOwner = isOwner,
     canControlRing = canControlRing,
     isLeaving = isLeaving,
+    contact = plans?.let { PeerContact(isConnected, lastContactUtcMs.takeIf { last -> last >= 0 }, PlanDelivery.valueOf(it)) },
 )
 
 /** Both processes come from one APK, so an unknown name can only be a defect. It must not look like a success. */

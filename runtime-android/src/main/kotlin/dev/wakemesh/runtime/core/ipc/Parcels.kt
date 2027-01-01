@@ -11,6 +11,7 @@ import dev.wakemesh.runtime.core.AlarmView
 import dev.wakemesh.runtime.core.DeviceView
 import dev.wakemesh.runtime.core.PrivateView
 import dev.wakemesh.runtime.core.PublicSnapshot
+import dev.wakemesh.runtime.core.TargetView
 import java.time.DateTimeException
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -70,15 +71,24 @@ private fun DeviceView.toParcel() = DeviceParcel().also {
     it.isOwner = isOwner
     it.canControlRing = canControlRing
     it.isLeaving = isLeaving
+    it.isConnected = contact?.isConnected == true
+    it.lastContactUtcMs = contact?.lastUtcMs ?: ABSENT.toLong()
+    it.plans = contact?.plans?.name
 }
 
 private fun AlarmView.toParcel() = AlarmViewParcel().also {
     it.alarm = spec.toParcel(revision)
-    it.armed = armed.name
-    it.risk = risk.name
+    it.targets = targets.map { target -> target.toParcel() }.toTypedArray()
     it.nextDate = nextDate?.toString()
     it.nextUtcMs = nextUtcMs ?: ABSENT.toLong()
     it.skippedDates = skippedDates.map(LocalDate::toString).toTypedArray()
+    it.canChange = canChange
+}
+
+private fun TargetView.toParcel() = TargetParcel().also {
+    it.deviceId = deviceId
+    it.armed = armed.name
+    it.risk = risk.name
 }
 
 private fun AlarmSpec.toParcel(shownRevision: Long) = AlarmParcel().also {

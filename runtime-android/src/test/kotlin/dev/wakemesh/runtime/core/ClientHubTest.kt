@@ -92,8 +92,7 @@ class ClientHubTest {
         ui.edit(daily(it))
         val alarm = ui.views.last().alarms.single()
         assertEquals("Private name", alarm.spec.privateLabel)
-        assertEquals(ArmedStatus.ARMED, alarm.armed)
-        assertEquals(AlarmRisk.NONE, alarm.risk)
+        assertEquals(listOf(TargetView(it.state.self.value, ArmedStatus.ARMED, AlarmRisk.NONE)), alarm.targets)
         assertEquals(LocalDate.parse("2027-01-04"), alarm.nextDate)
     }
 

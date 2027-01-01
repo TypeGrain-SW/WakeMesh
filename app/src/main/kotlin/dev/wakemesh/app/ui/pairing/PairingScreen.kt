@@ -156,7 +156,7 @@ fun PairingScreen(
                     is PairingUi.Comparing -> Comparison(ui, actions)
                     PairingUi.Done -> {
                         Said(stringResource(R.string.pair_done))
-                        Text(stringResource(R.string.pair_not_yet))
+                        Text(stringResource(R.string.pair_done_next))
                         Button(actions.onCancel) { Text(stringResource(R.string.dialog_ok)) }
                     }
                     is PairingUi.Failed -> Failure(ui.problem, actions)
@@ -172,7 +172,6 @@ fun PairingScreen(
 
 @Composable
 private fun Start(form: PairingForm, actions: PairingActions) {
-    Text(stringResource(R.string.pair_not_yet))
     Section(R.string.pair_station_title) {
         Text(stringResource(R.string.pair_station_text))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

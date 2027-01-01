@@ -1,14 +1,17 @@
 package dev.wakemesh.app.ui.fake
 
+import dev.wakemesh.app.ui.pairing.LinkedDevice
+import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.AlarmItem
 import dev.wakemesh.app.ui.schedule.ArmedState
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.RiskState
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
-import dev.wakemesh.app.ui.schedule.Station
 import dev.wakemesh.app.ui.schedule.StationStatus
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.PeerContact
+import dev.wakemesh.runtime.core.PlanDelivery
 import dev.wakemesh.runtime.core.ReadinessIssue
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDate
@@ -50,9 +53,17 @@ class FakeScheduleSession(initial: ScheduleSnapshot = sampleSnapshot()) : Privat
     }
 }
 
+private fun sampleStation(id: String, role: StationRole, contact: PeerContact) =
+    LinkedDevice(id, role, isSelf = false, isOwner = false, canControlRing = true, isLeaving = false, contact)
+
 fun sampleSnapshot(lastContactUtcMs: Long = 1_798_700_000_000) = ScheduleSnapshot(
     zone = ZoneId.of("Asia/Jerusalem"),
-    stations = listOf(Station("station-b", "Bedroom"), Station("station-o", "Office")),
+    selfId = "phone",
+    devices = listOf(
+        LinkedDevice("phone", role = null, isSelf = true, isOwner = true, canControlRing = true, isLeaving = false),
+        sampleStation("station-b", StationRole.BEDROOM, PeerContact(isConnected = false, lastContactUtcMs, PlanDelivery.CONFIRMED)),
+        sampleStation("station-o", StationRole.OFFICE, PeerContact(isConnected = false, lastUtcMs = null, PlanDelivery.WAITING)),
+    ),
     alarms = listOf(
         AlarmItem(
             draft = AlarmDraft(
@@ -63,8 +74,8 @@ fun sampleSnapshot(lastContactUtcMs: Long = 1_798_700_000_000) = ScheduleSnapsho
                 label = "Work",
             ),
             status = listOf(
-                StationStatus("station-b", ArmedState.ARMED, lastContactUtcMs, RiskState.NONE),
-                StationStatus("station-o", ArmedState.UNKNOWN, null, RiskState.UNKNOWN),
+                StationStatus("station-b", ArmedState.ARMED, RiskState.NONE),
+                StationStatus("station-o", ArmedState.UNKNOWN, RiskState.MAY_NOT_RING),
             ),
             nextDate = LocalDate.parse("2027-01-01"),
             nextUtcMs = 1_798_779_600_000,

@@ -9,4 +9,9 @@ parcelable DeviceParcel {
     boolean isOwner;
     boolean canControlRing;
     boolean isLeaving;
+    boolean isConnected;
+    /** -1 when nothing was heard since the start of the core. */
+    long lastContactUtcMs = -1;
+    /** Null for this device and for one that was removed. The two fields above then mean nothing. */
+    @nullable String plans;
 }

@@ -80,7 +80,7 @@ class StationOnDevice : ExternalResource() {
         withTimeout(LIMIT_MS) { schedule.filterNotNull().first(condition) }
 
     suspend fun PrivateScheduleSession.add(draft: AlarmDraft): AlarmItem {
-        val targets = shown().stations.associate { it.deviceId to 0 }
+        val targets = shown().stationIds.associateWith { 0 }
         val known = shown().alarms.map { it.draft.alarmId }.toSet()
         check(save(draft.copy(label = label, targets = targets)) == EditResult.SAVED)
         return shown { now -> now.alarms.any { it.draft.alarmId !in known } }.alarms.single { it.draft.alarmId !in known }

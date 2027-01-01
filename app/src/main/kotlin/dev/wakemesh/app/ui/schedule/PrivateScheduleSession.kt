@@ -28,36 +28,41 @@ interface PrivateScheduleSession {
 
 data class ScheduleSnapshot(
     val zone: ZoneId,
-    val stations: List<Station>,
+    val selfId: String,
     val alarms: List<AlarmItem>,
     val issues: Set<ReadinessIssue> = emptySet(),
     /** False on a station: editing there needs one more confirmation. */
     val canEdit: Boolean = true,
     val devices: List<LinkedDevice> = emptyList(),
 ) {
-    /** At least one alarm of this device, for example one taken over from a removed station. */
-    val mayNotRing: Boolean get() = alarms.any { alarm -> alarm.status.any { it.risk == RiskState.MAY_NOT_RING } }
-}
+    val isStation: Boolean get() = devices.any { it.isSelf && !it.isOwner }
 
-/** [name] is null for this device: the UI names it in its own language. */
-data class Station(val deviceId: String, val name: String?)
+    /** Where an alarm that is set here can ring. A station sets alarms only for itself. */
+    val stationIds: List<String> get() = listOf(selfId) + if (isStation) emptyList() else others.map { it.deviceId }
+
+    val others: List<LinkedDevice> get() = devices.filter { !it.isSelf && !it.isLeaving }
+
+    /** At least one alarm of this device, for example one taken over from a removed station. */
+    val mayNotRing: Boolean
+        get() = alarms.any { alarm -> alarm.status.any { it.deviceId == selfId && it.risk == RiskState.MAY_NOT_RING } }
+}
 
 data class AlarmItem(
     val draft: AlarmDraft,
     val status: List<StationStatus>,
-    /** Next date that will ring. Null when the alarm is off or has no dates left. */
+    /** Date of the next ring. Null when there is none or when it has started, so that it cannot be skipped. */
     val nextDate: LocalDate? = null,
     val nextUtcMs: Long? = null,
     /** Future dates that the user has skipped. */
     val skippedDates: List<LocalDate> = emptyList(),
+    /** False for an alarm of another device: it is changed there. */
+    val canChange: Boolean = true,
 )
 
-/** Three separate facts (RFC 14). None of them may be derived from another in the UI. */
+/** With the last contact of the device these are three separate facts (RFC 14). The UI derives none from another. */
 data class StationStatus(
     val deviceId: String,
     val armed: ArmedState,
-    /** Null means that this station has never been heard from. */
-    val lastContactUtcMs: Long?,
     val risk: RiskState,
 )
 

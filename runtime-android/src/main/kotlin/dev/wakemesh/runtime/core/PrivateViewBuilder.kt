@@ -4,6 +4,7 @@ import dev.wakemesh.domain.calendar.AlarmCalendar
 import dev.wakemesh.domain.model.AlarmRecord
 import dev.wakemesh.domain.model.AlarmSpec
 import dev.wakemesh.domain.model.ArmState
+import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.State
@@ -20,15 +21,25 @@ enum class ArmedStatus { ARMED, OLDER_REVISION, FAILED, UNKNOWN }
 
 enum class AlarmRisk { NONE, MAY_NOT_RING, UNKNOWN }
 
+/** One device where the alarm rings. */
+data class TargetView(
+    val deviceId: String,
+    /** For another device: its receipt. */
+    val armed: ArmedStatus,
+    val risk: AlarmRisk,
+)
+
 data class AlarmView(
     val spec: AlarmSpec,
     /** Revision to send back with an edit. */
     val revision: Long,
-    val armed: ArmedStatus,
-    val risk: AlarmRisk,
+    val targets: List<TargetView>,
+    /** Date of the next ring. Null when there is none or when it has started, so that it cannot be skipped. */
     val nextDate: LocalDate?,
     val nextUtcMs: Long?,
     val skippedDates: List<LocalDate>,
+    /** False for an alarm of another device: only its author changes or skips it. */
+    val canChange: Boolean,
 )
 
 /** A device of the group, or a removed one that does not know it yet. */
@@ -41,6 +52,8 @@ data class DeviceView(
     val canControlRing: Boolean,
     /** It was removed, but may still ring by its old plan. */
     val isLeaving: Boolean,
+    /** Null for this device and for one that was removed. */
+    val contact: PeerContact?,
 )
 
 /** Private data of one station for a confirmed session. */
@@ -61,30 +74,43 @@ internal object PrivateViewBuilder {
         zone = zone,
         issues = issues(view),
         alarms = view.state.alarms.values
+            .filter { isShown(it, view.state) }
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
-        devices = view.group?.let(::devices).orEmpty(),
+        devices = view.group?.let { devices(it, view.peers) }.orEmpty(),
     )
 
-    private fun devices(node: NodeGroup): List<DeviceView> {
+    /**
+     * The author tells only the targets about changes, so a station that was taken out has an outdated copy.
+     * It is shown only while a ring that had already started for the group is still ahead here.
+     */
+    private fun isShown(record: AlarmRecord, state: State): Boolean =
+        record.spec?.target(state.self) != null || state.household.ownerId == state.self || canChange(record, state) ||
+            state.occurrences.values.any { it.id.alarmId == record.alarmId && it.isWaiting && state.self in it.targets }
+
+    private fun canChange(record: AlarmRecord, state: State): Boolean =
+        record.writerId == state.self || record.writerId !in state.household.members
+
+    private fun devices(node: NodeGroup, peers: Map<String, PeerContact>): List<DeviceView> {
         val document = node.group?.verified()?.document
-        val members = document?.membersList.orEmpty().map { it.toView(node, document?.ownerId, isLeaving = false) }
+        val members = document?.membersList.orEmpty().map { it.toView(node, document?.ownerId, isLeaving = false, peers[it.deviceId]) }
         val leaving = node.farewells.mapNotNull { (id, last) ->
-            last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(node, ownerId = null, isLeaving = true)
+            last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(node, ownerId = null, isLeaving = true, contact = null)
         }
         // The phone that is left alone has nothing to show about itself.
         val shown = members.takeIf { it.size > 1 }.orEmpty() + leaving
         return shown.sortedWith(compareBy({ !it.isOwner }, { it.isLeaving }, { it.role }, { it.deviceId }))
     }
 
-    private fun Member.toView(node: NodeGroup, ownerId: String?, isLeaving: Boolean) = DeviceView(
+    private fun Member.toView(node: NodeGroup, ownerId: String?, isLeaving: Boolean, contact: PeerContact?) = DeviceView(
         deviceId = deviceId,
         role = role,
         isSelf = deviceId == node.deviceId,
         isOwner = deviceId == ownerId,
         canControlRing = MemberRight.CONTROL_ACTIVE in knownRights,
         isLeaving = isLeaving,
+        contact = contact,
     )
 
     private fun issues(view: CoreView): Set<ReadinessIssue> = buildSet {
@@ -98,31 +124,53 @@ internal object PrivateViewBuilder {
 
     private fun alarm(record: AlarmRecord, spec: AlarmSpec, view: CoreView, nowUtcMs: Long): AlarmView {
         val state = view.state
+        // OBSERVED: the alarm of this phone that rings only on other devices.
         val next = state.occurrences.values
-            .filter { it.id.alarmId == spec.alarmId && it.isWaiting && it.baseUtcMs > nowUtcMs }
-            .minByOrNull { it.baseUtcMs }
-        val armed = next?.let { armedStatus(it, state, spec.revision) } ?: ArmedStatus.UNKNOWN
+            .filter { it.id.alarmId == spec.alarmId && (it.isWaiting || it.phase == Phase.OBSERVED) }
+            .mapNotNull { occurrence -> occurrence.nextRing(state.self, nowUtcMs)?.let { occurrence to it } }
+            .minByOrNull { (_, ringUtcMs) -> ringUtcMs }
         return AlarmView(
             spec = spec,
             revision = record.latestRevision,
-            armed = armed,
-            risk = when {
-                armed == ArmedStatus.UNKNOWN -> AlarmRisk.UNKNOWN
-                armed == ArmedStatus.ARMED && view.storageOk && view.facts.exactAlarms && view.facts.audible -> AlarmRisk.NONE
-                else -> AlarmRisk.MAY_NOT_RING
-            },
-            nextDate = next?.id?.date,
-            nextUtcMs = next?.let { it.targets[state.self]?.triggerUtcMs ?: it.baseUtcMs },
+            targets = spec.targets.map { target(it.deviceId, next?.first, spec.revision, view) },
+            nextDate = next?.first?.takeIf { it.baseUtcMs > nowUtcMs }?.id?.date,
+            nextUtcMs = next?.second,
             skippedDates = record.skips.filterValues { it.skipped }.keys
                 .filter { AlarmCalendar.isScheduled(spec, it) && AlarmCalendar.baseUtcMs(spec, it) > nowUtcMs }
                 .sorted(),
+            canChange = canChange(record, state),
         )
     }
 
-    private fun armedStatus(next: Occurrence, state: State, revision: Long): ArmedStatus {
-        val arm = next.targets[state.self]?.armState
+    /** On this device, or the earliest one that is still ahead on the others. */
+    private fun Occurrence.nextRing(self: DeviceId, nowUtcMs: Long): Long? =
+        (targets[self]?.let(::listOf) ?: targets.values).map { it.triggerUtcMs }.filter { it > nowUtcMs }.minOrNull()
+
+    private fun target(id: DeviceId, next: Occurrence?, revision: Long, view: CoreView): TargetView {
+        val isSelf = id == view.state.self
+        val armed = next?.let { armedStatus(it, id, isSelf, revision) } ?: ArmedStatus.UNKNOWN
+        val risk = when {
+            next == null -> AlarmRisk.UNKNOWN
+            isSelf -> ownRisk(armed, view)
+            // Without a receipt the other device may not have this plan at all.
+            armed != ArmedStatus.ARMED -> AlarmRisk.MAY_NOT_RING
+            // The receipt stays true without a connection (R2), but nobody knows what has happened there since.
+            view.peers[id.value]?.isConnected == true -> AlarmRisk.NONE
+            else -> AlarmRisk.UNKNOWN
+        }
+        return TargetView(id.value, armed, risk)
+    }
+
+    private fun ownRisk(armed: ArmedStatus, view: CoreView): AlarmRisk = when {
+        armed == ArmedStatus.UNKNOWN -> AlarmRisk.UNKNOWN
+        armed == ArmedStatus.ARMED && view.storageOk && view.facts.exactAlarms && view.facts.audible -> AlarmRisk.NONE
+        else -> AlarmRisk.MAY_NOT_RING
+    }
+
+    private fun armedStatus(next: Occurrence, id: DeviceId, isSelf: Boolean, revision: Long): ArmedStatus {
+        val arm = next.targets[id]?.armState
         return when {
-            next.phase == Phase.DEGRADED || arm == ArmState.FAILED -> ArmedStatus.FAILED
+            isSelf && next.phase == Phase.DEGRADED || arm == ArmState.FAILED -> ArmedStatus.FAILED
             arm != ArmState.ARMED -> ArmedStatus.UNKNOWN
             next.planRevision != revision -> ArmedStatus.OLDER_REVISION
             else -> ArmedStatus.ARMED
