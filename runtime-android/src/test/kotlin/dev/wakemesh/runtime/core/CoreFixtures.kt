@@ -317,6 +317,8 @@ class PrivateUi(private val device: CoreDevice, private val uid: Int = OWN_UID, 
 
     suspend fun readDiary() = client.readDiary(uid, sessionId)
 
+    suspend fun useCloud(isOn: Boolean) = client.useCloud(uid, sessionId, isOn)
+
     suspend fun replaceKey() = client.replaceKey(uid, sessionId)
 
     override fun onSchedule(sessionId: String, view: PrivateView) {

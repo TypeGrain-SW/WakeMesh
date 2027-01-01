@@ -223,6 +223,9 @@ class PrivateAccess(
         override fun replaceKey() =
             change(PairingUi.ReplacingKey, PairingUi.KeyReplaced, PairingUi.KeyNotReplaced) { it.replaceKey(id) }
 
+        override fun useCloud(isOn: Boolean) =
+            change(PairingUi.SwitchingCloud, PairingUi.Idle, PairingUi.CloudNotSwitched) { it.useCloud(id, isOn) }
+
         private fun change(running: PairingUi, done: PairingUi, failed: PairingUi, call: (IPrivateChannel) -> String?) = ordered {
             showChange(running)
             val answer = scope.ipc(null) { client.channel?.let(call) }

@@ -19,6 +19,7 @@ import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.GroupResult
@@ -147,6 +148,11 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return removal
             }
 
+            override fun useCloud(sessionId: String, isOn: Boolean): String? {
+                calls += "cloud:$sessionId:$isOn"
+                return removal
+            }
+
             override fun connectDevice(sessionId: String, deviceId: String, address: String): String? {
                 calls += "connect:$deviceId:$address"
                 return connection
@@ -194,6 +200,7 @@ private fun schedule() = ScheduleParcel().apply {
     zoneId = "Asia/Jerusalem"
     wasRemoved = true
     awayUntilUtcMs = 77
+    cloud = CloudUse.ON.name
     issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
     devices = arrayOf(
         DeviceParcel().apply {
@@ -312,6 +319,7 @@ class CoreClientsTest {
         core.beforeGrant = { core.privateCallback.onSchedule("s1", schedule()) }
         val session = signIn()
         assertEquals(true, session.schedule.value?.wasRemoved)
+        assertEquals(CloudUse.ON, session.schedule.value?.cloud)
         assertEquals(EditResult.SAVED, runBlocking { session.dismissRemoval() })
         assertTrue("seen:s1" in core.calls)
     }
@@ -571,6 +579,23 @@ class CoreClientsTest {
             eventually { core.calls.count { it == "key:s1" } == index + 1 }
             session.pairing.await { it == replaced }
         }
+    }
+
+    @Test
+    fun `the cloud is turned on and off, and a failure is shown`() {
+        val session = signIn()
+        listOf(
+            GroupResult.DONE.name to PairingUi.Idle,
+            GroupResult.REFUSED.name to PairingUi.Refused,
+            GroupResult.FAILED.name to PairingUi.CloudNotSwitched,
+            null to PairingUi.CloudNotSwitched,
+        ).forEachIndexed { index, (answer, expected) ->
+            core.removal = answer
+            session.useCloud(index % 2 == 0)
+            eventually { core.calls.count { it.startsWith("cloud:s1:") } == index + 1 }
+            session.pairing.await { it == expected }
+        }
+        assertEquals(listOf("cloud:s1:true", "cloud:s1:false"), core.calls.filter { it.startsWith("cloud") }.take(2))
     }
 
     @Test

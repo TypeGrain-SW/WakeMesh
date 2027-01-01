@@ -52,6 +52,12 @@ sealed interface PairingUi {
     /** Refused or not answered in time. */
     data object KeyNotReplaced : PairingUi
 
+    /** The connection through the internet is being turned on or off. */
+    data object SwitchingCloud : PairingUi
+
+    /** Refused or not answered in time. Only the screen tells whether it is on. */
+    data object CloudNotSwitched : PairingUi
+
     data class Failed(val problem: PairingProblem) : PairingUi
 
     /** Core wants a new confirmation of the person. */
@@ -115,6 +121,9 @@ interface PairingSession {
 
     /** Replaces the key with which this phone signs its commands. The list shows who has not confirmed the new one. */
     fun replaceKey()
+
+    /** Lets the devices of this phone use the relay, or ends that. The person has agreed to what the relay sees. */
+    fun useCloud(isOn: Boolean)
 
     /** The person has read [address] on that device. The list shows whether it is connected. */
     fun connectTo(deviceId: String, address: String)

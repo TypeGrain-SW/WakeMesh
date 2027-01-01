@@ -1,6 +1,7 @@
 package dev.wakemesh.app.ui.schedule
 
 import dev.wakemesh.app.ui.pairing.LinkedDevice
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import java.time.LocalDate
@@ -44,6 +45,7 @@ data class ScheduleSnapshot(
     val wasRemoved: Boolean = false,
     /** The owner has said to be away until then. The time may already be over. */
     val awayUntilUtcMs: Long? = null,
+    val cloud: CloudUse = CloudUse.UNAVAILABLE,
 ) {
     val isStation: Boolean get() = devices.any { it.isSelf && !it.isOwner }
 

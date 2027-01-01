@@ -112,6 +112,14 @@ data class PeerContact(
     val presence: PlanDelivery = PlanDelivery.CONFIRMED,
 )
 
+/** Whether the devices of this group may also meet at the relay (ADR-009). */
+enum class CloudUse {
+    /** This build knows no relay. */
+    UNAVAILABLE,
+    OFF,
+    ON,
+}
+
 /** Input for private views. It never leaves the core process as a whole. */
 internal data class CoreView(
     val state: State,
@@ -129,6 +137,7 @@ internal data class CoreView(
     val awaitKey: Set<String> = emptySet(),
     /** See [dev.wakemesh.runtime.storage.StoredState.wasRemoved]. */
     val wasRemoved: Boolean = false,
+    val cloud: CloudUse = CloudUse.UNAVAILABLE,
 )
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }

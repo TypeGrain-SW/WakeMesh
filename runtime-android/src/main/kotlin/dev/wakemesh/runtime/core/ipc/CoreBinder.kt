@@ -208,6 +208,12 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
         return blocking(GroupResult.FAILED) { client.replaceKey(uid, sessionId) }.name
     }
 
+    override fun useCloud(sessionId: String?, isOn: Boolean): String {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null) return GroupResult.REFUSED.name
+        return blocking(GroupResult.FAILED) { client.useCloud(uid, sessionId, isOn) }.name
+    }
+
     override fun connectDevice(sessionId: String?, deviceId: String?, address: String?): String {
         val uid = Binder.getCallingUid()
         if (sessionId == null) return ConnectResult.REFUSED.name

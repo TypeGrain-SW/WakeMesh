@@ -15,4 +15,6 @@ parcelable ScheduleParcel {
     boolean wasRemoved;
     /** -1 when the owner is not away. */
     long awayUntilUtcMs = -1;
+    /** Name of CloudUse. */
+    String cloud;
 }

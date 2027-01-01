@@ -20,13 +20,25 @@ android {
         localeFilters += listOf("en", "ru", "iw")
     }
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            // Only for tests with the closed relay, see docs/adr/009-cloud-delivery.md. Never for a build that is given away.
+            val relay = providers.gradleProperty("wakemesh.relay").orNull.orEmpty()
+            val key = providers.gradleProperty("wakemesh.relayKeyFile").orNull?.let { path ->
+                file(path).readLines().first { it.startsWith("ENROLL_KEY=") }.substringAfter('=').trim()
+            }.orEmpty()
+            buildConfigField("String", "RELAY", "\"$relay\"")
+            buildConfigField("String", "RELAY_KEY", "\"$key\"")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // The Binder clients are tested on the JVM: stubs of Binder must not throw there.
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {

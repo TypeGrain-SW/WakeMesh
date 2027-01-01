@@ -52,6 +52,7 @@ import dev.wakemesh.app.ui.common.isolateAuto
 import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.schedule.ContentMaxWidth
 import dev.wakemesh.app.ui.schedule.ToggleRow
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.pairing.PairingProblem
 import kotlinx.coroutines.delay
 
@@ -96,6 +97,8 @@ class PairingActions(
     val onForget: (deviceId: String) -> Unit,
     /** Replaces the signing key of this phone, after a question. */
     val onReplaceKey: () -> Unit,
+    /** Turns the connection through the internet on or off, after a question. */
+    val onUseCloud: (isOn: Boolean) -> Unit,
     /** Connects to a device that was not found by itself. */
     val onConnect: (deviceId: String, address: String) -> Unit,
     /** Ends the attempt or closes its result. */
@@ -117,6 +120,7 @@ fun PairingScreen(
     devices: List<LinkedDevice> = emptyList(),
     /** An alarm of this device may fail: who removes a station must not rely on it. */
     mayNotRing: Boolean = false,
+    cloud: CloudUse = CloudUse.UNAVAILABLE,
 ) {
     val isScanning = ui == PairingUi.Idle && form.isScanning
     BackHandler {
@@ -124,7 +128,7 @@ fun PairingScreen(
             isScanning -> form.isScanning = false
             ui == PairingUi.Idle -> actions.onClose()
             // The answer comes within seconds and must be seen.
-            ui == PairingUi.Removing || ui == PairingUi.ReplacingKey -> Unit
+            ui == PairingUi.Removing || ui == PairingUi.ReplacingKey || ui == PairingUi.SwitchingCloud -> Unit
             else -> actions.onCancel()
         }
     }
@@ -147,7 +151,7 @@ fun PairingScreen(
                         Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
                     } else {
                         if (mayNotRing && devices.isNotEmpty()) Warning(R.string.linked_may_not_ring)
-                        DeviceList(devices, form, actions)
+                        DeviceList(devices, form, actions, cloud)
                         Start(form, actions)
                     }
                     PairingUi.Preparing -> {
@@ -160,6 +164,8 @@ fun PairingScreen(
                     PairingUi.ReplacingKey -> Progress(R.string.key_replacing)
                     PairingUi.KeyReplaced -> Result(R.string.key_replaced, actions.onCancel)
                     PairingUi.KeyNotReplaced -> Result(R.string.key_not_replaced, actions.onCancel)
+                    PairingUi.SwitchingCloud -> Progress(R.string.cloud_switching)
+                    PairingUi.CloudNotSwitched -> Result(R.string.cloud_not_switched, actions.onCancel)
                     is PairingUi.Inviting -> Invitation(ui, codeSize, actions.onCancel)
                     is PairingUi.Comparing -> Comparison(ui, actions)
                     PairingUi.Done -> {

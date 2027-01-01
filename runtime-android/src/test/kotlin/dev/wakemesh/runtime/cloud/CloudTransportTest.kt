@@ -5,10 +5,13 @@ import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.CoreDevice
 import dev.wakemesh.runtime.core.DevicePair
+import dev.wakemesh.runtime.core.GroupResult
 import dev.wakemesh.runtime.core.Mailboxes
 import dev.wakemesh.runtime.core.PlatformFacts
+import dev.wakemesh.runtime.core.PrivateUi
 import dev.wakemesh.runtime.core.removeStation
 import dev.wakemesh.runtime.core.saved
 import dev.wakemesh.runtime.receiver.WakeSource
@@ -461,6 +464,22 @@ class CloudTransportTest {
         it.settle()
         assertNotEquals(route, it.route())
         assertEquals(2, it.relay.created)
+    }
+
+    @Test
+    fun `the cloud needs a fresh confirmation on the phone, and both screens show it`() = inCloud {
+        val viewer = PrivateUi(it.phone)
+        assertEquals(GroupResult.REFUSED, viewer.useCloud(false))
+        val station = PrivateUi(it.station, manages = true)
+        assertEquals(GroupResult.FAILED, station.useCloud(false))
+        val owner = PrivateUi(it.phone, manages = true)
+        it.settle()
+        assertEquals(listOf(CloudUse.ON, CloudUse.ON), listOf(owner.views.last().cloud, station.views.last().cloud))
+
+        assertEquals(GroupResult.DONE, owner.useCloud(false))
+        assertEquals(GroupResult.FAILED, owner.useCloud(false))
+        it.settle()
+        assertEquals(listOf(CloudUse.OFF, CloudUse.OFF), listOf(owner.views.last().cloud, station.views.last().cloud))
     }
 
     @Test
