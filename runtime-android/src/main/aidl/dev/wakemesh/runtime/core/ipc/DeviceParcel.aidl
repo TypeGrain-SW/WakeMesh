@@ -14,6 +14,8 @@ parcelable DeviceParcel {
     long lastContactUtcMs = -1;
     /** Null for this device and for one that was removed. The two fields above then mean nothing. */
     @nullable String plans;
+    /** Its composition of the group differs, and neither of the two replaces the other. */
+    boolean hasOtherGroup;
     /** In the local network: of this device now, of another one when it was last seen. */
     @nullable String address;
     /** It has not confirmed the new signing key of the phone. */

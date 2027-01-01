@@ -75,6 +75,7 @@ private fun DeviceView.toParcel() = DeviceParcel().also {
     it.isConnected = contact?.isConnected == true
     it.lastContactUtcMs = contact?.lastUtcMs ?: ABSENT.toLong()
     it.plans = contact?.plans?.name
+    it.hasOtherGroup = contact?.hasOtherGroup == true
     it.address = address
     it.awaitsKey = awaitsKey
 }

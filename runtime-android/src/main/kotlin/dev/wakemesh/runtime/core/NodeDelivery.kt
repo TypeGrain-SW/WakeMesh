@@ -186,6 +186,9 @@ internal class NodeDelivery(
     /** Only in memory: after a restart the first connection tells more than an old time. */
     private val lastContacts = HashMap<DeviceId, Long>()
 
+    /** See [PeerContact.hasOtherGroup]. Every connection compares the compositions again. */
+    private val conflicts = HashSet<DeviceId>()
+
     private var lastTold: Boolean? = null
     private var statusSeq = 0L
 
@@ -248,12 +251,13 @@ internal class NodeDelivery(
                 messenger.plans.isConfirmed(peer) -> PlanDelivery.CONFIRMED
                 else -> PlanDelivery.UNKNOWN
             }
-            peer.value to PeerContact(isConnected(peer), lastContacts[peer], plans)
+            peer.value to PeerContact(isConnected(peer), lastContacts[peer], plans, hasOtherGroup = peer in conflicts)
         }
     }
 
     /** Tells the connected members at once and sends again what waited for the new composition. */
     suspend fun onGroupChanged() {
+        conflicts.clear()
         messenger.sweep()
         readiness.retain(state.household.members - state.self)
         (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
@@ -323,7 +327,9 @@ internal class NodeDelivery(
                 return messenger.answer(peer, id, AckResult.REJECTED, result.error.ackReason ?: AckReason.FORBIDDEN)
             }
         }
-        when (received.orderAfter(current)) {
+        val order = received.orderAfter(current)
+        if (order != MembershipOrder.CONFLICT) conflicts -= peer
+        when (order) {
             MembershipOrder.NEWER -> {
                 if (received.document.membersList.none { it.deviceId == state.self.value }) return leave(peer, id)
                 // Another device has the place of this one.
@@ -339,6 +345,8 @@ internal class NodeDelivery(
             MembershipOrder.CONFLICT -> {
                 refused("two compositions with one epoch")
                 messenger.answer(peer, id, AckResult.REJECTED, AckReason.INVALID_STATE)
+                // Only once, so that the peer can see it too and the two do not answer each other for ever.
+                if (conflicts.add(peer)) sendGroup(peer)
             }
         }
     }

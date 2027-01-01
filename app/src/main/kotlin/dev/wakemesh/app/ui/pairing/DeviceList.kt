@@ -116,6 +116,9 @@ private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onForget: (
             }
             if (device.isLeaving) Text(stringResource(R.string.linked_leaving), color = MaterialTheme.colorScheme.error)
             if (device.awaitsKey) Text(stringResource(R.string.linked_awaits_key), color = MaterialTheme.colorScheme.error)
+            if (device.contact?.hasOtherGroup == true) {
+                Text(stringResource(R.string.linked_other_group), color = MaterialTheme.colorScheme.error)
+            }
             if (device.contact != null) {
                 Text(stringResource(if (device.contact.isConnected) R.string.linked_connected else R.string.linked_not_connected))
             }

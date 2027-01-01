@@ -136,6 +136,7 @@
     <string name="linked_address_text">נדרש רק כשהמכשירים באותה רשת לא מוצאים זה את זה. פתחו במכשיר ההוא את ״מכשירים מקושרים״: הכתובת שלו מופיעה שם תחת ״המכשיר הזה״. הזינו אותה כאן</string>
     <string name="linked_connect">התחברות</string>
     <string name="linked_awaits_key">עדיין לא אישרה את המפתח החדש של הטלפון הזה. עד אז היא סומכת על פקודות שנחתמו במפתח הישן</string>
+    <string name="linked_other_group">רשימות המכשירים המקושרים כאן ושם שונות, ולכן ייתכן שההרשאות אינן מעודכנות. בטלפון, הסירו את התחנה וקשרו אותה מחדש</string>
     <string name="linked_forget">לשכוח</string>
     <string name="linked_forget_description">לשכוח: %1$s</string>
     <string name="linked_forget_question">לשכוח את %1$s?</string>

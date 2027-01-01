@@ -421,6 +421,7 @@ class NodeCore(
         parts.log("Removed from the group")
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
+        publishPeers(runtime)
     }
 
     private suspend fun putInForce(
@@ -439,6 +440,7 @@ class NodeCore(
         runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership), keyChanges, wasRemoved = false)
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
+        publishPeers(runtime)
     }
 
     /** Only the owner says farewell. A device that is a member again needs none. */

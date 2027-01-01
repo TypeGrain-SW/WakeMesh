@@ -541,6 +541,90 @@ class DeliveryTest {
     }
 
     @Test
+    fun `two compositions with one epoch are shown until the station is removed and paired again`() = onPair {
+        it.start()
+        it.connect()
+        assertEquals(listOf(false, false), conflicts(it))
+
+        it.disconnect()
+        val known = checkNotNull(it.phone.memory.saved().group?.verified())
+        val station = it.station.identityOf()
+        val epoch = known.document.epoch + 1
+        it.phone.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.BEDROOM)), known.nextTrust)
+        it.station.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.OFFICE)), known.nextTrust)
+        it.connect()
+        assertEquals(listOf(true, true), conflicts(it))
+
+        it.removeStation()
+        assertTrue(it.station.isAlone())
+        val alone = checkNotNull(it.phone.memory.saved().group?.verified())
+        val again = it.owner().add(alone, station.asMember(DeviceRole.BEDROOM), mayReplace = false)
+        it.phone.core.changeGroup(again, alone.nextTrust)
+        it.station.core.changeGroup(again, alone.nextTrust)
+        it.disconnect()
+        it.connect()
+        assertEquals(listOf(false, false), conflicts(it))
+    }
+
+    private suspend fun TestScope.conflicts(pair: DevicePair) = listOf(pair.phone, pair.station).map { device ->
+        PrivateUi(device).run {
+            runCurrent()
+            views.last().devices.any { it.contact?.hasOtherGroup == true }
+        }
+    }
+
+    @Test
+    fun `a newer composition here ends the warning at once, also without a connection`() = onPair {
+        it.start()
+        it.connect()
+        it.disconnect()
+        val known = checkNotNull(it.phone.memory.saved().group?.verified())
+        val station = it.station.identityOf()
+        val epoch = known.document.epoch + 1
+        it.phone.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.BEDROOM)), known.nextTrust)
+        it.station.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.OFFICE)), known.nextTrust)
+        it.connect()
+        it.disconnect()
+        val ui = PrivateUi(it.phone)
+        runCurrent()
+        fun isShown() = ui.views.last().devices.any { device -> device.contact?.hasOtherGroup == true }
+        assertTrue(isShown())
+        it.phone.core.changeGroup(it.owner().found(PAIR_GROUP, epoch + 1, station.asMember(DeviceRole.BEDROOM)), known.nextTrust)
+        runCurrent()
+        assertFalse(isShown())
+    }
+
+    @Test
+    fun `both sides learn a difference that only one of them has received`() = onPair {
+        it.start()
+        it.connect()
+        val known = checkNotNull(it.phone.memory.saved().group?.verified())
+        val station = it.station.identityOf()
+        val epoch = known.document.epoch + 1
+        // The phone cannot save what the station passes on.
+        it.phone.diskFull = true
+        it.station.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.OFFICE)), known.nextTrust)
+        runCurrent()
+        it.phone.diskFull = false
+        it.phone.core.changeGroup(it.owner().found(PAIR_GROUP, epoch, station.asMember(DeviceRole.BEDROOM)), known.nextTrust)
+        runCurrent()
+        assertEquals(listOf(true, true), conflicts(it))
+    }
+
+    @Test
+    fun `the same composition from the other device ends the warning`() = onPair {
+        it.start()
+        it.connect()
+        val epoch = checkNotNull(it.phone.memory.saved().group?.verified()).document.epoch
+        it.sendToStation(it.owner().found(PAIR_GROUP, epoch, it.station.identityOf().asMember(DeviceRole.OFFICE)))
+        runCurrent()
+        assertEquals(listOf(false, true), conflicts(it))
+        it.disconnect()
+        it.connect()
+        assertEquals(listOf(false, false), conflicts(it))
+    }
+
+    @Test
     fun `only the owner removes, and only a station of its group`() = onPair {
         it.start()
         assertThrows<IllegalArgumentException> { it.station.core.removeMember(it.phone.state.self.value) }

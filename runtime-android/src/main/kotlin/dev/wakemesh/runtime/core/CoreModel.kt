@@ -102,6 +102,8 @@ data class PeerContact(
     /** Null when nothing was heard since the start of the process. */
     val lastUtcMs: Long?,
     val plans: PlanDelivery,
+    /** It has another composition of the group with the same epoch, so neither of the two replaces the other. */
+    val hasOtherGroup: Boolean = false,
 )
 
 /** Input for private views. It never leaves the core process as a whole. */
