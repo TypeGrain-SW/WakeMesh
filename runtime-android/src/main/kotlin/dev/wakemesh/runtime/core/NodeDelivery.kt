@@ -328,7 +328,7 @@ internal class NodeDelivery(
             }
         }
         val order = received.orderAfter(current)
-        if (order == MembershipOrder.CONFLICT) conflicts += peer else conflicts -= peer
+        if (order != MembershipOrder.CONFLICT) conflicts -= peer
         when (order) {
             MembershipOrder.NEWER -> {
                 if (received.document.membersList.none { it.deviceId == state.self.value }) return leave(peer, id)
@@ -345,6 +345,8 @@ internal class NodeDelivery(
             MembershipOrder.CONFLICT -> {
                 refused("two compositions with one epoch")
                 messenger.answer(peer, id, AckResult.REJECTED, AckReason.INVALID_STATE)
+                // Only once, so that the peer can see it too and the two do not answer each other for ever.
+                if (conflicts.add(peer)) sendGroup(peer)
             }
         }
     }

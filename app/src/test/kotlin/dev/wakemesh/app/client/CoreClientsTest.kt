@@ -472,6 +472,15 @@ class CoreClientsTest {
         )
         assertEquals("1A2B-3C4D", devices.first().code)
         assertTrue(checkNotNull(session.schedule.value).mayNotRing)
+
+        listOf(true, false).forEach { differs ->
+            val changed = schedule().apply {
+                this.devices.first().plans = PlanDelivery.UNKNOWN.name
+                this.devices.first().hasOtherGroup = differs
+            }
+            core.privateCallback.onSchedule("s1", changed)
+            assertEquals(differs, session.schedule.value?.devices?.first()?.contact?.hasOtherGroup)
+        }
     }
 
     @Test
