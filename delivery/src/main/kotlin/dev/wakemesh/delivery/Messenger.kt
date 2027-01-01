@@ -89,7 +89,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
      * or after a change of the composition, when the node has dropped the frames that the relay did not have yet. Not
      * for every new connection to the relay.
      */
-    suspend fun onMailboxes() = mailboxPeers().forEach { peer ->
+    suspend fun onMailboxes() = mailboxPeers().forEach { onMailbox(it) }
+
+    /** See [onMailboxes], for one [peer] without a connection. */
+    suspend fun onMailbox(peer: DeviceId) {
         postAll(peer)
         sync.request(peer, "mailbox")
     }

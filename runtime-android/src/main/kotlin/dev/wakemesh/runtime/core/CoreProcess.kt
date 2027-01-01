@@ -18,6 +18,10 @@ import dev.wakemesh.runtime.audio.AlarmAudioFactory
 import dev.wakemesh.runtime.audio.DefaultRingNotification
 import dev.wakemesh.runtime.audio.PlaybackOutput
 import dev.wakemesh.runtime.audio.RingNotificationFactory
+import dev.wakemesh.runtime.cloud.CloudEvents
+import dev.wakemesh.runtime.cloud.CloudServer
+import dev.wakemesh.runtime.cloud.CloudTransport
+import dev.wakemesh.runtime.cloud.internetWay
 import dev.wakemesh.runtime.core.ipc.CoreBinder
 import dev.wakemesh.runtime.diary.FileDiary
 import dev.wakemesh.runtime.lan.AndroidLanSystem
@@ -34,6 +38,7 @@ import dev.wakemesh.runtime.security.NodeKeyStore
 import dev.wakemesh.runtime.security.SecureTokenSource
 import dev.wakemesh.runtime.storage.DatabaseFactory
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.RoomCloudStore
 import dev.wakemesh.runtime.storage.RoomNotReadyStore
 import dev.wakemesh.runtime.storage.RoomOutbox
 import dev.wakemesh.runtime.storage.RoomStateStore
@@ -55,7 +60,13 @@ class CoreScreens(
 )
 
 /** Object graph of the `:core` process. Create it once, only there. */
-class CoreProcess(private val context: Context, private val screens: CoreScreens, output: PlaybackOutput) {
+class CoreProcess(
+    private val context: Context,
+    private val screens: CoreScreens,
+    output: PlaybackOutput,
+    /** Null in a build that knows no relay. */
+    server: CloudServer? = null,
+) {
     val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
             // Messages may contain private values, so only the type is logged.
@@ -92,6 +103,23 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
         log = { Log.w(TAG, it) },
     )
 
+    /** Opened by the core, which decides when. The cloud uses it only while the core has a group. */
+    private val database by lazy { DatabaseFactory.open(context) }
+
+    private val cloud = CloudTransport(
+        server = server,
+        network = context.internetWay(),
+        store = { RoomCloudStore(database) },
+        keys = { keyStore.require() },
+        events = object : CloudEvents {
+            override suspend fun onFrame(frame: ByteArray) = core.onMail(frame)
+
+            override suspend fun onLoss() = core.onMailboxLoss()
+        },
+        now = platform::now,
+        log = { Log.w(TAG, it) },
+    )
+
     val hub: ClientHub = ClientHub(
         ownUid = Process.myUid(),
         clock = SystemClock::elapsedRealtime,
@@ -101,7 +129,6 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             isUnlocked = platform::isUnlocked,
             directBoot = DirectBootStorage.open(context),
             openMain = {
-                val database = DatabaseFactory.open(context)
                 MainStorage(RoomStateStore(database), RoomOutbox(database), RoomNotReadyStore(database))
             },
             scheduler = AlarmClockScheduler(SystemAlarmClock(context, screens.home)),
@@ -115,6 +142,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
             nodeKeys = { keyStore.require() },
             signKeys = { keyStore },
             transport = lan,
+            mailboxes = cloud,
             linkKeeper = SystemLinkKeeper(context),
             diary = FileDiary.open(context, scope, TAG),
             log = { Log.w(TAG, it) },
@@ -135,6 +163,7 @@ class CoreProcess(private val context: Context, private val screens: CoreScreens
         keepRingNotificationCurrent()
         core.start()
         scope.launch(Dispatchers.IO) { lan.run(core.group) }
+        scope.launch { cloud.run(core.group) }
     }
 
     internal suspend fun onNotificationAction(token: String, action: PublicAction) {

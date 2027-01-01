@@ -55,6 +55,7 @@ import dev.wakemesh.runtime.storage.StoredState
 import dev.wakemesh.runtime.storage.toHousehold
 import java.security.GeneralSecurityException
 import java.security.ProviderException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -185,7 +186,8 @@ class NodeCore(
     /** The locked storage knows nothing about the peers, so it changes nothing. A damaged one cannot use a connection. */
     private fun keepLink(runtime: NodeRuntime) {
         if (runtime.mode == StorageMode.LOCKED) return
-        parts.linkKeeper.keep(runtime.mode == StorageMode.FULL && runtime.stored.state.household.members.size > 1)
+        val hasPeers = runtime.mode == StorageMode.FULL && runtime.stored.state.household.members.size > 1
+        parts.linkKeeper.keep(hasPeers, hasCloud = hasPeers && parts.mailboxes.isAvailable && runtime.cloudRoute().isNotEmpty())
     }
 
     /** The transport has a new connection to [peer]. What was sent before may be lost. */
@@ -195,6 +197,33 @@ class NodeCore(
 
     /** [frame] came over the connection to [peer]. Without an answer the peer sends it again. */
     suspend fun onFrame(peer: DeviceId, frame: ByteArray) = withPeers("frame") { onFrame(peer, frame) }
+
+    /**
+     * [frame] came out of the mailbox of this node.
+     *
+     * @return false when it was not saved and has to come again
+     */
+    suspend fun onMail(frame: ByteArray): Boolean = try {
+        serial {
+            val runtime = runtime(WakeSource.SYSTEM)
+            try {
+                runtime.delivery?.onMail(frame) != null
+            } finally {
+                publishPeers(runtime)
+            }
+        }
+    } catch (e: StorageException) {
+        parts.log("Storage failure on mail: ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
+        false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: RuntimeException) {
+        // The same frame would fail again, and nothing behind it would ever arrive.
+        parts.log("Cannot handle mail: ${e.javaClass.simpleName}")
+        true
+    }
+
+    suspend fun onMailboxLoss() = withPeers("mailbox") { onMailboxLoss() }
 
     private suspend fun withPeers(what: String, step: suspend NodeDelivery.() -> Unit) = guarded(what) {
         serial {
@@ -365,10 +394,30 @@ class NodeCore(
         // The place of the old key is needed for the next one.
         require(runtime.stored.keyChanges.isEmpty()) { "a station has not confirmed the last key" }
         val keys = signingKeys(runtime, current)
+        require(isKnownToRelay(current, keys)) { "the relay has not confirmed the last key" }
         val added = parts.signKeys().addSignKey(keys.signKey)
         val next = ownerWith(keys, runtime).replaceSignKey(current, added.signKey)
         putInForce(runtime, next, current.nextTrust, keyChangesTo(next, current, runtime.stored))
         forgetSpareSignKey(runtime)
+    }
+
+    /**
+     * Lets the devices of this phone meet at the relay too, or ends that. Everybody learns it with the next composition.
+     * The caller has already asked the owner.
+     *
+     * @throws StorageException when nothing was saved
+     * @throws IllegalArgumentException when this node is not the owner, this build knows no relay or nothing would change
+     * @throws GeneralSecurityException when the key store does not sign
+     */
+    internal suspend fun useCloud(isOn: Boolean): Unit = serial { useCloud(runtime(WakeSource.SYSTEM), isOn) }
+
+    private suspend fun useCloud(runtime: NodeRuntime, isOn: Boolean) {
+        require(parts.mailboxes.isAvailable || !isOn) { "no relay" }
+        val current = ownGroup(runtime)
+        require(current.document.cloudRoute.isNotEmpty() != isOn) { "no change" }
+        // A new route every time: the relay may have forgotten the last one, and the former members know it.
+        val next = ownerWith(signingKeys(runtime, current), runtime).useCloud(current, if (isOn) parts.newId() else null)
+        putInForce(runtime, next, current.nextTrust)
     }
 
     private suspend fun forgetFarewell(runtime: NodeRuntime, deviceId: String) {
@@ -379,6 +428,14 @@ class NodeCore(
         forgetSpareSignKey(runtime)
         publish(runtime)
     }
+
+    /** The relay believes a new key of the owner only when the key that it knows has signed it. */
+    private fun isKnownToRelay(composition: VerifiedMembership, keys: NodeKeys): Boolean {
+        val route = composition.document.cloudRoute
+        return route.isEmpty() || parts.mailboxes.knowsSignKey(route, keys.signKey)
+    }
+
+    private fun NodeRuntime.cloudRoute(): String = stored.group?.verified()?.document?.cloudRoute.orEmpty()
 
     private fun ownGroup(runtime: NodeRuntime): VerifiedMembership {
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
@@ -412,7 +469,7 @@ class NodeCore(
         try {
             val composition = stored.group.verified() ?: return
             val keys = signingKeys(runtime, composition)
-            if (keys.hasSpareSignKey) parts.signKeys().keepSignKey(keys.signKey)
+            if (keys.hasSpareSignKey && isKnownToRelay(composition, keys)) parts.signKeys().keepSignKey(keys.signKey)
         } catch (e: StorageException) {
             spareKeyStays(e)
         } catch (e: GeneralSecurityException) {
@@ -534,6 +591,7 @@ class NodeCore(
             val state = next.stored.state
             parts.diary.add(parts.now()) { listOf(DiaryEvents.silent(state, it)) }
         }
+        next.delivery?.openMailboxes()
         return next
     }
 

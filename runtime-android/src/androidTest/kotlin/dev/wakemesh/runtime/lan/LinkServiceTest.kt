@@ -46,10 +46,10 @@ class LinkServiceTest {
 
     @Test
     fun theServiceRunsInTheForegroundWhileThereArePeers() {
-        keeper.keep(true)
+        keeper.keep(true, hasCloud = false)
         assertTrue(await(::isShown))
         // This process does not see that the service runs, so this is a second start. It changes nothing.
-        keeper.keep(true)
+        keeper.keep(true, hasCloud = false)
         Thread.sleep(500)
         assertTrue(isShown())
         stop()

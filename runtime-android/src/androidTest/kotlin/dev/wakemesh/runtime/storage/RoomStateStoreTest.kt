@@ -5,6 +5,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.protobuf.ByteString
+import dev.wakemesh.channel.cloud.CloudPosition
 import dev.wakemesh.delivery.MessageKey
 import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.engine.WakeEngine
@@ -346,6 +347,33 @@ class RoomStateStoreTest {
         assertEquals(false, loaded.stored.wasRemoved)
         assertEquals(true, removed.stored.wasRemoved)
         assertEquals(setOf("B"), notReady)
+    }
+
+    @Test
+    fun planOfVersion7SurvivesTheMigration() = runBlocking {
+        val rows = RowChanges.between(null, StoredState(planned(), 3))
+        migrations.createDatabase(NAME, 7).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?, 0)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val loaded = RoomStateStore(migrated).load() as LoadResult.Loaded
+        val cloud = RoomCloudStore(migrated)
+        val before = cloud.load()
+        val first = CloudRecord("one")
+        cloud.save(first)
+        val afterFirst = cloud.load()
+        val second = CloudRecord("two", CloudPosition(7, 2), 5, ByteString.copyFromUtf8("key"))
+        cloud.save(second)
+        val afterSecond = cloud.load()
+        migrated.close()
+        assertEquals(planned().alarms, loaded.stored.state.alarms)
+        assertEquals(null, before)
+        assertEquals(first, afterFirst)
+        assertEquals(second, afterSecond)
     }
 
     @Test

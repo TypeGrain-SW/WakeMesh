@@ -6,6 +6,7 @@ import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.OpenResult
 import dev.wakemesh.channel.SealResult
+import dev.wakemesh.channel.SecureFrame
 import dev.wakemesh.delivery.DeliveryNode
 import dev.wakemesh.delivery.DeliveryPolicy
 import dev.wakemesh.delivery.MessageKey
@@ -61,6 +62,31 @@ interface PeerTransport {
         override fun isConnected(peer: DeviceId) = false
 
         override fun send(peer: DeviceId, frame: ByteArray) = Unit
+    }
+}
+
+/** Mailboxes of the other members at the relay (ADR-009). No call may wait or throw. */
+interface Mailboxes {
+    /** False when this build knows no relay. */
+    val isAvailable: Boolean
+
+    /** Holds [frame] until the relay has it or the deadline passes. Keeps the order for every [peer]. */
+    fun post(peer: DeviceId, frame: ByteArray, expiresUtcMs: Long)
+
+    /** Forgets what the relay does not have yet: it was made for an earlier composition. */
+    fun clear()
+
+    /** Whether the relay knows [key] as the one of the owner. Until then the previous one is needed. */
+    fun knowsSignKey(route: String, key: ByteString): Boolean
+
+    object None : Mailboxes {
+        override val isAvailable get() = false
+
+        override fun post(peer: DeviceId, frame: ByteArray, expiresUtcMs: Long) = Unit
+
+        override fun clear() = Unit
+
+        override fun knowsSignKey(route: String, key: ByteString) = true
     }
 }
 
@@ -207,11 +233,35 @@ internal class NodeDelivery(
         sendReadiness(peer)
     }
 
+    /** The process has started, or the relay can be used from now on. Peers with a connection need no mailbox. */
+    suspend fun openMailboxes() =
+        (state.household.members - state.self).filter { !isConnected(it) && hasMailbox(it) }.sortedBy { it.value }.forEach { openMailbox(it) }
+
+    /** As [onLinkUp], but the peer may not be there for hours. */
+    private suspend fun openMailbox(peer: DeviceId) {
+        keyChangeFor(peer)?.let { return sendKeyChange(peer, it) }
+        sendGroup(peer)
+        messenger.onMailbox(peer)
+        sendReadiness(peer)
+    }
+
+    suspend fun onMailboxLoss() = messenger.onMailboxLoss()
+
+    /**
+     * From the mailbox of this node. The relay has proven nothing: only the signature in the frame tells who has sent it.
+     *
+     * @throws StorageException when it was not saved and has to come again
+     */
+    suspend fun onMail(frame: ByteArray) {
+        val sender = SecureFrame.senderOf(frame) ?: return refused("not a frame")
+        handle(DeviceId(sender), frame, isMail = true)
+    }
+
     /** Called after everything that may change it. */
     suspend fun tellReadiness() {
         if (host.isReady == lastTold) return
         lastTold = host.isReady
-        (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { sendReadiness(it) }
+        (state.household.members - state.self).filter { isConnected(it) || hasMailbox(it) }.sortedBy { it.value }.forEach { sendReadiness(it) }
     }
 
     private suspend fun sendReadiness(peer: DeviceId) {
@@ -231,7 +281,7 @@ internal class NodeDelivery(
     override fun onStatusExpired(peer: DeviceId) = readiness.onExpired(peer)
 
     override suspend fun repeatStatus(peer: DeviceId) {
-        if (isConnected(peer) && peer in state.household.members) sendReadiness(peer)
+        if (peer in state.household.members && (isConnected(peer) || hasMailbox(peer))) sendReadiness(peer)
     }
 
     fun unclear(): Set<String> = readiness.unclear(state.household.members - state.self)
@@ -268,9 +318,11 @@ internal class NodeDelivery(
     /** Tells the connected members at once and sends again what waited for the new composition. */
     suspend fun onGroupChanged() {
         conflicts.clear()
+        parts.mailboxes.clear()
         messenger.sweep()
         readiness.retain(state.household.members - state.self)
         (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { onLinkUp(it) }
+        openMailboxes()
         remindLagging()
     }
 
@@ -288,6 +340,10 @@ internal class NodeDelivery(
      */
     suspend fun onFrame(peer: DeviceId, frame: ByteArray) {
         lastContacts[peer] = utcMs
+        handle(peer, frame, isMail = false)
+    }
+
+    private suspend fun handle(peer: DeviceId, frame: ByteArray, isMail: Boolean) {
         val change = keyChangeFor(peer)
         if (change != null && !catchUp(peer, change, frame)) return
         if (peer.value in host.farewells) return onFarewellAnswer(peer, frame)
@@ -296,6 +352,8 @@ internal class NodeDelivery(
             is OpenResult.Accepted -> {
                 val envelope = result.message.envelope
                 val payload = result.message.payload
+                // It may have waited there for a day.
+                if (isMail) lastContacts[peer] = maxOf(lastContacts[peer] ?: 0, minOf(envelope.sentUtcMs, utcMs))
                 when {
                     envelope.senderId != peer.value -> refused("foreign frame")
                     payload is Payload.Membership -> onGroup(peer, MessageId(envelope.messageId), payload.message, protection.composition)
@@ -370,7 +428,12 @@ internal class NodeDelivery(
         val message = QueuedMessage(
             MessageKey(newId(), peer), Payload.Membership(composition.message), utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "group",
         )
-        encode(message, composition.document.epoch)?.let { parts.transport.send(peer, it) }
+        encode(message, composition.document.epoch)?.let { pass(message, it) }
+    }
+
+    private fun pass(message: QueuedMessage, bytes: ByteArray) {
+        val peer = message.key.recipient
+        if (!isConnected(peer) && hasMailbox(peer)) post(message, bytes) else parts.transport.send(peer, bytes)
     }
 
     /** The answer is made before the keys of the group are gone, and sent when the disk knows about the removal. */
@@ -404,7 +467,7 @@ internal class NodeDelivery(
         val message = QueuedMessage(
             MessageKey(newId(), peer), Payload.Membership(next.message), utcMs, utcMs + DeliveryPolicy.SCHEDULE_TTL_MS, corr = "key",
         )
-        seal(message, last.composition.document.epoch, last)?.let { parts.transport.send(peer, it) }
+        seal(message, last.composition.document.epoch, last)?.let { pass(message, it) }
     }
 
     /**
@@ -427,7 +490,7 @@ internal class NodeDelivery(
         caughtUp[peer.value] = change
         saveCaughtUp(peer, change)
         // What was said since the change did not go out.
-        if (isConnected(peer)) onLinkUp(peer)
+        if (isConnected(peer)) onLinkUp(peer) else if (hasMailbox(peer)) openMailbox(peer)
         return true
     }
 
@@ -528,6 +591,14 @@ internal class NodeDelivery(
     override suspend fun apply(inputs: List<Input>, cause: String, corr: String): List<Reply> = host.apply(inputs)
 
     override fun isConnected(peer: DeviceId): Boolean = parts.transport.isConnected(peer)
+
+    override fun hasMailbox(peer: DeviceId): Boolean {
+        if (!parts.mailboxes.isAvailable) return false
+        val document = protection()?.composition?.document ?: return false
+        return document.cloudRoute.isNotEmpty() && document.membersList.any { it.deviceId == peer.value }
+    }
+
+    override fun post(message: QueuedMessage, bytes: ByteArray) = parts.mailboxes.post(message.key.recipient, bytes, message.expiresUtcMs)
 
     override fun encode(message: QueuedMessage, epoch: Long): ByteArray? {
         // It could not check the signature. When it can, it gets everything.

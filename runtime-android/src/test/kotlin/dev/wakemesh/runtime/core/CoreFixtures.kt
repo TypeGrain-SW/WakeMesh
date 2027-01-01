@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import com.google.protobuf.ByteString
 import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.delivery.MessageKey
@@ -133,6 +134,7 @@ class CoreDevice(
     val outbox = MemoryOutbox()
     val notReady = MemoryNotReady()
     var transport: PeerTransport = PeerTransport.None
+    var mailboxes: Mailboxes = Mailboxes.None
     val signKeys by lazy { TestSignKeys(testKeys(newKeyStore().identity)) }
     val keys get() = signKeys.keys
     val logs = mutableListOf<String>()
@@ -214,6 +216,15 @@ class CoreDevice(
 
                     override fun connectTo(peer: DeviceId, address: String) = transport.connectTo(peer, address)
                 },
+                mailboxes = object : Mailboxes {
+                    override val isAvailable get() = mailboxes.isAvailable
+
+                    override fun post(peer: DeviceId, frame: ByteArray, expiresUtcMs: Long) = mailboxes.post(peer, frame, expiresUtcMs)
+
+                    override fun clear() = mailboxes.clear()
+
+                    override fun knowsSignKey(route: String, key: ByteString) = mailboxes.knowsSignKey(route, key)
+                },
                 log = { logs += it },
                 diary = object : Diary {
                     override fun add(at: TimeSample, describe: () -> List<String>) {
@@ -222,7 +233,7 @@ class CoreDevice(
 
                     override fun read() = if (isDiaryBroken) throw IOException("disk") else diary.joinToString("\n").toByteArray()
                 },
-                linkKeeper = { kept += it to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },
+                linkKeeper = { hasPeers, _ -> kept += hasPeers to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },
                 storageNotice = { storageNotices += it },
             ),
             createPairing = { PairingManager(LoopbackHost(it, clock = { test.testScheduler.currentTime }), process, UnconfinedTestDispatcher(test.testScheduler)) },
