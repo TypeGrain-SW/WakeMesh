@@ -119,6 +119,7 @@ class PeerLinksTest {
         assertEquals(LOOPBACK, phone.links.addressOf(STATION))
         val closedPort = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
         phone.links.connectIfMoved(STATION, InetSocketAddress(LOOPBACK, closedPort))
+        phone.links.connectToHost(STATION, InetSocketAddress(LOOPBACK, closedPort))
 
         val everybody = station.members
         station.members = everybody - PHONE

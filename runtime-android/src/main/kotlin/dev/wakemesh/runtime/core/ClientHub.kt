@@ -164,15 +164,11 @@ class ClientHub(
             return core.removeMember(caller, sessionId, deviceId)
         }
 
-        /**
-         * The person has read the address of a device on its screen. Needs the same confirmation as a pairing.
-         *
-         * @return false when it is refused or not an address of a device of the group
-         */
-        suspend fun connectDevice(uid: Int, sessionId: String, deviceId: String, address: String): Boolean {
+        /** The person has read the address of a device on its screen. Needs the same confirmation as a pairing. */
+        suspend fun connectDevice(uid: Int, sessionId: String, deviceId: String, address: String): ConnectResult {
             verify(caller, uid)
-            return core.permits(caller, sessionId, Operation.MANAGE_MEMBERS) &&
-                parts.transport.connectTo(DeviceId(deviceId), address)
+            if (!core.permits(caller, sessionId, Operation.MANAGE_MEMBERS)) return ConnectResult.REFUSED
+            return parts.transport.connectTo(DeviceId(deviceId), address)
         }
 
         fun close() {

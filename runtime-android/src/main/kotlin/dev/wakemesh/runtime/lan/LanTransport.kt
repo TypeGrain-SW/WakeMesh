@@ -4,11 +4,12 @@ import com.google.protobuf.ByteString
 import dev.wakemesh.channel.link.LinkTiming
 import dev.wakemesh.channel.link.PeerLinkEvents
 import dev.wakemesh.channel.link.PeerLinks
-import dev.wakemesh.channel.pairing.isAddress
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.protocol.VerifiedMembership
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.NodeGroup
 import dev.wakemesh.runtime.core.PeerTransport
+import dev.wakemesh.runtime.pairing.deviceAddress
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.Closeable
@@ -16,7 +17,6 @@ import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.UnknownHostException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlin.random.Random
@@ -60,8 +60,10 @@ class LanTransport(
 
     override fun addressOf(device: DeviceId): String? = session?.addressOf(device.value)?.hostAddress
 
-    override fun connectTo(peer: DeviceId, address: String): Boolean =
-        isAddress(address) && session?.connectTo(peer.value, address) == true
+    override fun connectTo(peer: DeviceId, address: String): ConnectResult {
+        val target = deviceAddress(address) ?: return ConnectResult.FAILED
+        return session?.connectTo(peer.value, target) ?: ConnectResult.FAILED
+    }
 
     /** Works until it is cancelled. Blocks its thread for the key store and the sockets. */
     suspend fun run(groups: Flow<NodeGroup?>) {
@@ -219,16 +221,14 @@ class LanTransport(
             if (device == selfId) network?.address else addresses.find(lanName(groupId, device))
 
         /** Without a network the address waits in [addresses] for the next one. */
-        fun connectTo(peer: String, text: String): Boolean {
-            if (peer == selfId || peer !in members) return false
-            val address = try {
-                InetAddress.getByName(text)
-            } catch (_: UnknownHostException) {
-                return false
-            }
+        fun connectTo(peer: String, address: InetAddress): ConnectResult {
+            if (peer == selfId || peer !in members) return ConnectResult.FAILED
+            // It has called in the meantime, and its own address is the right one.
+            if (links.isConnected(peer)) return ConnectResult.STARTED
             addresses.save(lanName(groupId, peer), address)
-            if (network != null) links.connect(peer, InetSocketAddress(address, lanPort(groupId, peer)))
-            return true
+            if (network == null) return ConnectResult.NO_NETWORK
+            links.connectToHost(peer, InetSocketAddress(address, lanPort(groupId, peer)))
+            return ConnectResult.STARTED
         }
 
         /** The peer has found this node, perhaps from a new address. */

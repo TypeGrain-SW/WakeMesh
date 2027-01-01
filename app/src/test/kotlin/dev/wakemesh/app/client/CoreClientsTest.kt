@@ -17,6 +17,7 @@ import dev.wakemesh.domain.publicapi.PublicActionResult
 import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
+import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ReadinessIssue
@@ -79,6 +80,7 @@ private class FakeCore : ICore.Default(), CoreSource {
     var saved: AlarmParcel? = null
 
     var acceptsPairing = true
+    var connection: String? = ConnectResult.STARTED.name
     var removal: String? = RemovalResult.REMOVED.name
 
     /** Runs before the answer to a removal. */
@@ -128,7 +130,10 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return removal
             }
 
-            override fun connectDevice(sessionId: String, deviceId: String, address: String) = pair("connect:$deviceId:$address")
+            override fun connectDevice(sessionId: String, deviceId: String, address: String): String? {
+                calls += "connect:$deviceId:$address"
+                return connection
+            }
 
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
@@ -444,14 +449,23 @@ class CoreClientsTest {
     }
 
     @Test
-    fun `an address goes to the core, and a refusal is shown`() {
+    fun `an address goes to the core, and every problem has its own screen`() {
         val session = signIn()
-        session.connectTo("x", "192.0.2.7")
-        eventually { "connect:x:192.0.2.7" in core.calls }
-        assertEquals(PairingUi.Idle, session.pairing.value)
-        core.acceptsPairing = false
-        session.connectTo("x", "192.0.2.7")
-        session.pairing.await { it == PairingUi.Refused }
+        mapOf(
+            ConnectResult.STARTED.name to PairingUi.Idle,
+            ConnectResult.REFUSED.name to PairingUi.Refused,
+            ConnectResult.NO_NETWORK.name to PairingUi.Failed(PairingProblem.NO_NETWORK),
+            ConnectResult.FAILED.name to PairingUi.Failed(PairingProblem.CONNECTION),
+            "NEWER" to PairingUi.Failed(PairingProblem.CONNECTION),
+            null to PairingUi.Failed(PairingProblem.CONNECTION),
+        ).entries.forEachIndexed { index, (answer, expected) ->
+            core.connection = answer
+            session.connectTo("x", "192.0.2.7")
+            eventually { core.calls.count { it == "connect:x:192.0.2.7" } == index + 1 }
+            session.pairing.await { it == expected }
+            session.cancel()
+            session.pairing.await { it == PairingUi.Idle }
+        }
     }
 
     @Test

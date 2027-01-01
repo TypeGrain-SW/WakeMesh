@@ -150,6 +150,11 @@ class PeerLinks(
         if (endpoints[peer]?.address?.address != address.address) connect(peer, address)
     }
 
+    /** As [connect], but at the known port when the host is the same: that port may be newer. */
+    fun connectToHost(peer: String, address: InetSocketAddress): Unit = lock.withLock {
+        connect(peer, endpoints[peer]?.address?.takeIf { it.address == address.address } ?: address)
+    }
+
     /** No more attempts to connect. A connection that exists stays. */
     fun forget(peer: String) = lock.withLock {
         endpoints.remove(peer)?.attempt?.first?.closeQuietly()

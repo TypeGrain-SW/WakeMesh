@@ -204,6 +204,16 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         inQuestion(R.string.linked_connect).assertIsDisplayed().performClick()
         assertEquals(listOf("connect:1234cccc:192.0.2.33"), clicks)
         compose.onAllNodes(isDialog()).assertCountEquals(0)
+
+        // The device connects by itself while the question is open, and is lost again later.
+        val before = devices
+        click(R.string.linked_enter_address)
+        compose.onAllNodes(isDialog()).assertCountEquals(1)
+        devices = before.map { if (it.isSelf) it else it.copy(contact = contact(true)) }
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        devices = before
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        assertEquals(1, clicks.size)
     }
 
     /** The result would be closed before anybody has seen it. */

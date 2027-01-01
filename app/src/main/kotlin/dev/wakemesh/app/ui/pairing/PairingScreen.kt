@@ -67,6 +67,9 @@ class PairingForm {
     var role by mutableStateOf(StationRole.BEDROOM)
     var canControlRing by mutableStateOf(true)
 
+    /** Typed for a linked device that was not found by itself. */
+    var linkedAddress by mutableStateOf("")
+
     /** The camera is on. */
     var isScanning by mutableStateOf(false)
     var isCameraRefused by mutableStateOf(false)
@@ -138,7 +141,7 @@ fun PairingScreen(
                         Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
                     } else {
                         if (mayNotRing && devices.isNotEmpty()) Warning(R.string.linked_may_not_ring)
-                        DeviceList(devices, actions)
+                        DeviceList(devices, form, actions)
                         Start(form, actions)
                     }
                     PairingUi.Preparing -> {

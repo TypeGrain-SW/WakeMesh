@@ -1120,16 +1120,19 @@ class DeliveryTest {
         it.phone.transport = object : PeerTransport by inner {
             override fun addressOf(device: DeviceId) = addresses[device]
 
-            override fun connectTo(peer: DeviceId, address: String) = taken.add(peer to address)
+            override fun connectTo(peer: DeviceId, address: String): ConnectResult {
+                taken += peer to address
+                return ConnectResult.NO_NETWORK
+            }
         }
-        assertFalse(PrivateUi(it.phone).run { client.connectDevice(OWN_UID, sessionId, station.value, "192.0.2.3") })
+        assertEquals(ConnectResult.REFUSED, PrivateUi(it.phone).run { client.connectDevice(OWN_UID, sessionId, station.value, "192.0.2.3") })
         val ui = it.managing(it.phone)
         assertEquals(addresses.mapKeys { (id, _) -> id.value }, ui.views.last().devices.associate { view -> view.deviceId to view.address })
         assertThrows<ForeignCallerException> { ui.client.connectDevice(OWN_UID + 1, ui.sessionId, station.value, "192.0.2.3") }
-        assertFalse(ui.client.connectDevice(OWN_UID, "another session", station.value, "192.0.2.3"))
+        assertEquals(ConnectResult.REFUSED, ui.client.connectDevice(OWN_UID, "another session", station.value, "192.0.2.3"))
         assertTrue(taken.isEmpty())
 
-        assertTrue(ui.client.connectDevice(OWN_UID, ui.sessionId, station.value, "192.0.2.3"))
+        assertEquals(ConnectResult.NO_NETWORK, ui.client.connectDevice(OWN_UID, ui.sessionId, station.value, "192.0.2.3"))
         assertEquals(listOf(station to "192.0.2.3"), taken)
     }
 

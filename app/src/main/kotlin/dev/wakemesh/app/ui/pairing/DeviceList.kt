@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,7 +35,7 @@ import dev.wakemesh.runtime.pairing.isDeviceAddress
 
 /** The group of this device. Only the phone removes, and only its stations. */
 @Composable
-internal fun DeviceList(devices: List<LinkedDevice>, actions: PairingActions) {
+internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions: PairingActions) {
     if (devices.isEmpty()) return
     // A phone whose last station is leaving is not in the list itself.
     val isOwner = devices.none { it.isSelf && !it.isOwner }
@@ -46,7 +47,10 @@ internal fun DeviceList(devices: List<LinkedDevice>, actions: PairingActions) {
             DeviceRow(
                 device,
                 onRemove = { asked = device.deviceId }.takeIf { isOwner && !device.isOwner && !device.isLeaving },
-                onAddress = { searched = device.deviceId }.takeIf { !device.isSelf && device.contact?.isConnected != true },
+                onAddress = {
+                    form.linkedAddress = device.address.orEmpty()
+                    searched = device.deviceId
+                }.takeIf { device.mayBeSearched },
             )
         }
         if (!isOwner) Text(stringResource(R.string.linked_only_phone))
@@ -63,9 +67,13 @@ internal fun DeviceList(devices: List<LinkedDevice>, actions: PairingActions) {
             onKeep = { asked = null },
         )
     }
-    devices.find { it.deviceId == searched }?.let { device ->
+    // It may also connect by itself. The question must not come back when that connection ends.
+    val target = devices.find { it.deviceId == searched && it.mayBeSearched }
+    LaunchedEffect(target == null) { if (target == null) searched = null }
+    target?.let { device ->
         AddressDialog(
             device,
+            form,
             onInput = actions.onInput,
             onConnect = { address ->
                 searched = null
@@ -75,6 +83,8 @@ internal fun DeviceList(devices: List<LinkedDevice>, actions: PairingActions) {
         )
     }
 }
+
+private val LinkedDevice.mayBeSearched: Boolean get() = !isSelf && contact?.isConnected != true
 
 @Composable
 private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onAddress: (() -> Unit)?) {
@@ -109,9 +119,14 @@ private fun DeviceRow(device: LinkedDevice, onRemove: (() -> Unit)?, onAddress: 
 
 /** For a network that does not let the devices find each other. */
 @Composable
-private fun AddressDialog(device: LinkedDevice, onInput: () -> Unit, onConnect: (String) -> Unit, onClose: () -> Unit) {
-    var typed by rememberSaveable(device.deviceId) { mutableStateOf(device.address.orEmpty()) }
-    val address = typed.trim()
+private fun AddressDialog(
+    device: LinkedDevice,
+    form: PairingForm,
+    onInput: () -> Unit,
+    onConnect: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val address = form.linkedAddress.trim()
     val isComplete = isDeviceAddress(address)
     AlertDialog(
         onDismissRequest = onClose,
@@ -121,9 +136,9 @@ private fun AddressDialog(device: LinkedDevice, onInput: () -> Unit, onConnect: 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.linked_address_text))
                 OutlinedTextField(
-                    value = typed,
+                    value = form.linkedAddress,
                     onValueChange = {
-                        typed = it
+                        form.linkedAddress = it
                         onInput()
                     },
                     label = { Text(stringResource(R.string.pair_address)) },
