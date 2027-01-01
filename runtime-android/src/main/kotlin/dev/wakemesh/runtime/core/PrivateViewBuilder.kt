@@ -163,7 +163,7 @@ internal object PrivateViewBuilder {
             // Without a receipt the other device may not have this plan at all.
             armed != ArmedStatus.ARMED -> AlarmRisk.MAY_NOT_RING
             // The receipt stays true without a connection (R2), but nobody knows what has happened there since.
-            view.peers[id.value]?.isConnected == true -> AlarmRisk.NONE
+            view.peers[id.value]?.isConnected == true && id.value !in view.unclear -> AlarmRisk.NONE
             else -> AlarmRisk.UNKNOWN
         }
         return TargetView(id.value, armed, risk)

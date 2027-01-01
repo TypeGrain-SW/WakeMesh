@@ -18,6 +18,7 @@ import dev.wakemesh.runtime.security.EndReason
 import dev.wakemesh.runtime.security.SecureTokenSource
 import dev.wakemesh.runtime.storage.DatabaseFactory
 import dev.wakemesh.runtime.storage.DirectBootStorage
+import dev.wakemesh.runtime.storage.RoomNotReadyStore
 import dev.wakemesh.runtime.storage.RoomOutbox
 import dev.wakemesh.runtime.storage.RoomStateStore
 import dev.wakemesh.runtime.storage.WakeMeshDatabase
@@ -97,7 +98,7 @@ class DamagedStorageTest {
                 directBoot = DirectBootStorage(directory),
                 openMain = {
                     val opened = DatabaseFactory.open(context, NAME).also { database = it }
-                    MainStorage(RoomStateStore(opened), RoomOutbox(opened))
+                    MainStorage(RoomStateStore(opened), RoomOutbox(opened), RoomNotReadyStore(opened))
                 },
                 scheduler = AlarmClockScheduler(alarms),
                 audio = audio,

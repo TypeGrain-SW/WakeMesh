@@ -92,6 +92,10 @@ data class KeyChangeRow(
     val nextMessage: ByteArray,
 )
 
+/** See [NotReadyStore]. */
+@Entity(tableName = "not_ready")
+data class NotReadyRow(@PrimaryKey val deviceId: String)
+
 /** One message for one recipient, as the delivery has put it in the queue. */
 @Entity(tableName = "outbox", indices = [Index("messageId", "recipientId", unique = true)])
 data class OutboxRow(

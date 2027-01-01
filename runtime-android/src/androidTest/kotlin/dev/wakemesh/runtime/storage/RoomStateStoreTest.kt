@@ -291,6 +291,52 @@ class RoomStateStoreTest {
         assertTrue(loaded.stored.keyChanges.isEmpty())
     }
 
+    @Test
+    fun planAndKeyChangesOfVersion5SurviveTheMigration() = runBlocking {
+        val group = GroupRecord(MembershipTrust("group", "P", ByteString.copyFromUtf8("key")), ByteString.copyFromUtf8("document"))
+        val next = GroupRecord(MembershipTrust("group", "P", ByteString.copyFromUtf8("key")), ByteString.copyFromUtf8("next"))
+        val change = KeyChange(group, next)
+        val rows = RowChanges.between(null, StoredState(planned(), 3, group, keyChanges = mapOf("B" to change)))
+        val (membership, row) = checkNotNull(rows.membership) to rows.keyChanges.single()
+        migrations.createDatabase(NAME, 5).apply {
+            execSQL("INSERT INTO node VALUES (0, 3, ?, ?)", arrayOf<Any>(rows.node.deviceId, rows.node.payload))
+            rows.alarms.forEach {
+                execSQL("INSERT INTO alarm VALUES (?, ?, ?, ?)", arrayOf<Any>(it.alarmId, it.writerId, it.revision, it.payload))
+            }
+            execSQL(
+                "INSERT INTO membership (id, groupId, ownerId, ownerSignKey, message) VALUES (0, ?, ?, ?, ?)",
+                arrayOf<Any>(membership.groupId, membership.ownerId, membership.ownerSignKey, membership.message),
+            )
+            execSQL(
+                "INSERT INTO key_change (deviceId, groupId, ownerId, lastSignKey, lastMessage, nextSignKey, nextMessage) " +
+                    "VALUES ('B', ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any>(row.groupId, row.ownerId, row.lastSignKey, row.lastMessage, row.nextSignKey, row.nextMessage),
+            )
+            close()
+        }
+        val migrated = DatabaseFactory.open(context, NAME)
+        val loaded = RoomStateStore(migrated).load() as LoadResult.Loaded
+        val notReady = RoomNotReadyStore(migrated).load()
+        migrated.close()
+        assertEquals(planned().alarms, loaded.stored.state.alarms)
+        assertEquals(group, loaded.stored.group)
+        assertEquals(mapOf("B" to change), loaded.stored.keyChanges)
+        assertTrue(notReady.isEmpty())
+    }
+
+    @Test
+    fun devicesThatMayNotRingSurviveReopening() = runBlocking {
+        RoomNotReadyStore(database).run {
+            add("B")
+            add("B")
+            add("O")
+            remove("O")
+        }
+        database.close()
+        database = DatabaseFactory.open(context, NAME)
+        assertEquals(setOf("B"), RoomNotReadyStore(database).load())
+    }
+
     /** Every version step also needs a test with a plan, see above. */
     @Test
     fun everyExportedVersionOpensWithAllMigrations() = runBlocking {

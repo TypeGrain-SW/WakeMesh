@@ -68,7 +68,13 @@ interface DeliveryNode {
     suspend fun apply(inputs: List<Input>, cause: String, corr: String): List<Reply>
 
     /** [peer] tells whether it can ring. A status that comes late may be older than the last one. */
-    fun onStatus(peer: DeviceId, status: DeviceStatus) = Unit
+    suspend fun onStatus(peer: DeviceId, status: DeviceStatus) = Unit
+
+    /** A status of [peer] came, but by the clock of this node it is over. */
+    fun onStatusExpired(peer: DeviceId) = Unit
+
+    /** [peer] has refused the last status because of its time. Sends the present one if there is still a connection. */
+    suspend fun repeatStatus(peer: DeviceId) = Unit
 
     /** Whether there is a connection now. A message for any other peer waits. */
     fun isConnected(peer: DeviceId): Boolean

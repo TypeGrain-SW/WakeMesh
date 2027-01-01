@@ -112,6 +112,18 @@ interface StateDao {
 }
 
 @Dao
+interface NotReadyDao {
+    @Query("SELECT deviceId FROM not_ready")
+    suspend fun all(): List<String>
+
+    @Upsert
+    suspend fun add(row: NotReadyRow)
+
+    @Query("DELETE FROM not_ready WHERE deviceId = :deviceId")
+    suspend fun delete(deviceId: String)
+}
+
+@Dao
 interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(rows: List<OutboxRow>)

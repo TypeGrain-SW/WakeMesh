@@ -30,6 +30,7 @@ import dev.wakemesh.runtime.storage.DirectBootStorage
 import dev.wakemesh.runtime.storage.FakeClock
 import dev.wakemesh.runtime.storage.LoadResult
 import dev.wakemesh.runtime.storage.MemoryStore
+import dev.wakemesh.runtime.storage.NotReadyStore
 import dev.wakemesh.runtime.storage.Outbox
 import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
@@ -80,6 +81,28 @@ class MemoryOutbox : Outbox {
     }
 }
 
+/** See [NotReadyStore]. It survives the process. */
+class MemoryNotReady : NotReadyStore {
+    val rows = mutableSetOf<String>()
+    var isBroken = false
+
+    private fun check() {
+        if (isBroken) throw StorageException("disk is full")
+    }
+
+    override suspend fun load() = check().let { rows.toSet() }
+
+    override suspend fun add(deviceId: String) {
+        check()
+        rows += deviceId
+    }
+
+    override suspend fun remove(deviceId: String) {
+        check()
+        rows -= deviceId
+    }
+}
+
 /** Sound that dies together with the process at the moment of a start. */
 class DyingAudio : AlarmAudio {
     override suspend fun start(request: SoundRequest, source: WakeSource): AudioStart = error("process killed")
@@ -105,6 +128,7 @@ class CoreDevice(
     val alarms = FakeAlarms()
     var audio: AlarmAudio = FakeAudio()
     val outbox = MemoryOutbox()
+    val notReady = MemoryNotReady()
     var transport: PeerTransport = PeerTransport.None
     val signKeys by lazy { TestSignKeys(testKeys(newKeyStore().identity)) }
     val keys get() = signKeys.keys
@@ -156,7 +180,7 @@ class CoreDevice(
                 directBoot = directBoot,
                 openMain = {
                     mainOpened++
-                    MainStorage(store, outbox)
+                    MainStorage(store, outbox, notReady)
                 },
                 scheduler = AlarmClockScheduler(alarms),
                 audio = object : AlarmAudio {

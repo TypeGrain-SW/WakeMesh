@@ -8,6 +8,7 @@ import dev.wakemesh.channel.identity
 import dev.wakemesh.channel.newKeyStore
 import dev.wakemesh.channel.pairing.GroupOwner
 import dev.wakemesh.channel.pairing.NodeIdentity
+import dev.wakemesh.delivery.DeliveryPolicy
 import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Input
@@ -595,6 +596,61 @@ class DeliveryTest {
         it.station.core.refresh()
         it.connect()
         assertEquals(ready, ui.onStation())
+    }
+
+    @Test
+    fun `a restarted phone still knows that a station may not ring`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val station = it.station.state.self.value
+        val lost = TargetView(station, ArmedStatus.UNKNOWN, AlarmRisk.MAY_NOT_RING)
+        it.station.facts = PlatformFacts(audible = false)
+        it.station.core.refreshIfOpen()
+        runCurrent()
+        it.loseLink()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        val ui = it.managing(it.phone)
+        assertEquals(lost, ui.onStation())
+
+        it.station.facts = PlatformFacts()
+        it.connect()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.NONE), ui.onStation())
+        assertTrue(it.phone.notReady.rows.isEmpty())
+        it.loseLink()
+        it.phone.restartProcess()
+        it.phone.core.refresh()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.UNKNOWN), it.managing(it.phone).onStation())
+    }
+
+    @Test
+    fun `a status with a wrong time leaves the risk open and comes again when the clock is right`() = onPair {
+        it.start()
+        it.connect()
+        it.saveForBoth()
+        val ui = it.managing(it.phone)
+        val station = it.station.state.self.value
+        // The phone goes on by ten minutes and the station does not.
+        it.phone.advanceTo("2027-01-04T06:10")
+        it.station.facts = PlatformFacts(audible = false)
+        it.station.core.refreshIfOpen()
+        runCurrent()
+        assertEquals(TargetView(station, ArmedStatus.ARMED, AlarmRisk.UNKNOWN), ui.onStation())
+
+        var statuses = 0
+        it.onWay = { frame -> frame.also { _ -> statuses++ } }
+        advanceTimeBy(DeliveryPolicy.STATUS_TTL_MS + 1_000)
+        runCurrent()
+        // One status and its refusal: the repeats do not multiply.
+        assertEquals(2, statuses)
+        // The sessions of the screen end by themselves meanwhile.
+        assertEquals(AlarmRisk.UNKNOWN, it.managing(it.phone).onStation().risk)
+
+        it.station.advanceTo("2027-01-04T06:10")
+        advanceTimeBy(DeliveryPolicy.STATUS_TTL_MS + 1_000)
+        runCurrent()
+        assertEquals(TargetView(station, ArmedStatus.UNKNOWN, AlarmRisk.MAY_NOT_RING), it.managing(it.phone).onStation())
     }
 
     @Test
