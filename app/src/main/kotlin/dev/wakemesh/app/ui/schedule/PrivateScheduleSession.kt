@@ -1,5 +1,6 @@
 package dev.wakemesh.app.ui.schedule
 
+import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.runtime.core.EditResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import java.time.LocalDate
@@ -32,6 +33,7 @@ data class ScheduleSnapshot(
     val issues: Set<ReadinessIssue> = emptySet(),
     /** False on a station: editing there needs one more confirmation. */
     val canEdit: Boolean = true,
+    val devices: List<LinkedDevice> = emptyList(),
 )
 
 /** [name] is null for this device: the UI names it in its own language. */

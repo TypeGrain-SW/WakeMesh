@@ -87,6 +87,8 @@ class PairingActions(
     val onJoin: () -> Unit,
     val onConfirm: () -> Unit,
     val onDecline: () -> Unit,
+    /** Takes a station out of the group, after a question. */
+    val onRemove: (deviceId: String) -> Unit,
     /** Ends the attempt or closes its result. */
     val onCancel: () -> Unit,
     /** Settings of the application, for a refused permission. */
@@ -97,7 +99,7 @@ class PairingActions(
 )
 
 @Composable
-fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
+fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions, devices: List<LinkedDevice> = emptyList()) {
     val isScanning = ui == PairingUi.Idle && form.isScanning
     BackHandler {
         when {
@@ -124,12 +126,17 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions) {
                     PairingUi.Idle -> if (isScanning) {
                         Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
                     } else {
+                        DeviceList(devices, actions)
                         Start(form, actions)
                     }
                     PairingUi.Preparing -> {
                         CircularProgressIndicator()
                         Said(stringResource(R.string.pair_preparing))
                         OutlinedButton(actions.onCancel) { Text(stringResource(R.string.editor_cancel)) }
+                    }
+                    PairingUi.Removing -> {
+                        CircularProgressIndicator()
+                        Said(stringResource(R.string.linked_removing))
                     }
                     is PairingUi.Inviting -> Invitation(ui, codeSize, actions.onCancel)
                     is PairingUi.Comparing -> Comparison(ui, actions)
@@ -205,7 +212,7 @@ private fun Start(form: PairingForm, actions: PairingActions) {
 }
 
 @Composable
-private fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(@StringRes title: Int, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -304,7 +311,7 @@ private fun Failure(problem: PairingProblem, actions: PairingActions) {
 }
 
 @StringRes
-private fun StationRole.title(): Int = when (this) {
+internal fun StationRole.title(): Int = when (this) {
     StationRole.BEDROOM -> R.string.pair_role_bedroom
     StationRole.OFFICE -> R.string.pair_role_office
 }

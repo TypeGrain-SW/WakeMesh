@@ -7,6 +7,9 @@ import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.State
+import dev.wakemesh.protocol.MemberRight
+import dev.wakemesh.protocol.knownRights
+import dev.wakemesh.protocol.v1.Member
 import dev.wakemesh.runtime.security.Role
 import dev.wakemesh.runtime.security.scheduleRole
 import java.time.LocalDate
@@ -28,6 +31,18 @@ data class AlarmView(
     val skippedDates: List<LocalDate>,
 )
 
+/** A device of the group, or a removed one that does not know it yet. */
+data class DeviceView(
+    val deviceId: String,
+    /** As in the composition: it may be unknown to this version. */
+    val role: String,
+    val isSelf: Boolean,
+    val isOwner: Boolean,
+    val canControlRing: Boolean,
+    /** It was removed, but may still ring by its old plan. */
+    val isLeaving: Boolean,
+)
+
 /** Private data of one station for a confirmed session. */
 data class PrivateView(
     val selfId: String,
@@ -36,6 +51,8 @@ data class PrivateView(
     val alarms: List<AlarmView>,
     /** False on a station until the person confirms again for ADMIN. */
     val canEdit: Boolean,
+    /** Empty while this node is alone and nobody is leaving. */
+    val devices: List<DeviceView>,
 )
 
 internal object PrivateViewBuilder {
@@ -47,6 +64,27 @@ internal object PrivateViewBuilder {
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
+        devices = view.group?.let(::devices).orEmpty(),
+    )
+
+    private fun devices(node: NodeGroup): List<DeviceView> {
+        val document = node.group?.verified()?.document
+        val members = document?.membersList.orEmpty().map { it.toView(node, document?.ownerId, isLeaving = false) }
+        val leaving = node.farewells.mapNotNull { (id, last) ->
+            last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(node, ownerId = null, isLeaving = true)
+        }
+        // The phone that is left alone has nothing to show about itself.
+        val shown = members.takeIf { it.size > 1 }.orEmpty() + leaving
+        return shown.sortedWith(compareBy({ !it.isOwner }, { it.isLeaving }, { it.role }, { it.deviceId }))
+    }
+
+    private fun Member.toView(node: NodeGroup, ownerId: String?, isLeaving: Boolean) = DeviceView(
+        deviceId = deviceId,
+        role = role,
+        isSelf = deviceId == node.deviceId,
+        isOwner = deviceId == ownerId,
+        canControlRing = MemberRight.CONTROL_ACTIVE in knownRights,
+        isLeaving = isLeaving,
     )
 
     private fun issues(view: CoreView): Set<ReadinessIssue> = buildSet {

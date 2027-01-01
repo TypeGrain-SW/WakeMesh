@@ -251,6 +251,8 @@ class PrivateUi(private val device: CoreDevice, private val uid: Int = OWN_UID, 
 
     suspend fun edit(edit: AlarmEdit) = client.edit(uid, sessionId, edit)
 
+    suspend fun remove(deviceId: String) = client.removeDevice(uid, sessionId, deviceId)
+
     override fun onSchedule(sessionId: String, view: PrivateView) {
         views += view
     }

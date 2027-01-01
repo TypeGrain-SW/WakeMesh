@@ -152,6 +152,12 @@ class ClientHub(
             return pairing.run(caller, sessionId, command) { events.onPairing(sessionId, it) }
         }
 
+        /** Takes a station out of the group. Needs the same fresh confirmation as a pairing. */
+        suspend fun removeDevice(uid: Int, sessionId: String, deviceId: String): RemovalResult {
+            verify(caller, uid)
+            return core.removeMember(caller, sessionId, deviceId)
+        }
+
         fun close() {
             sessions.disconnect(caller)
             subscription.getAndSet(null)?.cancel()

@@ -83,9 +83,26 @@ data class NodeGroup(
 )
 
 /** Input for private views. It never leaves the core process as a whole. */
-internal data class CoreView(val state: State, val facts: PlatformFacts, val storageOk: Boolean)
+internal data class CoreView(
+    val state: State,
+    val facts: PlatformFacts,
+    val storageOk: Boolean,
+    /** Null while the main storage is not open. */
+    val group: NodeGroup?,
+)
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }
+
+/** Answer to the removal of a station. */
+enum class RemovalResult {
+    REMOVED,
+
+    /** The session has ended, may not manage members or needs a new confirmation of the person. */
+    REFUSED,
+
+    /** Nothing was changed: the storage or the keys do not work, or this is not a station of this phone. */
+    FAILED,
+}
 
 /** Answer to a private command. */
 enum class EditResult {

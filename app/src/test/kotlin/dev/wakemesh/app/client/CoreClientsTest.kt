@@ -6,6 +6,7 @@ import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
 import dev.wakemesh.app.ui.access.PrivateArea
 import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
@@ -17,9 +18,11 @@ import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
 import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
+import dev.wakemesh.runtime.core.ipc.DeviceParcel
 import dev.wakemesh.runtime.core.ipc.ICore
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
@@ -73,6 +76,7 @@ private class FakeCore : ICore.Default(), CoreSource {
     var saved: AlarmParcel? = null
 
     var acceptsPairing = true
+    var removal: String? = RemovalResult.REMOVED.name
 
     private fun pair(call: String): Boolean {
         calls += call
@@ -111,6 +115,12 @@ private class FakeCore : ICore.Default(), CoreSource {
 
             override fun pairCancel(sessionId: String) = pair("cancel")
 
+            override fun removeDevice(sessionId: String, deviceId: String): String? {
+                if (isDead) throw DeadObjectException()
+                calls += "remove:$sessionId:$deviceId"
+                return removal
+            }
+
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
                 beforeGrant()
@@ -142,6 +152,20 @@ private fun schedule() = ScheduleParcel().apply {
     selfId = "self"
     zoneId = "Asia/Jerusalem"
     issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
+    devices = arrayOf(
+        DeviceParcel().apply {
+            deviceId = "1a2b3c4d"
+            role = "OFFICE"
+            canControlRing = true
+            isLeaving = true
+        },
+        DeviceParcel().apply {
+            deviceId = "self"
+            role = "PHONE"
+            isSelf = true
+            isOwner = true
+        },
+    )
     alarms = arrayOf(
         AlarmViewParcel().apply {
             alarm = AlarmParcel().apply {
@@ -356,6 +380,43 @@ class CoreClientsTest {
         session.pairing.await { it == PairingUi.Refused }
         session.cancel()
         session.pairing.await { it == PairingUi.Idle }
+    }
+
+    @Test
+    fun `the linked devices come with the schedule`() {
+        val session = signIn()
+        core.privateCallback.onSchedule("s1", schedule())
+        val devices = checkNotNull(session.schedule.value).devices
+        assertEquals(
+            listOf(
+                LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true),
+                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
+            ),
+            devices,
+        )
+        assertEquals("1A2B", devices.first().code)
+    }
+
+    @Test
+    fun `every answer to a removal has its own screen`() {
+        val session = signIn()
+        mapOf(
+            RemovalResult.REMOVED.name to PairingUi.Idle,
+            RemovalResult.REFUSED.name to PairingUi.Refused,
+            RemovalResult.FAILED.name to PairingUi.Failed(PairingProblem.STORAGE),
+            "NEWER" to PairingUi.Failed(PairingProblem.STORAGE),
+            null to PairingUi.Failed(PairingProblem.STORAGE),
+        ).entries.forEachIndexed { index, (answer, expected) ->
+            core.removal = answer
+            session.remove("x")
+            eventually { core.calls.count { it == "remove:s1:x" } == index + 1 }
+            session.pairing.await { it == expected }
+        }
+        core.isDead = true
+        session.cancel()
+        session.pairing.await { it == PairingUi.Idle }
+        session.remove("x")
+        session.pairing.await { it == PairingUi.Failed(PairingProblem.STORAGE) }
     }
 
     @Test

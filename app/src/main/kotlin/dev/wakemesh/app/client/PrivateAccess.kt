@@ -7,10 +7,12 @@ import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.ScheduleParcel
+import dev.wakemesh.runtime.pairing.PairingProblem
 import dev.wakemesh.runtime.security.AuthMethod
 import dev.wakemesh.runtime.security.EndReason
 import java.time.LocalDate
@@ -183,15 +185,25 @@ class PrivateAccess(
             true
         }
 
+        override fun remove(deviceId: String) = ordered {
+            pairing.value = PairingUi.Removing
+            val answer = scope.ipc(null) { client.channel?.removeDevice(id, deviceId) }
+            pairing.value = when (RemovalResult.entries.find { it.name == answer }) {
+                RemovalResult.REMOVED -> PairingUi.Idle
+                RemovalResult.REFUSED -> PairingUi.Refused
+                RemovalResult.FAILED, null -> PairingUi.Failed(PairingProblem.STORAGE)
+            }
+        }
+
         private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
 
-        private fun pair(call: (IPrivateChannel) -> Boolean) {
-            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                pairingOrder.withLock {
-                    val isAccepted = scope.ipc(false) { client.channel?.let(call) ?: false }
-                    if (!isAccepted) pairing.value = PairingUi.Refused
-                }
-            }
+        private fun pair(call: (IPrivateChannel) -> Boolean) = ordered {
+            val isAccepted = scope.ipc(false) { client.channel?.let(call) ?: false }
+            if (!isAccepted) pairing.value = PairingUi.Refused
+        }
+
+        private fun ordered(work: suspend () -> Unit) {
+            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { pairingOrder.withLock { work() } }
         }
 
         override fun touch() {

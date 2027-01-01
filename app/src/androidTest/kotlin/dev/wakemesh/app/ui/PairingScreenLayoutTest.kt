@@ -16,7 +16,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -33,9 +38,11 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.WakeMeshTheme
 import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingActions
 import dev.wakemesh.app.ui.pairing.PairingForm
 import dev.wakemesh.app.ui.pairing.PairingScreen
@@ -68,6 +75,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     )
     private val form = PairingForm()
     private var inputs = 0
+    private var devices by mutableStateOf(emptyList<LinkedDevice>())
     private lateinit var texts: Map<Int, String>
 
     @Test
@@ -136,6 +144,46 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         assertEquals(2, inputs)
     }
 
+    private fun linked(id: String, role: StationRole? = null, isSelf: Boolean = false, isLeaving: Boolean = false) =
+        LinkedDevice(id, role, isSelf, isOwner = role == null, canControlRing = true, isLeaving)
+
+    /** The window of a dialog has the language of the device, not the one of the test. */
+    private fun inQuestion(text: Int) =
+        compose.onNode(hasText(InstrumentationRegistry.getInstrumentation().targetContext.getString(text)) and hasAnyAncestor(isDialog()))
+
+    /** Two stations of one place: the code on the button and in the question says which one goes. */
+    @Test
+    fun aStationIsRemovedOnlyAfterTheQuestion() {
+        ui = PairingUi.Idle
+        devices = listOf(
+            linked("aaaa-1", isSelf = true), linked("bbbb-1", StationRole.BEDROOM), linked("cccc-1", StationRole.BEDROOM),
+            linked("dddd-1", StationRole.OFFICE, isLeaving = true),
+        )
+        show()
+        compose.onNodeWithText(texts.getValue(R.string.linked_leaving)).performScrollTo().assertIsDisplayed()
+        // Neither the phone nor the station that is already leaving has the button.
+        compose.onAllNodesWithText(texts.getValue(R.string.linked_remove)).assertCountEquals(2)
+        val second = compose.onNode(hasContentDescription("CCCC", substring = true) and hasClickAction())
+        second.performScrollTo().performClick()
+        compose.onNode(hasText("CCCC", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inQuestion(R.string.editor_cancel).performClick()
+        assertEquals(emptyList<String>(), clicks)
+
+        second.performScrollTo().performClick()
+        inQuestion(R.string.linked_remove).assertIsDisplayed().performClick()
+        assertEquals(listOf("remove:cccc-1"), clicks)
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun aStationOnlyLooksAtTheGroup() {
+        ui = PairingUi.Idle
+        devices = listOf(linked("aaaa-1"), linked("bbbb-1", StationRole.BEDROOM, isSelf = true), linked("cccc-1", StationRole.OFFICE))
+        show()
+        compose.onNodeWithText(texts.getValue(R.string.linked_only_phone)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(texts.getValue(R.string.linked_remove)).assertCountEquals(0)
+    }
+
     private fun shown(group: String) = group.chunked(4).joinToString(" ")
 
     private fun click(text: Int) {
@@ -149,12 +197,12 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
             DeviceConfigurationOverride.LayoutDirection(language.direction)
         val actions = PairingActions(
             onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
-            onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onCancel = { clicks += "cancel" },
+            onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel).associateWith { stringResource(it) }
-                WakeMeshTheme { PairingScreen(ui, form, actions) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone).associateWith { stringResource(it) }
+                WakeMeshTheme { PairingScreen(ui, form, actions, devices) }
             }
         }
     }

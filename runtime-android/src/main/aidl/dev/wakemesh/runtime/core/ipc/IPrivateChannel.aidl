@@ -27,4 +27,6 @@ interface IPrivateChannel {
     /** Says no after the comparison. */
     boolean pairDecline(String sessionId);
     boolean pairCancel(String sessionId);
+    /** Takes a station out of the group of this phone. Returns the name of RemovalResult. */
+    String removeDevice(String sessionId, String deviceId);
 }

@@ -138,6 +138,13 @@ class LanTransportTest {
         return composition
     }
 
+    /** The reports come after the connection itself, and crossing connections give two of them. */
+    private fun settledUps(): Int {
+        var last = -1
+        await("quiet") { (phone.ups.size > 0 && phone.ups.size == last).also { last = phone.ups.size; Thread.sleep(300) } }
+        return last
+    }
+
     @Test
     fun `members find each other and exchange frames`() {
         pair()
@@ -245,7 +252,7 @@ class LanTransportTest {
     @Test
     fun `a removed station stays reachable until it has confirmed, and its last answer still arrives`() {
         val pair = pair()
-        val ups = phone.ups.size
+        val ups = settledUps()
         val alone = phone.owner.remove(pair, station.id)
         phone.join(alone, mapOf(station.id to GroupRecord.of(pair, pair.nextTrust)))
         Thread.sleep(500)
