@@ -33,8 +33,9 @@ describe("frame made by the app", () => {
 
   it("is signed in the way the relay can check", async () => {
     expect(await verifySignature(bedroomSignKey, signature, signed)).toBe(true);
-    signed[80] = (signed[80] ?? 0) ^ 1;
-    expect(await verifySignature(bedroomSignKey, signature, signed)).toBe(false);
+    const changed = signed.slice();
+    changed[80] = (changed[80] ?? 0) ^ 1;
+    expect(await verifySignature(bedroomSignKey, signature, changed)).toBe(false);
   });
 
   it("is refused without an error when the signature is not DER", async () => {

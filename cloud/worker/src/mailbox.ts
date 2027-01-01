@@ -102,8 +102,8 @@ export class Mailboxes {
    * happens later changes the number, so it is never hidden. At worst the device compares once more than necessary.
    */
   requireNoGap(device: string, after: number, resynced: number): void {
-    const { last, served, acked, lost, losses } = this.counters(device);
-    const isKnown = after >= acked && after <= last && !this.hasFrame(device, served, after);
+    const { last, lost, losses } = this.counters(device);
+    const isKnown = this.isKnown(device, after);
     if (isKnown && (lost <= after || resynced === losses)) return;
     const first = this.sql
       .exec<{ cursor: number | null }>("SELECT MIN(cursor) AS cursor FROM frame WHERE recipient = ?", device)
@@ -111,6 +111,17 @@ export class Mailboxes {
     const beforeFirst = first === null ? last : first - 1;
     const resumeAfter = isKnown ? Math.max(after, beforeFirst) : beforeFirst;
     throw new ApiError(410, "RESYNC_REQUIRED", { losses, resumeAfter });
+  }
+
+  /**
+   * The number of the losses when something was lost after the device had compared its state, or null. Such a device
+   * gets its frames together with this number. If it had to compare first again and again, a broken station that keeps
+   * losing frames would hold back a Stop of the phone.
+   */
+  newLosses(device: string, after: number, resynced: number): number | null {
+    const { lost, losses } = this.counters(device);
+    const isNew = resynced > 0 && resynced < losses && lost > after;
+    return isNew && this.isKnown(device, after) ? losses : null;
   }
 
   page(device: string, after: number, limit = PAGE_FRAMES): QueuedFrame[] {
@@ -200,6 +211,12 @@ export class Mailboxes {
       this.sql.exec("UPDATE mailbox SET lost = MAX(lost, ?), losses = losses + 1 WHERE device = ?", cursor, recipient);
     }
     if (losses.length > 0) this.sql.exec(`DELETE FROM frame WHERE ${condition}`, ...values);
+  }
+
+  /** Whether the device can have everything up to [after] and nothing that it did not get. */
+  private isKnown(device: string, after: number): boolean {
+    const { last, served, acked } = this.counters(device);
+    return after >= acked && after <= last && !this.hasFrame(device, served, after);
   }
 
   private hasFrame(device: string, after: number, upTo: number): boolean {

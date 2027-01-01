@@ -22,6 +22,11 @@ afterEach(() => {
 
 const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
+const lossesOf = (response: Response) => {
+  expect(response.status).toBe(200);
+  return response.headers.get("WakeMesh-Losses");
+};
+
 async function errorOf(response: Response): Promise<Record<string, unknown>> {
   return { status: response.status, ...(await response.json<Record<string, unknown>>()) };
 }
@@ -157,8 +162,28 @@ describe("loss", () => {
     advance(60_000);
     expect(await errorOf(await home.replay(home.bedroom))).toMatchObject({ losses: 1, resumeAfter: 0 });
     advance(60_000);
-    expect(await errorOf(await home.replay(home.bedroom, 0, 1))).toMatchObject({ losses: 2, resumeAfter: 2 });
-    expect(await home.read(home.bedroom, 2, 2)).toEqual([]);
+    expect(lossesOf(await home.replay(home.bedroom, 0, 1))).toBe("2");
+    expect(lossesOf(await home.replay(home.bedroom, 0, 2))).toBeNull();
+    expect((await home.stream(home.bedroom, 0, 1)).status).toBe(410);
+    expect((await home.stream(home.bedroom, 0, 2)).status).toBe(101);
+    expect((await home.replay(home.bedroom, 0, 3)).status).toBe(410);
+  });
+
+  it("gives a Stop to a device although another one keeps losing frames", async () => {
+    await home.send(home.phone, home.bedroom, "stop", { ttl: 7200 });
+    await home.send(home.office, home.bedroom, "old", { ttl: 1 });
+    advance(1000);
+    expect(await errorOf(await home.replay(home.bedroom))).toMatchObject({ losses: 1, resumeAfter: 0 });
+    await home.send(home.office, home.bedroom, "old", { ttl: 1 });
+    advance(1000);
+    const skipping = await errorOf(await home.replay(home.bedroom, 1, 1));
+    expect(skipping).toMatchObject({ status: 410, resumeAfter: 0 });
+    expect(lossesOf(await home.replay(home.bedroom, 0, 1))).toBe("2");
+    expect(await home.read(home.bedroom, 0, 1)).toEqual([[1, "stop"]]);
+    await home.send(home.phone, home.bedroom, "plan");
+    expect((await home.replay(home.bedroom, 4, 1)).status).toBe(410);
+    await home.read(home.bedroom, 1, 2);
+    expect(lossesOf(await home.replay(home.bedroom, 4, 1))).toBeNull();
   });
 
   it("does not hide frames dropped between two pages", async () => {
@@ -169,8 +194,10 @@ describe("loss", () => {
     const page = await home.read(home.bedroom, 1, losses as number);
     const after = page.at(-1)?.[0] ?? 0;
     for (const text of numbers(MAX_QUEUED_FRAMES)) await home.send(home.office, home.bedroom, text);
-    const answer = await errorOf(await home.replay(home.bedroom, after, losses as number));
-    expect(answer).toMatchObject({ status: 410, resumeAfter: PAGE_FRAMES + 5 });
+    const response = await home.replay(home.bedroom, after, losses as number);
+    expect(Number(lossesOf(response))).toBeGreaterThan(losses as number);
+    await response.body?.cancel();
+    expect(await errorOf(await home.replay(home.bedroom, after))).toMatchObject({ resumeAfter: PAGE_FRAMES + 5 });
   });
 
   it("continues after what the device already has", async () => {

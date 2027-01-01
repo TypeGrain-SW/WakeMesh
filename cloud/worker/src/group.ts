@@ -235,7 +235,10 @@ export class GroupRelay extends DurableObject<Env> {
   private async replay(request: Request, url: URL): Promise<Response> {
     const session = await this.readSession(request);
     const { after, resynced } = readPosition(url);
-    const frames = this.mailboxes.page(this.enterMailbox(session, after, resynced), after);
+    const device = this.enterMailbox(session);
+    const newLosses = this.mailboxes.newLosses(device, after, resynced);
+    if (newLosses === null) this.mailboxes.requireNoGap(device, after, resynced);
+    const frames = this.mailboxes.page(device, after);
     const body = concat(
       ...frames.flatMap(({ cursor, frame }) => {
         const size = new Uint8Array(4);
@@ -248,6 +251,7 @@ export class GroupRelay extends DurableObject<Env> {
         "Content-Type": "application/octet-stream",
         "Cache-Control": "no-store",
         "WakeMesh-More": frames.length === PAGE_FRAMES ? "1" : "0",
+        ...(newLosses !== null && { "WakeMesh-Losses": String(newLosses) }),
       },
     });
   }
@@ -256,15 +260,13 @@ export class GroupRelay extends DurableObject<Env> {
    * The losses are stored before the answer names their number. A refusal inside the transaction would undo them, and
    * the next loss would get the same number.
    */
-  private enterMailbox(session: string, after: number, resynced: number): string {
-    const device = this.ctx.storage.transactionSync(() => {
+  private enterMailbox(session: string): string {
+    return this.ctx.storage.transactionSync(() => {
       const now = Date.now();
       const member = this.requireMember(session, now);
       this.mailboxes.dropExpired(now);
       return member.device;
     });
-    this.mailboxes.requireNoGap(device, after, resynced);
-    return device;
   }
 
   private async receive(request: Request): Promise<Response> {
@@ -284,7 +286,8 @@ export class GroupRelay extends DurableObject<Env> {
     const session = await this.readSession(request);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new ApiError(426, "UPGRADE_REQUIRED");
     const { after, resynced } = readPosition(url);
-    const device = this.enterMailbox(session, after, resynced);
+    const device = this.enterMailbox(session);
+    this.mailboxes.requireNoGap(device, after, resynced);
     this.closeStreams(device, CLOSE.REPLACED, "REPLACED");
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [device]);
