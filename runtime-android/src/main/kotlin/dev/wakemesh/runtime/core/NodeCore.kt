@@ -141,7 +141,10 @@ class NodeCore(
     private fun noteHour(runtime: NodeRuntime) {
         val facts = parts.facts()
         val canRing = runtime.canRing(facts)
-        parts.diary.add(parts.now()) { listOf("alive ready=$canRing battery=${facts.batteryPercent} power=${facts.externalPower}") }
+        val self = runtime.stored.state.self.value
+        parts.diary.add(parts.now()) {
+            listOf("alive ready=$canRing battery=${facts.batteryPercent} power=${facts.externalPower} self=${DiaryEvents.alias(self)}")
+        }
     }
 
     /** Opening the main storage merges the locked period and reconciles, see [runtime]. */
@@ -423,12 +426,13 @@ class NodeCore(
 
     /** The owner has taken this station out: only its own alarms stay (ADR-004). */
     private suspend fun leaveGroup(runtime: NodeRuntime) {
-        val transition = engine.reduce(runtime.stored.state, Input.LeaveGroup, parts.now())
+        val before = runtime.stored.state
+        val transition = engine.reduce(before, Input.LeaveGroup, parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the owner cannot leave" }
         // With the composition goes the trust in the former owner: an old one that comes again finds no group.
         runtime.commit(transition.state, mustPersist = true, group = null, emptyMap(), emptyMap(), wasRemoved = true)
         parts.log("Removed from the group")
-        parts.diary.add(parts.now()) { listOf("left-group") }
+        parts.diary.add(parts.now()) { listOf("left-group") + DiaryEvents.between(before, transition.state) }
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
         publishPeers(runtime)
@@ -525,7 +529,11 @@ class NodeCore(
         if (next.mode != StorageMode.LOCKED) parts.storageNotice.onStorage(isDamaged = next.mode == StorageMode.DAMAGED)
         reduce(next, Input.Reconcile(ReconcileReason.PROCESS_RESTART), source)
         // The main storage may know an outcome that the plan copy did not: nobody else would end that sound.
-        (wasRinging - next.ringing()).forEach { parts.audio.stop(it) }
+        (wasRinging - next.ringing()).forEach {
+            parts.audio.stop(it)
+            val state = next.stored.state
+            parts.diary.add(parts.now()) { listOf(DiaryEvents.silent(state, it)) }
+        }
         return next
     }
 

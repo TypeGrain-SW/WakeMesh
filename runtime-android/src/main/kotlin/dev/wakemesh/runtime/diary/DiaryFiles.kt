@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 
 /** One file for each UTC day. Used by one thread. A lost line is not a problem, a full disk would be. */
 internal class DiaryFiles(private val directory: File, private val maxBytesPerDay: Int = MAX_BYTES_PER_DAY) {
+    private var fullDay: LocalDate? = null
+
     /** @throws IOException when nothing could be written */
     fun append(at: TimeSample, lines: List<String>) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("no directory")
@@ -27,16 +29,21 @@ internal class DiaryFiles(private val directory: File, private val maxBytesPerDa
         if (!file.exists()) forgetOld(today, at)
         val prefix = "${at.utcMs} ${at.monotonicMs} ${DiaryEvents.alias(at.bootId)}"
         val bytes = lines.joinToString("") { "$prefix $it\n" }.toByteArray()
-        if (file.length() + bytes.size > maxBytesPerDay) return
-        FileOutputStream(file, true).use { it.write(bytes) }
+        if (fullDay != today && file.length() + bytes.size <= maxBytesPerDay) return write(file, bytes)
+        // Otherwise a cut day would look like a quiet one. The process may start again and again, so this has a limit too.
+        if (fullDay != today && file.length() <= maxBytesPerDay + MARKER_BYTES) write(file, "$prefix full\n".toByteArray())
+        fullDay = today
     }
+
+    private fun write(file: File, bytes: ByteArray) = FileOutputStream(file, true).use { it.write(bytes) }
 
     /** Right after a boot the clock may still be wrong, and then the whole diary would look old. */
     private fun forgetOld(today: LocalDate, at: TimeSample) {
         val files = directory.listFiles().orEmpty().mapNotNull { file -> dateOf(file)?.let { it to file } }.sortedBy { it.first }
         val isClockSettled = at.monotonicMs >= SETTLED_CLOCK_MS
-        val old = files.filter { (date, _) -> isClockSettled && date <= today.minusDays(DAYS) }
-        // Also limits the size when the clock jumps from day to day.
+        // A date in the future comes from a wrong clock.
+        val old = files.filter { (date, _) -> isClockSettled && (date <= today.minusDays(DAYS) || date > today.plusDays(1)) }
+        // Limits the size when the clock jumps from day to day.
         val surplus = files.dropLast(DAYS.toInt() - 1)
         (old + surplus).forEach { (_, file) -> file.delete() }
     }
@@ -51,6 +58,7 @@ internal class DiaryFiles(private val directory: File, private val maxBytesPerDa
         private const val SUFFIX = ".log"
         const val DAYS = 7L
         private const val MAX_BYTES_PER_DAY = 512 * 1024
+        private const val MARKER_BYTES = 1024
         private const val SETTLED_CLOCK_MS = 15 * 60_000L
     }
 }

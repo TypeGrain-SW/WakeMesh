@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -15,7 +16,10 @@ STOP_LIMIT_MS = 2_000
 GAP_MS = 3 * 3_600_000
 # A timer may still fire or be explained a little after its time.
 DUE_GRACE_MS = 60_000
-OUTCOMES = {"ring", "stop", "snooze", "closed", "off", "left-group"}
+# What may follow a timer. A Snooze is not here: it needs a timer of its own.
+EXPLAINED = {"ring", "stop", "armed", "off", "snooze"}
+LOST = -1
+MIN_RINGS, MIN_STOPS = 30, 100
 
 
 @dataclass(frozen=True)
@@ -53,16 +57,18 @@ def percentile(values: list[int], share: float) -> int:
     return sorted(values)[max(0, math.ceil(share * len(values)) - 1)]
 
 
-def summary(values: list[int], limit: int) -> str:
+def summary(values: list[int], limit: int, enough: int) -> str:
     if not values:
         return "no data"
     p95 = percentile(values, 0.95)
     verdict = "within" if p95 <= limit else "OVER"
-    return f"n={len(values)} p50={percentile(values, 0.5)} p95={p95} p99={percentile(values, 0.99)} max={max(values)} ms, {verdict} {limit} ms"
+    few = f" (too few, {enough} are needed)" if len(values) < enough else ""
+    return f"n={len(values)}{few} p50={percentile(values, 0.5)} p95={p95} p99={percentile(values, 0.99)} max={max(values)} ms, {verdict} {limit} ms"
 
 
-def key(entry: Entry) -> tuple[str | None, str | None]:
-    return entry.data.get("occ"), entry.data.get("round")
+def key(entry: Entry) -> tuple[str | None, ...]:
+    """One ring: a date that was moved rings again in the same round with a newer revision."""
+    return tuple(entry.data.get(name) for name in ("occ", "round", "rev"))
 
 
 def ring_delays(entries: list[Entry]) -> tuple[list[int], int]:
@@ -80,20 +86,34 @@ def ring_delays(entries: list[Entry]) -> tuple[list[int], int]:
     return delays, mute
 
 
-def unexplained(entries: list[Entry]) -> list[Entry]:
-    """Timers whose time has passed without a ring or any other outcome on this device."""
-    if not entries:
-        return []
-    end = max(entry.utc for entry in entries)
+def unexplained(entries: list[Entry], until: int) -> list[Entry]:
+    """Alarms that did not ring on this device although nobody has ended them, until the time of the report.
+
+    A diary that simply ends before the alarm is no excuse: the process may have died.
+    """
     missing = []
-    for index, armed in enumerate(entries):
-        due = armed.number("due")
-        if armed.event != "armed" or due is None or due + DUE_GRACE_MS > end:
-            continue
-        later = [e for e in entries[index + 1:] if e.event == "left-group" or e.data.get("occ") == armed.data.get("occ")]
-        if not any(e.event in OUTCOMES or e.event in ("armed", "arm-failed") for e in later):
-            missing.append(armed)
+    for index, entry in enumerate(entries):
+        due = entry.number("resume" if entry.event == "snooze" else "due")
+        later = [e.event for e in entries[index + 1:] if e.data.get("occ") == entry.data.get("occ")]
+        is_over = due is not None and due + DUE_GRACE_MS <= until
+        if entry.event == "closed":
+            # Silence because of presence is a decision, and TIMED_OUT comes after a ring. A later plan may still ring.
+            is_missing = entry.data.get("phase") == "MISSED" and not EXPLAINED & set(later)
+        elif entry.event == "arm-failed":
+            is_missing = not EXPLAINED & set(later)
+        elif entry.event == "armed" or entry.event == "snooze" and was_waiting(entries[:index], entry):
+            is_missing = is_over and not (EXPLAINED | {"arm-failed", "closed"}) & set(later)
+        else:
+            is_missing = False
+        if is_missing:
+            missing.append(entry)
     return missing
+
+
+def was_waiting(earlier: list[Entry], snooze: Entry) -> bool:
+    """A device that follows the alarm without ringing also hears about a Snooze."""
+    last = next((e.event for e in reversed(earlier) if e.data.get("occ") == snooze.data.get("occ")), None)
+    return last in ("armed", "ring", "sound", "sound-failed", "silent")
 
 
 def gaps(entries: list[Entry]) -> list[int]:
@@ -102,43 +122,56 @@ def gaps(entries: list[Entry]) -> list[int]:
     return [after - before for before, after in zip(times, times[1:]) if after - before >= GAP_MS]
 
 
+def identities(entries: list[Entry]) -> set[str]:
+    return {e.data["self"] for e in entries if "self" in e.data}
+
+
 def stop_delays(diaries: dict[str, list[Entry]]) -> tuple[list[int], int]:
-    """From Stop on one device to the silence on another, and the Stops that a ringing device has never got."""
-    own = {name: {e.data.get("self") for e in entries if e.event == "open"} for name, entries in diaries.items()}
+    """From Stop on one device to the silence on another, and the Stops that another device has not got."""
     delays, lost = [], 0
     for name, entries in diaries.items():
-        pressed = [e for e in entries if e.event == "stop" and e.data.get("by") in own[name]]
-        for stop in pressed:
-            for other, heard in diaries.items():
-                if other == name or not rings_at(heard, stop):
-                    continue
-                silent = silence_after(heard, stop)
-                if silent is None:
+        own = identities(entries)
+        for stop in (e for e in entries if e.event == "stop" and e.data.get("by") in own):
+            for other in (diary for known, diary in diaries.items() if known != name):
+                about = [e for e in other if e.data.get("occ") == stop.data.get("occ")]
+                outcome = reaction(about, stop)
+                if outcome == LOST:
                     lost += 1
-                else:
-                    delays.append(max(0, silent - stop.utc))
+                elif outcome is not None:
+                    delays.append(max(0, outcome - stop.utc))
     return delays, lost
 
 
-def rings_at(entries: list[Entry], stop: Entry) -> bool:
+def reaction(about: list[Entry], stop: Entry) -> int | None:
+    """When the sound ended because of [stop], LOST, or None when this device had nothing to end."""
+    taken = next((i for i, e in enumerate(about) if e.event == "stop" and e.data.get("msg") == stop.data.get("msg")), None)
+    until = len(about) if taken is None else taken
+    was_on = rings_at(about, stop)
+    rang_later = any(
+        e.event == "ring" and e.utc > stop.utc and (e.number("rev") or 0) <= (stop.number("rev") or 0) for e in about[:until]
+    )
+    if not was_on and not rang_later:
+        return None
+    if taken is not None:
+        silent = next((e.utc for e in about[taken:] if e.event == "silent"), None)
+        return LOST if silent is None or rang_later else silent
+    # Two people may press at the same time. A later press means that the first one had not worked.
+    together = any(e.event == "stop" and abs(e.utc - stop.utc) <= STOP_LIMIT_MS for e in about)
+    return None if together else LOST
+
+
+def rings_at(about: list[Entry], stop: Entry) -> bool:
     """Whether the sound was on when Stop was pressed elsewhere."""
     state = False
-    for entry in entries:
+    for entry in about:
         if entry.utc > stop.utc:
             break
-        if entry.data.get("occ") == stop.data.get("occ") and entry.event in ("sound", "silent"):
+        if entry.event in ("sound", "silent"):
             state = entry.event == "sound"
     return state
 
 
-def silence_after(entries: list[Entry], stop: Entry) -> int | None:
-    taken = next((i for i, e in enumerate(entries) if e.event == "stop" and e.data.get("msg") == stop.data.get("msg")), None)
-    if taken is None:
-        return None
-    return next((e.utc for e in entries[taken:] if e.event == "silent" and e.data.get("occ") == stop.data.get("occ")), None)
-
-
-def report(diaries: dict[str, list[Entry]], broken: dict[str, int]) -> tuple[list[str], bool]:
+def report(diaries: dict[str, list[Entry]], broken: dict[str, int], until: int) -> tuple[list[str], bool]:
     """The text, and whether something needs an explanation."""
     lines, problems = [], False
     for name, entries in diaries.items():
@@ -146,20 +179,25 @@ def report(diaries: dict[str, list[Entry]], broken: dict[str, int]) -> tuple[lis
         for entry in entries:
             counts[entry.event] += 1
         delays, mute = ring_delays(entries)
-        missing = unexplained(entries)
+        missing = unexplained(entries, until)
         pauses = gaps(entries)
         lines += [
             f"{name}: " + ", ".join(f"{event} {counts[event]}" for event in sorted(counts)),
-            f"  planned time to sound: {summary(delays, LATE_LIMIT_MS)}",
-            f"  rings without sound: {mute}, timers without outcome: {len(missing)}, closed without Stop: {counts['closed']}",
+            f"  planned time to sound: {summary(delays, LATE_LIMIT_MS, MIN_RINGS)}",
+            f"  rings without sound: {mute}, alarms that did not ring: {len(missing)}, ended without Stop: {counts['closed']}",
             f"  pauses over 3 h: {len(pauses)}, longest {max(pauses, default=0) // 60_000} min, unreadable lines: {broken[name]}",
         ]
-        lines += [f"  NO OUTCOME occ={e.data.get('occ')} due={e.data.get('due')}" for e in missing]
-        problems |= bool(mute or missing or broken[name])
+        lines += [f"  DID NOT RING occ={e.data.get('occ')} after {e.event} at {e.utc}" for e in missing]
+        if counts["full"]:
+            lines.append("  THE DAY IS CUT: its diary has reached the limit")
+        if len(diaries) > 1 and not identities(entries):
+            lines.append("  UNKNOWN DEVICE: its own Stops cannot be checked")
+            problems = True
+        problems |= bool(mute or missing or broken[name] or counts["full"])
     if len(diaries) > 1:
         delays, lost = stop_delays(diaries)
         lines += [
-            f"Stop to silence on another device: {summary(delays, STOP_LIMIT_MS)}, not delivered: {lost}",
+            f"Stop to silence on another device: {summary(delays, STOP_LIMIT_MS, MIN_STOPS)}, not delivered: {lost}",
             "  The clocks of the devices differ, so this delay has the error of their difference.",
         ]
         problems |= lost > 0
@@ -170,7 +208,9 @@ def report(diaries: dict[str, list[Entry]], broken: dict[str, int]) -> tuple[lis
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("diary", nargs="+", help="NAME=PATH of a directory or a file")
+    parser.add_argument("--until", type=int, help="UTC ms when the diaries were taken, now by default")
     options = parser.parse_args(argv)
+    until = int(time.time() * 1000) if options.until is None else options.until
     diaries, broken = {}, {}
     for item in options.diary:
         name, separator, path = item.partition("=")
@@ -181,7 +221,10 @@ def main(argv: list[str]) -> int:
         except (OSError, UnicodeDecodeError) as error:
             print(f"Cannot read {path}: {error}", file=sys.stderr)
             return 2
-    lines, problems = report(diaries, broken)
+        if not diaries[name]:
+            print(f"The diary {path} is empty", file=sys.stderr)
+            return 2
+    lines, problems = report(diaries, broken, until)
     print("\n".join(lines))
     return 1 if problems else 0
 

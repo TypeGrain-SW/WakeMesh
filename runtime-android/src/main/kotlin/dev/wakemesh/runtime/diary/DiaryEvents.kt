@@ -63,10 +63,13 @@ internal object DiaryEvents {
         val isDone = input.result == EffectResult.Done
         return when (effect) {
             is Effect.StartAudio -> "${if (isDone) "sound" else "sound-failed"} ${before.place(effect.occurrenceId)}"
-            is Effect.StopAudio -> "${if (isDone) "silent" else "silence-failed"} ${before.place(effect.occurrenceId)}"
+            is Effect.StopAudio -> if (isDone) silent(before, effect.occurrenceId) else "silence-failed ${before.place(effect.occurrenceId)}"
             else -> null
         }
     }
+
+    /** The core has ended a sound that the engine no longer knows. */
+    fun silent(state: State, id: OccurrenceId): String = "silent ${state.place(id)}"
 
     private fun State.place(id: OccurrenceId) = occurrences[id]?.place() ?: "occ=${alias(id.toString())}"
 

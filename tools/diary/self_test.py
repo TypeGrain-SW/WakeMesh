@@ -45,28 +45,65 @@ class DiaryReportTest(unittest.TestCase):
         values = list(range(1, 101))
         self.assertEqual([50, 95, 99], [dr.percentile(values, share) for share in (0.5, 0.95, 0.99)])
         self.assertEqual(7, dr.percentile([7], 0.95))
-        self.assertIn("OVER", dr.summary([1, 4_000], dr.LATE_LIMIT_MS))
-        self.assertEqual("no data", dr.summary([], 1))
+        self.assertIn("OVER", dr.summary([1, 4_000], dr.LATE_LIMIT_MS, 30))
+        self.assertIn("too few", dr.summary([1] * 29, 1, 30))
+        self.assertNotIn("too few", dr.summary([1] * 30, 1, 30))
+        self.assertEqual("no data", dr.summary([], 1, 1))
 
-    def test_a_timer_without_outcome_is_found(self):
-        silent = night("B")[:2] + [line(2 * HOUR, "alive ready=true battery=80 power=true")]
-        self.assertEqual(1, len(dr.unexplained(entries(silent))))
-        self.assertEqual([], dr.unexplained(entries(night("B"))))
-        self.assertEqual([], dr.unexplained(entries(night("B")[:2])), "its time has not come")
-        moved = silent[:2] + [line(-HOUR, f"armed occ=a round=0 rev=2 due={DUE + 9 * HOUR}")] + silent[2:]
-        self.assertEqual([], dr.unexplained(entries(moved)), "the plan was moved")
-        deleted = silent[:2] + [line(-60_000, "off occ=a round=0 rev=1")] + silent[2:]
-        self.assertEqual([], dr.unexplained(entries(deleted)))
-        suppressed = silent[:2] + [line(0, "closed occ=a round=0 rev=1 phase=SUPPRESSED")] + silent[2:]
-        self.assertEqual([], dr.unexplained(entries(suppressed)))
+    def missing(self, *lines: str, until: int = 2 * HOUR) -> list[str]:
+        start = night("B")[:2]
+        return [e.event for e in dr.unexplained(entries(start + list(lines)), DUE + until)]
+
+    def test_an_alarm_that_did_not_ring_is_found(self):
+        alive = line(2 * HOUR, "alive ready=true battery=80 power=true self=B")
+        self.assertEqual(["armed"], self.missing(alive))
+        self.assertEqual(["armed"], self.missing(), "the process died in the evening")
+        self.assertEqual([], self.missing(until=0), "its time has not come")
+        self.assertEqual([], self.missing(*night("B")[2:]))
+        self.assertEqual(["armed"], self.missing(line(-HOUR, "left-group"), alive), "its own alarm stays")
+        self.assertEqual(["closed"], self.missing(line(HOUR, "closed occ=a round=0 rev=1 phase=MISSED")))
+        self.assertEqual([], self.missing(line(0, "closed occ=a round=0 rev=1 phase=SUPPRESSED")))
+        self.assertEqual([], self.missing(line(-60_000, "off occ=a round=0 rev=1")))
+        later = line(-HOUR, f"armed occ=a round=0 rev=2 due={DUE + 9 * HOUR}")
+        self.assertEqual([], self.missing(later), "the plan was moved")
+
+    def test_a_refused_timer_is_found(self):
+        refused = line(-HOUR, f"arm-failed occ=a round=0 rev=1 due={DUE}")
+        self.assertEqual(["arm-failed"], self.missing(refused, until=-HOUR))
+        self.assertEqual([], self.missing(refused, line(-60_000, f"armed occ=a round=0 rev=1 due={DUE}"), until=0))
+
+    def test_a_snooze_needs_a_timer(self):
+        snooze = line(9_000, f"snooze occ=a round=1 rev=1 resume={DUE + 600_000} by=B msg=s")
+        again = [line(9_100, f"armed occ=a round=1 rev=1 due={DUE + 600_000}"), line(600_100, f"ring occ=a round=1 rev=1 due={DUE + 600_000}")]
+        self.assertEqual(["snooze"], self.missing(*night("B")[2:], snooze))
+        self.assertEqual([], self.missing(*night("B")[2:], snooze, *again))
+        suppressed = line(0, "closed occ=a round=0 rev=1 phase=SUPPRESSED")
+        self.assertEqual([], self.missing(suppressed, snooze), "this device stays silent")
+
+    def test_a_moved_date_does_not_lend_its_sound(self):
+        second = [line(HOUR, f"ring occ=a round=0 rev=2 due={DUE + HOUR}"), line(HOUR + 500, "sound occ=a round=0 rev=2")]
+        self.assertEqual(([500], 1), dr.ring_delays(entries(night("B")[:3] + second)))
+
+    def stops(self, *other: str, pressed: list[str] | None = None) -> tuple[list[int], int]:
+        return dr.stop_delays({"B": entries(night("B") + (pressed or PRESSED)), "O": entries(list(other))})
 
     def test_stop_on_another_device(self):
-        both = {"B": entries(night("B") + PRESSED), "O": entries(night("O") + HEARD)}
-        self.assertEqual(([900], 0), dr.stop_delays(both))
-        lost = {"B": both["B"], "O": entries(night("O") + [line(60_000, "silent occ=a round=0 rev=1")])}
-        self.assertEqual(([], 1), dr.stop_delays(lost))
-        quiet = {"B": both["B"], "O": entries(night("O")[:2])}
-        self.assertEqual(([], 0), dr.stop_delays(quiet), "nothing sounded there")
+        self.assertEqual(([900], 0), self.stops(*night("O"), *HEARD))
+        self.assertEqual(([], 1), self.stops(*night("O"), line(60_000, "silent occ=a round=0 rev=1")))
+        self.assertEqual(([], 0), self.stops(*night("O")[:2]), "nothing sounded there")
+        self.assertEqual(([], 1), self.stops(*night("O"), HEARD[0]), "the sound went on")
+
+    def test_two_stops(self):
+        own = [line(5_200, "stop occ=a round=0 rev=1 by=O msg=n"), line(5_250, "silent occ=a round=0 rev=1")]
+        self.assertEqual(([], 0), self.stops(*night("O"), *own))
+        late = [line(65_000, "stop occ=a round=0 rev=1 by=O msg=n"), line(65_050, "silent occ=a round=0 rev=1")]
+        self.assertEqual(1, self.stops(*night("O"), *late)[1], "the first Stop had not worked")
+
+    def test_a_ring_after_the_stop(self):
+        ring = [line(300_000, f"ring occ=a round=0 rev=1 due={DUE + 300_000}"), line(300_500, "sound occ=a round=0 rev=1")]
+        self.assertEqual(([], 1), self.stops(*night("O")[:2], *ring))
+        moved = [text.replace("rev=1", "rev=2") for text in ring]
+        self.assertEqual(([], 0), self.stops(*night("O")[:2], *moved), "the phone has moved the date")
 
     def test_pauses_and_broken_lines(self):
         self.assertEqual([4 * HOUR], dr.gaps(entries([line(0, "alive"), line(4 * HOUR, "alive"), line(5 * HOUR, "alive")])))
@@ -80,15 +117,26 @@ class DiaryReportTest(unittest.TestCase):
             (root / "O.log").write_text("\n".join(night("O")[:3]), encoding="utf-8")
             code, text = self.call(f"B={root / 'B'}")
             self.assertEqual(0, code)
-            self.assertIn("n=1 p50=800", text)
+            self.assertIn("p50=800", text)
             self.assertEqual(1, self.call(f"B={root / 'B'}", f"O={root / 'O.log'}")[0], "a ring without sound")
             self.assertEqual(2, self.call(f"X={root / 'missing'}")[0])
+            (root / "empty.log").write_text("", encoding="utf-8")
+            self.assertEqual(2, self.call(f"X={root / 'empty.log'}")[0])
+            (root / "cut.log").write_text("\n".join(night("B") + PRESSED + [line(HOUR, "full")]), encoding="utf-8")
+            self.assertEqual(1, self.call(f"B={root / 'cut.log'}")[0])
+            (root / "nobody.log").write_text("\n".join((night("O") + HEARD)[1:]), encoding="utf-8")
+            code, text = self.call(f"B={root / 'B'}", f"O={root / 'nobody.log'}")
+            self.assertEqual(1, code)
+            self.assertIn("UNKNOWN DEVICE", text)
+            hourly = (night("O") + HEARD)[1:] + [line(HOUR, "alive ready=true self=O")]
+            (root / "week.log").write_text("\n".join(hourly), encoding="utf-8")
+            self.assertEqual(0, self.call(f"B={root / 'B'}", f"O={root / 'week.log'}")[0])
 
     @staticmethod
     def call(*argv: str) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            return dr.main(list(argv)), out.getvalue()
+            return dr.main(["--until", str(DUE + 2 * HOUR), *argv]), out.getvalue()
 
 
 if __name__ == "__main__":

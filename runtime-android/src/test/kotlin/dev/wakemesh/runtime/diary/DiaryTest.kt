@@ -6,8 +6,10 @@ import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.CoreDevice
 import dev.wakemesh.runtime.core.DevicePair
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.PrivateUi
 import dev.wakemesh.runtime.core.daily
 import dev.wakemesh.runtime.core.occurrence
+import dev.wakemesh.runtime.core.removeStation
 import dev.wakemesh.runtime.core.startWithAlarm
 import dev.wakemesh.runtime.scheduling.FakeAudio
 import dev.wakemesh.runtime.security.OWN_UID
@@ -70,8 +72,24 @@ class DiaryTest {
         assertEquals(1, it.events().count("off"::equals))
         it.diary.clear()
         it.save(AlarmEdit.Remove(alarm.alarmId.value, it.onlyAlarm().latestRevision))
-        assertTrue(it.events().count("off"::equals) >= 1)
+        assertEquals(listOf("off"), it.events().filter("off"::equals), "the skipped date is not repeated")
     }
+
+    @Test
+    fun `a removal from the group explains only the alarms of the phone`() = runTest {
+        val pair = DevicePair(this, directory).apply { startWithAlarm() }
+        assertEquals(EditResult.SAVED, PrivateUi(pair.station, manages = true).edit(daily(pair.station, "08:00")))
+        val own = pair.station.onlyArmed("08:00")
+        val shared = pair.station.onlyArmed("07:00")
+        pair.station.diary.clear()
+        pair.removeStation()
+        assertTrue("left-group" in pair.station.diary)
+        val off = pair.station.diary.filter { it.startsWith("off") }.map { value(it, "occ") }
+        assertTrue(shared in off && own !in off, off.toString())
+    }
+
+    private fun CoreDevice.onlyArmed(time: String): String =
+        diary.filter { it.startsWith("armed") && it.endsWith("due=${at("2027-01-04T$time")}") }.map { value(it, "occ") }.distinct().single()
 
     @Test
     fun `a Stop has the same mark in the diaries of both devices`() = runTest {
@@ -93,7 +111,8 @@ class DiaryTest {
         it.press(PublicAction.STOP)
         it.core.reconcilePeriodically()
         assertTrue(it.diary.all(LINE::matches), it.diary.joinToString("\n"))
-        val ids = it.state.alarms.keys.map { id -> id.value } + it.state.self.value
+        // The generated IDs of this device have one prefix, the messages too.
+        val ids = it.state.alarms.keys.map { id -> id.value } + it.state.self.value + it.clock.now().bootId + "00000000-0000"
         assertFalse(it.diary.any { line -> ids.any(line::contains) })
         assertTrue("Private" !in it.diary.joinToString())
     }
@@ -116,7 +135,7 @@ class DiaryTest {
         assertTrue(it.diary.first().startsWith("open mode=LOCKED source=BOOT self="), it.diary.first())
         assertTrue("ring" in it.events())
         it.core.reconcilePeriodically()
-        assertTrue("alive ready=true battery=null power=null" in it.diary)
+        assertTrue("alive ready=true battery=null power=null self=${DiaryEvents.alias(it.state.self.value)}" in it.diary)
     }
 
     private val noon = Instant.parse("2027-01-04T12:00:00Z").toEpochMilli()
@@ -138,6 +157,8 @@ class DiaryTest {
         files.append(time(0), listOf("alive"))
         files.append(time(900, settled = false), listOf("open"))
         assertEquals(2, names().size)
+        files.append(time(1), listOf("alive"))
+        assertEquals(listOf("2027-01-04.log", "2027-01-05.log"), names(), "the future one goes when the clock is right")
     }
 
     @Test
@@ -151,7 +172,10 @@ class DiaryTest {
     fun `it stops at the limit of the day and goes on the next day`() {
         val files = DiaryFiles(directory, maxBytesPerDay = 100)
         repeat(50) { files.append(time(0), listOf("alive")) }
-        assertTrue(File(directory, "2027-01-04.log").length() in 50..100)
+        val lines = File(directory, "2027-01-04.log").readLines().map { it.substringAfterLast(' ') }
+        assertEquals(listOf("alive", "alive", "full"), lines)
+        repeat(50) { DiaryFiles(directory, maxBytesPerDay = 100).append(time(0), listOf("alive")) }
+        assertTrue(File(directory, "2027-01-04.log").length() < 1_200)
         files.append(time(1), listOf("alive"))
         assertEquals(2, names().size)
     }
