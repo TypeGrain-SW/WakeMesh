@@ -265,33 +265,50 @@ class NodeCore(
      */
     internal suspend fun removeMember(deviceId: String): Unit = serial { removeMember(runtime(WakeSource.SYSTEM), deviceId) }
 
-    /** Admission and removal are one queue item, as in [edit]. */
-    suspend fun removeMember(caller: Caller, sessionId: String, deviceId: String): RemovalResult = serial {
+    suspend fun removeMember(caller: Caller, sessionId: String, deviceId: String): GroupResult =
+        manage(caller, sessionId, "removal") { removeMember(it, deviceId) }
+
+    /**
+     * Stops waiting for a removed station. If it still works, it goes on ringing by its old plan: this phone no longer
+     * tells it anything. The person has confirmed that.
+     */
+    suspend fun forgetRemoved(caller: Caller, sessionId: String, deviceId: String): GroupResult =
+        manage(caller, sessionId, "forgetting") {
+            require(deviceId in it.stored.farewells) { "not a removed station" }
+            forgetFarewell(it, deviceId)
+        }
+
+    /** See the other [replaceSignKey]. */
+    suspend fun replaceSignKey(caller: Caller, sessionId: String): GroupResult =
+        manage(caller, sessionId, "key replacement") { replaceSignKey(it) }
+
+    /** Admission and [step] are one queue item, as in [edit]. */
+    private suspend fun manage(caller: Caller, sessionId: String, what: String, step: suspend (NodeRuntime) -> Unit) = serial {
         val runtime = runtime(WakeSource.SYSTEM)
         val access = admit(caller, sessionId, LocalCommand.Perform(Operation.MANAGE_MEMBERS), runtime.stored.state)
-        if (access == Admission.Allowed) tryToRemove(runtime, deviceId) else RemovalResult.REFUSED
+        if (access == Admission.Allowed) tryTo(runtime, what, step) else GroupResult.REFUSED
     }
 
-    private suspend fun tryToRemove(runtime: NodeRuntime, deviceId: String): RemovalResult = try {
-        removeMember(runtime, deviceId)
-        RemovalResult.REMOVED
+    private suspend fun tryTo(runtime: NodeRuntime, what: String, step: suspend (NodeRuntime) -> Unit): GroupResult = try {
+        step(runtime)
+        GroupResult.DONE
     } catch (e: StorageException) {
         publish(runtime)
-        notRemoved(e)
+        notDone(what, e)
     } catch (e: GeneralSecurityException) {
-        notRemoved(e)
+        notDone(what, e)
     } catch (e: CompositionException) {
-        notRemoved(e)
+        notDone(what, e)
     } catch (e: ProviderException) {
         // The key store of Android also throws this unchecked one.
-        notRemoved(e)
+        notDone(what, e)
     } catch (e: IllegalArgumentException) {
-        notRemoved(e)
+        notDone(what, e)
     }
 
-    private fun notRemoved(e: Exception): RemovalResult {
-        parts.log("A station was not removed: ${e.javaClass.simpleName}")
-        return RemovalResult.FAILED
+    private fun notDone(what: String, e: Exception): GroupResult {
+        parts.log("Failed $what: ${e.javaClass.simpleName}")
+        return GroupResult.FAILED
     }
 
     private suspend fun removeMember(runtime: NodeRuntime, deviceId: String) {
@@ -305,20 +322,30 @@ class NodeCore(
      * and the old key stays until all of them have confirmed it. The caller has already asked the owner.
      *
      * @throws StorageException when nothing was saved
-     * @throws IllegalArgumentException when this node is not the owner
-     * @throws IllegalStateException when a station has not confirmed the previous replacement
+     * @throws IllegalArgumentException when this node is not the owner or a station has not confirmed the previous
+     * replacement
      * @throws GeneralSecurityException when the key store makes no key or does not sign
      */
-    internal suspend fun replaceSignKey(): Unit = serial {
-        val runtime = runtime(WakeSource.SYSTEM)
+    internal suspend fun replaceSignKey(): Unit = serial { replaceSignKey(runtime(WakeSource.SYSTEM)) }
+
+    private suspend fun replaceSignKey(runtime: NodeRuntime) {
         val current = ownGroup(runtime)
         // The place of the old key is needed for the next one.
-        check(runtime.stored.keyChanges.isEmpty()) { "a station has not confirmed the last key" }
+        require(runtime.stored.keyChanges.isEmpty()) { "a station has not confirmed the last key" }
         val keys = signingKeys(runtime, current)
         val added = parts.signKeys().addSignKey(keys.signKey)
         val next = ownerWith(keys, runtime).replaceSignKey(current, added.signKey)
         putInForce(runtime, next, current.nextTrust, keyChangesTo(next, current, runtime.stored))
         forgetSpareSignKey(runtime)
+    }
+
+    private suspend fun forgetFarewell(runtime: NodeRuntime, deviceId: String) {
+        val stored = runtime.stored
+        runtime.commit(
+            stored.state, mustPersist = true, farewells = stored.farewells - deviceId, keyChanges = stored.keyChanges - deviceId,
+        )
+        forgetSpareSignKey(runtime)
+        publish(runtime)
     }
 
     private fun ownGroup(runtime: NodeRuntime): VerifiedMembership {
@@ -602,11 +629,7 @@ class NodeCore(
 
         override suspend fun leaveGroup() = leaveGroup(runtime)
 
-        override suspend fun forgetFarewell(peer: DeviceId) {
-            runtime.commit(state, mustPersist = true, farewells = farewells - peer.value, keyChanges = keyChanges - peer.value)
-            forgetSpareSignKey(runtime)
-            publish(runtime)
-        }
+        override suspend fun forgetFarewell(peer: DeviceId) = forgetFarewell(runtime, peer.value)
 
         override suspend fun forgetKeyChange(peer: DeviceId) {
             runtime.commit(state, mustPersist = true, keyChanges = keyChanges - peer.value)
@@ -662,7 +685,7 @@ class NodeCore(
             },
         )
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
-        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady())
+        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady(), runtime.stored.keyChanges.keys)
         mutableGroup.value = group
     }
 

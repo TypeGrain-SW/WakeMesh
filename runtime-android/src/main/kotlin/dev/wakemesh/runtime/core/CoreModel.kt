@@ -114,6 +114,8 @@ internal data class CoreView(
     val peers: Map<String, PeerContact>,
     /** Members that have told that an alarm may not ring there. */
     val notReady: Set<String>,
+    /** Devices that have not confirmed the new signing key of this phone, also removed ones. */
+    val awaitKey: Set<String> = emptySet(),
 )
 
 enum class ReadinessIssue { STORAGE_FAILED, EXACT_ALARMS_OFF, NOTIFICATIONS_OFF, FULL_SCREEN_OFF, OVER_APPS_OFF, ALARMS_MUTED }
@@ -136,16 +138,16 @@ enum class ConnectResult {
     FAILED,
 }
 
-/** Answer to the removal of a station. */
-enum class RemovalResult {
-    REMOVED,
+/** Answer to a change of the group by its owner: a station is removed or forgotten, the signing key is replaced. */
+enum class GroupResult {
+    DONE,
 
     /** The session has ended, may not manage members or needs a new confirmation of the person. */
     REFUSED,
 
     /**
-     * The storage or the keys do not work, or this is not a station of this phone. Over IPC also when the answer
-     * took too long: then the removal may still happen, and only the list of devices is right.
+     * The storage or the keys do not work, or the change is not possible now. Over IPC also when the answer took too
+     * long: then the change may still happen, and only the list of devices is right.
      */
     FAILED,
 }

@@ -19,7 +19,7 @@ import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
 import dev.wakemesh.runtime.core.ConnectResult
 import dev.wakemesh.runtime.core.EditResult
-import dev.wakemesh.runtime.core.RemovalResult
+import dev.wakemesh.runtime.core.GroupResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
 import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
@@ -81,7 +81,7 @@ private class FakeCore : ICore.Default(), CoreSource {
 
     var acceptsPairing = true
     var connection: String? = ConnectResult.STARTED.name
-    var removal: String? = RemovalResult.REMOVED.name
+    var removal: String? = GroupResult.DONE.name
 
     /** Runs before the answer to a removal. */
     var duringRemoval: () -> Unit = {}
@@ -130,6 +130,16 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return removal
             }
 
+            override fun forgetDevice(sessionId: String, deviceId: String): String? {
+                calls += "forget:$sessionId:$deviceId"
+                return removal
+            }
+
+            override fun replaceKey(sessionId: String): String? {
+                calls += "key:$sessionId"
+                return removal
+            }
+
             override fun connectDevice(sessionId: String, deviceId: String, address: String): String? {
                 calls += "connect:$deviceId:$address"
                 return connection
@@ -172,6 +182,7 @@ private fun schedule() = ScheduleParcel().apply {
             role = "OFFICE"
             canControlRing = true
             isLeaving = true
+            awaitsKey = true
         },
         DeviceParcel().apply {
             deviceId = "self"
@@ -439,7 +450,7 @@ class CoreClientsTest {
         val devices = checkNotNull(session.schedule.value).devices
         assertEquals(
             listOf(
-                LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true),
+                LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true, awaitsKey = true),
                 LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, address = "192.0.2.1"),
             ),
             devices,
@@ -473,9 +484,9 @@ class CoreClientsTest {
     fun `every answer to a removal has its own screen`() {
         val session = signIn()
         mapOf(
-            RemovalResult.REMOVED.name to PairingUi.Idle,
-            RemovalResult.REFUSED.name to PairingUi.Refused,
-            RemovalResult.FAILED.name to PairingUi.NotRemoved,
+            GroupResult.DONE.name to PairingUi.Idle,
+            GroupResult.REFUSED.name to PairingUi.Refused,
+            GroupResult.FAILED.name to PairingUi.NotRemoved,
             "NEWER" to PairingUi.NotRemoved,
             null to PairingUi.NotRemoved,
         ).entries.forEachIndexed { index, (answer, expected) ->
@@ -492,10 +503,29 @@ class CoreClientsTest {
     }
 
     @Test
+    fun `a station is forgotten and the key replaced, and every answer has its own screen`() {
+        val session = signIn()
+        listOf(
+            Triple(GroupResult.DONE.name, PairingUi.Idle, PairingUi.KeyReplaced),
+            Triple(GroupResult.REFUSED.name, PairingUi.Refused, PairingUi.Refused),
+            Triple(GroupResult.FAILED.name, PairingUi.NotRemoved, PairingUi.KeyNotReplaced),
+            Triple(null, PairingUi.NotRemoved, PairingUi.KeyNotReplaced),
+        ).forEachIndexed { index, (answer, forgotten, replaced) ->
+            core.removal = answer
+            session.forget("x")
+            eventually { core.calls.count { it == "forget:s1:x" } == index + 1 }
+            session.pairing.await { it == forgotten }
+            session.replaceKey()
+            eventually { core.calls.count { it == "key:s1" } == index + 1 }
+            session.pairing.await { it == replaced }
+        }
+    }
+
+    @Test
     fun `a late state of an ended pairing does not hide a removal`() {
         val session = signIn()
         val late = PairingParcel().apply { stage = "IDLE" }
-        core.removal = RemovalResult.FAILED.name
+        core.removal = GroupResult.FAILED.name
         var shown: PairingUi? = null
         core.duringRemoval = {
             core.privateCallback.onPairing("s1", late)

@@ -16,4 +16,6 @@ parcelable DeviceParcel {
     @nullable String plans;
     /** In the local network: of this device now, of another one when it was last seen. */
     @nullable String address;
+    /** It has not confirmed the new signing key of the phone. */
+    boolean awaitsKey;
 }
