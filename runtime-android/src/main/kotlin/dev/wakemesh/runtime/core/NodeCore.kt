@@ -1,5 +1,7 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.pairing.GroupOwner
+import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
@@ -26,8 +28,8 @@ import dev.wakemesh.runtime.scheduling.MessageSink
 import dev.wakemesh.runtime.scheduling.RingWatchdog
 import dev.wakemesh.runtime.scheduling.SnapshotRequester
 import dev.wakemesh.runtime.security.Admission
-import dev.wakemesh.runtime.security.DenyReason
 import dev.wakemesh.runtime.security.Caller
+import dev.wakemesh.runtime.security.DenyReason
 import dev.wakemesh.runtime.security.LocalCommand
 import dev.wakemesh.runtime.security.LocalCommandGate
 import dev.wakemesh.runtime.security.Operation
@@ -213,7 +215,7 @@ class NodeCore(
         runtime.nodeGroup()
     }
 
-    private fun NodeRuntime.nodeGroup() = stored.run { NodeGroup(state.self.value, state.household.membershipEpoch, group) }
+    private fun NodeRuntime.nodeGroup() = stored.run { NodeGroup(state.self.value, state.household.membershipEpoch, group, farewells) }
 
     /**
      * Puts a composition in force that was checked with [trust]: the state and the signed document are saved
@@ -230,6 +232,35 @@ class NodeCore(
         if (current?.message?.document != membership.message.document) putInForce(runtime, membership, trust)
     }
 
+    /**
+     * Takes a station out of the group of this phone. Its alarms move, see [Input.UpdateHousehold], and the station
+     * learns it now or at its next connection. The caller has already asked the owner.
+     *
+     * @throws StorageException when nothing was saved
+     * @throws IllegalArgumentException when this node is not the owner or [deviceId] is not one of its stations
+     * @throws java.security.GeneralSecurityException when the key store does not sign
+     */
+    suspend fun removeMember(deviceId: String): Unit = serial {
+        val runtime = runtime(WakeSource.SYSTEM)
+        if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
+        val current = requireNotNull(runtime.stored.group?.verified()) { "no group" }
+        val keys = parts.nodeKeys()
+        val self = NodeIdentity(runtime.stored.state.self.value, keys.tlsPublicKey, keys.signKey, keys.hpke.publicKey)
+        val next = GroupOwner(self, keys.signer).remove(current, deviceId)
+        putInForce(runtime, next, current.nextTrust)
+    }
+
+    /** The owner has taken this station out: only its own alarms stay (ADR-004). */
+    private suspend fun leaveGroup(runtime: NodeRuntime) {
+        val transition = engine.reduce(runtime.stored.state, Input.LeaveGroup, parts.now())
+        require(transition.reply.code == ResultCode.APPLIED) { "the owner cannot leave" }
+        // With the composition goes the trust in the former owner: an old one that comes again finds no group.
+        runtime.commit(transition.state, mustPersist = true, group = null, farewells = emptyMap())
+        parts.log("Removed from the group")
+        carryOut(runtime, transition.effects, WakeSource.SYSTEM)
+        runtime.delivery?.onGroupChanged()
+    }
+
     private suspend fun putInForce(runtime: NodeRuntime, membership: VerifiedMembership, trust: MembershipTrust) {
         val state = runtime.stored.state
         val household = membership.toHousehold()
@@ -238,9 +269,18 @@ class NodeCore(
         require(group.verified() != null) { "the composition was checked with another trust" }
         val transition = engine.reduce(state, Input.UpdateHousehold(household), parts.now())
         require(transition.reply.code == ResultCode.APPLIED) { "the composition is not newer" }
-        runtime.commit(transition.state, mustPersist = true, group)
+        runtime.commit(transition.state, mustPersist = true, group, runtime.stored.farewellsAfter(membership))
         carryOut(runtime, transition.effects, WakeSource.SYSTEM)
         runtime.delivery?.onGroupChanged()
+    }
+
+    /** Only the owner says farewell. A device that is a member again needs none. */
+    private fun StoredState.farewellsAfter(next: VerifiedMembership): Map<String, GroupRecord> {
+        val members = next.document.membersList.map { it.deviceId }.toSet()
+        val last = group?.takeIf { next.document.ownerId == state.self.value && it.trust.groupId == next.document.groupId }
+        val left = last?.verified()?.document?.membersList.orEmpty().map { it.deviceId } - members
+        val added = if (last == null) emptyMap() else left.associateWith { last }
+        return (farewells + added).filter { (id, record) -> id !in members && record.trust.groupId == next.document.groupId }
     }
 
     private fun admit(caller: Caller, sessionId: String, command: LocalCommand, state: State): Admission =
@@ -405,6 +445,7 @@ class NodeCore(
         lateinit var runtime: NodeRuntime
         override val state get() = runtime.stored.state
         override val group get() = runtime.stored.group
+        override val farewells get() = runtime.stored.farewells
         override val isSaved get() = runtime.isSaved
 
         /**
@@ -428,6 +469,13 @@ class NodeCore(
         }
 
         override suspend fun changeGroup(membership: VerifiedMembership, trust: MembershipTrust) = putInForce(runtime, membership, trust)
+
+        override suspend fun leaveGroup() = leaveGroup(runtime)
+
+        override suspend fun forgetFarewell(peer: DeviceId) {
+            runtime.commit(state, mustPersist = true, farewells = farewells - peer.value)
+            publish(runtime)
+        }
 
         /** The timers and messages of other inputs must not delay a Stop. A sound that starts here stops after it. */
         private fun silenceFirst(effects: List<Effect>): List<Effect> {

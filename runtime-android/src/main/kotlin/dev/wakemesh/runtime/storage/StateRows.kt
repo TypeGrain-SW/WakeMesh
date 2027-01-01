@@ -22,6 +22,7 @@ data class StateRows(
     val inbox: List<InboxRow>,
     val effects: List<EffectRow>,
     val membership: MembershipRow? = null,
+    val farewells: List<FarewellRow> = emptyList(),
 ) {
     /** @throws CorruptDataException when a row cannot be read; nothing is dropped silently. */
     fun toStored(): StoredState {
@@ -36,7 +37,7 @@ data class StateRows(
             presence = header.presence,
             bootId = header.bootId,
         )
-        return StoredState(state, node.sequence, membership?.toRecord())
+        return StoredState(state, node.sequence, membership?.toRecord(), farewells.associate { it.deviceId to it.toRecord() })
     }
 }
 
@@ -54,6 +55,8 @@ data class RowChanges(
     /** Null when it has not changed. */
     val membership: MembershipRow?,
     val deletesMembership: Boolean,
+    val farewells: List<FarewellRow>,
+    val deletedFarewells: List<String>,
 ) {
     companion object {
         /** Difference between two commits; [before] is null for a new node. */
@@ -79,6 +82,9 @@ data class RowChanges(
                 deletedEffects = removed(previous?.pendingEffects, next.pendingEffects).map { it.value },
                 membership = after.group?.takeIf { it != before?.group }?.toRow(),
                 deletesMembership = after.group == null && before?.group != null,
+                farewells = after.farewells.filter { (id, record) -> before?.farewells?.get(id) != record }
+                    .map { (id, record) -> record.toFarewell(id) },
+                deletedFarewells = removed(before?.farewells, after.farewells).toList(),
             )
         }
 
@@ -99,6 +105,19 @@ private fun GroupRecord.toRow() = MembershipRow(
 )
 
 private fun MembershipRow.toRecord() = GroupRecord(
+    MembershipTrust(groupId, ownerId, ByteString.copyFrom(ownerSignKey)),
+    ByteString.copyFrom(message),
+)
+
+private fun GroupRecord.toFarewell(deviceId: String) = FarewellRow(
+    deviceId = deviceId,
+    groupId = trust.groupId,
+    ownerId = trust.ownerId,
+    ownerSignKey = trust.ownerSignKey.toByteArray(),
+    message = message.toByteArray(),
+)
+
+private fun FarewellRow.toRecord() = GroupRecord(
     MembershipTrust(groupId, ownerId, ByteString.copyFrom(ownerSignKey)),
     ByteString.copyFrom(message),
 )

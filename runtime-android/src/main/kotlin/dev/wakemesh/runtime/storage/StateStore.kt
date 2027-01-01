@@ -4,7 +4,16 @@ import dev.wakemesh.domain.model.EffectId
 import dev.wakemesh.domain.model.State
 
 /** State together with the number of the commit that produced it. [group] is null while the node is alone. */
-data class StoredState(val state: State, val sequence: Long, val group: GroupRecord? = null)
+/**
+ * @property farewells removed devices that have not confirmed it yet, by device ID. Each with the last composition
+ * that it was in: only with that one it still understands this node.
+ */
+data class StoredState(
+    val state: State,
+    val sequence: Long,
+    val group: GroupRecord? = null,
+    val farewells: Map<String, GroupRecord> = emptyMap(),
+)
 
 sealed interface LoadResult {
     /** [damage] is set when a part of the data was lost and an older version is used. */
@@ -28,12 +37,17 @@ interface StateStore {
     suspend fun create(state: State): StoredState
 
     /**
-     * Atomically replaces [base] by [next] together with its Inbox, pending effects and [group].
+     * Atomically replaces [base] by [next] together with its Inbox, pending effects, [group] and [farewells].
      *
      * @throws StaleCommitException when [base] is not the last commit.
      * @throws StorageException when nothing was saved; the effects must not run then.
      */
-    suspend fun commit(base: StoredState, next: State, group: GroupRecord? = base.group): StoredState
+    suspend fun commit(
+        base: StoredState,
+        next: State,
+        group: GroupRecord? = base.group,
+        farewells: Map<String, GroupRecord> = base.farewells,
+    ): StoredState
 
     /** Diagnostic counter of executions of a pending effect. */
     suspend fun countAttempt(id: EffectId)

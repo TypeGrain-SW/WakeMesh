@@ -77,10 +77,15 @@ class MemoryStore : StateStore {
 
     override suspend fun create(state: State) = write(null, StoredState(state, 1))
 
-    override suspend fun commit(base: StoredState, next: State, group: GroupRecord?): StoredState {
+    override suspend fun commit(
+        base: StoredState,
+        next: State,
+        group: GroupRecord?,
+        farewells: Map<String, GroupRecord>,
+    ): StoredState {
         val actual = rows?.node?.sequence
         if (actual != base.sequence) throw StaleCommitException(base.sequence, actual)
-        return write(base, StoredState(next, base.sequence + 1, group))
+        return write(base, StoredState(next, base.sequence + 1, group, farewells))
     }
 
     override suspend fun countAttempt(id: dev.wakemesh.domain.model.EffectId) {
@@ -100,6 +105,7 @@ class MemoryStore : StateStore {
             },
             effects = replace(old?.effects, changes.effects, changes.deletedEffects) { it.effectId }.sortedBy { it.position },
             membership = changes.membership ?: old?.membership.takeUnless { changes.deletesMembership },
+            farewells = replace(old?.farewells, changes.farewells, changes.deletedFarewells) { it.deviceId },
         )
         return next
     }

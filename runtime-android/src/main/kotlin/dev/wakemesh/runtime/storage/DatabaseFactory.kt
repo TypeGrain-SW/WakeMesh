@@ -37,7 +37,15 @@ object WakeMeshMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE)
+    /** Removed devices that have not confirmed it. Before this version nothing could remove a device. */
+    private val FAREWELL = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `farewell` (`deviceId` TEXT NOT NULL, `groupId` TEXT NOT NULL, " +
+                "`ownerId` TEXT NOT NULL, `ownerSignKey` BLOB NOT NULL, `message` BLOB NOT NULL, PRIMARY KEY(`deviceId`))",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */

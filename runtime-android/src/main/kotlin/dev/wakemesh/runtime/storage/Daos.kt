@@ -33,6 +33,15 @@ interface StateDao {
     @Query("DELETE FROM membership")
     suspend fun deleteMembership()
 
+    @Query("SELECT * FROM farewell")
+    suspend fun farewells(): List<FarewellRow>
+
+    @Upsert
+    suspend fun putFarewells(rows: List<FarewellRow>)
+
+    @Query("DELETE FROM farewell WHERE deviceId = :deviceId")
+    suspend fun deleteFarewell(deviceId: String)
+
     @Upsert
     suspend fun putNode(row: NodeRow)
 
@@ -67,10 +76,10 @@ interface StateDao {
     @Transaction
     suspend fun readAll(): StateRows? {
         val node = node() ?: return null
-        return StateRows(node, alarms(), occurrences(), inbox(), effects(), membership())
+        return StateRows(node, alarms(), occurrences(), inbox(), effects(), membership(), farewells())
     }
 
-    /** State, Inbox, effect journal and composition change together or not at all. */
+    /** State, Inbox, effect journal, composition and farewells change together or not at all. */
     @Transaction
     suspend fun apply(expectedSequence: Long?, changes: RowChanges) {
         val actual = node()?.sequence
@@ -85,6 +94,8 @@ interface StateDao {
         putEffects(changes.effects)
         if (changes.deletesMembership) deleteMembership()
         changes.membership?.let { putMembership(it) }
+        changes.deletedFarewells.forEach { deleteFarewell(it) }
+        putFarewells(changes.farewells)
         putNode(changes.node)
     }
 }

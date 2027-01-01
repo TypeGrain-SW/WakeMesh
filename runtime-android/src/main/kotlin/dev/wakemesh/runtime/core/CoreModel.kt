@@ -70,8 +70,17 @@ class CoreParts(
  */
 data class PublicSnapshot(val station: PublicStationState, val otherStationMayRing: Boolean)
 
-/** This node and its group. [group] is null while the node is alone. */
-data class NodeGroup(val deviceId: String, val epoch: Long, val group: GroupRecord?)
+/**
+ * This node and its group. [group] is null while the node is alone.
+ *
+ * @property farewells see [dev.wakemesh.runtime.storage.StoredState.farewells]
+ */
+data class NodeGroup(
+    val deviceId: String,
+    val epoch: Long,
+    val group: GroupRecord?,
+    val farewells: Map<String, GroupRecord> = emptyMap(),
+)
 
 /** Input for private views. It never leaves the core process as a whole. */
 internal data class CoreView(val state: State, val facts: PlatformFacts, val storageOk: Boolean)
