@@ -1,6 +1,7 @@
 package dev.wakemesh.delivery
 
 import dev.wakemesh.domain.calendar.AlarmCalendar
+import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Occurrence
 import dev.wakemesh.domain.model.Phase
@@ -19,11 +20,14 @@ private fun State.outdatedUntilUtcMs(occurrence: Occurrence, nowUtcMs: Long): Lo
     val target = occurrence.targets[self] ?: return null
     // By the first ring of the date: a snooze has its own time, which no plan contains.
     if (plannedRingUtcMs(occurrence) == occurrence.baseUtcMs + target.offsetSec * MS_PER_SECOND) return null
+    val lateMs = nowUtcMs - target.triggerUtcMs
     return when {
         // It may be snoozed again, and nobody knows when it ends.
-        occurrence.phase == Phase.RINGING -> nowUtcMs + RINGING_RECHECK_MS
-        occurrence.isWaiting -> target.triggerUtcMs.takeIf { it > nowUtcMs }
-        else -> null
+        occurrence.phase == Phase.RINGING -> nowUtcMs + RECHECK_MS
+        // With a larger delay the engine closes it without a sound.
+        !occurrence.isWaiting || lateMs > Limits.LATE_MS -> null
+        lateMs >= 0 -> nowUtcMs + RECHECK_MS
+        else -> target.triggerUtcMs
     }
 }
 
@@ -36,5 +40,5 @@ private fun State.plannedRingUtcMs(occurrence: Occurrence): Long? {
     return (record.stamps[date] ?: AlarmCalendar.baseUtcMs(spec, date)) + target.offsetSec * MS_PER_SECOND
 }
 
-private const val RINGING_RECHECK_MS = 60_000L
+private const val RECHECK_MS = 60_000L
 private const val MS_PER_SECOND = 1_000L

@@ -841,6 +841,29 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a ring whose timer is late is reported like one that is ahead`() = onPair {
+        it.start()
+        it.connect()
+        val station = it.station.state.self.value
+        val ui = it.managing(it.phone)
+        assertEquals(EditResult.SAVED, ui.edit(daily(it.phone).copy(offsetsSec = mapOf(station to 0))))
+        runCurrent()
+        // The time has come, but the system has not delivered the timer yet.
+        listOf(it.phone, it.station).forEach { device -> device.clock.advanceTo(at("2027-01-04T07:00") + 1_000) }
+        val alarm = ui.views.last().alarms.single()
+        assertEquals(EditResult.SAVED, ui.edit(AlarmEdit.Remove(alarm.spec.alarmId.value, alarm.revision)))
+        runCurrent()
+        assertTrue(it.station.playing.isEmpty())
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:01")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
     fun `a snoozed alarm that is still planned does not look like an old plan`() = onPair {
         it.start()
         it.connect()
