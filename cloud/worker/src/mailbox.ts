@@ -97,8 +97,8 @@ export class Mailboxes {
   }
 
   /**
-   * Refuses when the device would miss a frame without knowing it. The device then compares its whole state with the
-   * others, continues from `resumeAfter` and names the number of losses it has dealt with in [resynced]. A loss that
+   * Refuses when the device would miss a frame without knowing it. The device then writes down that it has to compare
+   * its whole state, continues from `resumeAfter` and names the number of losses it knows of in [resynced]. A loss that
    * happens later changes the number, so it is never hidden. At worst the device compares once more than necessary.
    */
   requireNoGap(device: string, after: number, resynced: number): void {

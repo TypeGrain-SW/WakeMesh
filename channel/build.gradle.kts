@@ -13,6 +13,11 @@ dependencies {
     testRuntimeOnly(libs.junit.launcher)
 }
 
+tasks.test {
+    // RealRelayTest needs it. Another relay is another run.
+    inputs.property("relay", providers.environmentVariable("WAKEMESH_RELAY_URL").orElse(""))
+}
+
 // Rewrites the committed frame. Tests only open it.
 tasks.register<JavaExec>("generateFixtures") {
     description = "Regenerates src/test/resources/fixtures/channel/frame-v1.properties"
