@@ -59,6 +59,17 @@ class PairingAccessTest {
         return true
     }
 
+    /** The person goes on using the screen. */
+    private fun TestScope.useFor(ui: PrivateUi, durationMs: Long) {
+        var leftMs = durationMs
+        while (leftMs > 0) {
+            val stepMs = minOf(leftMs, SessionManager.IDLE_TIMEOUT_MS / 2)
+            advanceTimeBy(stepMs)
+            ui.client.touch(OWN_UID, ui.sessionId)
+            leftMs -= stepMs
+        }
+    }
+
     @Test
     fun `an ordinary session cannot pair`() = onDevice {
         val ui = PrivateUi(it)
@@ -149,14 +160,9 @@ class PairingAccessTest {
     @Test
     fun `an old confirmation is enough to cancel`() = onDevice {
         val ui = PrivateUi(it, manages = true)
-        repeat(16) { _ ->
-            advanceTimeBy(SessionManager.FRESH_AUTH_MS / 20)
-            ui.client.touch(OWN_UID, ui.sessionId)
-        }
         assertTrue(ui.pair(invite))
         val invitation = ui.invitation()
-        advanceTimeBy(SessionManager.FRESH_AUTH_MS / 4)
-        assertEquals(invitation, ui.pairing.last())
+        useFor(ui, SessionManager.FRESH_AUTH_MS)
         assertFalse(ui.pair(PairingCommand.Confirm))
         assertTrue(ui.pair(PairingCommand.Cancel))
         assertFalse(isOpen(invitation))
@@ -165,12 +171,44 @@ class PairingAccessTest {
     @Test
     fun `an old confirmation is not enough`() = onDevice {
         val ui = PrivateUi(it, manages = true)
-        repeat(20) { _ ->
-            advanceTimeBy(SessionManager.FRESH_AUTH_MS / 20)
-            ui.client.touch(OWN_UID, ui.sessionId)
-        }
+        useFor(ui, SessionManager.FRESH_AUTH_MS)
         assertTrue(ui.ended.isEmpty())
         assertFalse(ui.pair(invite))
+    }
+
+    /** Otherwise the session would end in the middle and the other device would only see a lost connection. */
+    @Test
+    fun `a pairing that would outlive the confirmation does not start`() = onDevice {
+        val role = DeviceRole.BEDROOM
+        listOf(
+            invite to 45_000L,
+            PairingCommand.Invite(withCode = false) to 45_000L,
+            PairingCommand.JoinByCode("code", role, emptySet()) to 165_000L,
+            PairingCommand.JoinByAddress("192.0.2.1", 4_000, role, emptySet()) to 165_000L,
+        ).forEach { (command, limitMs) ->
+            listOf(limitMs, 299_000L).forEach { ageMs ->
+                val ui = PrivateUi(it, manages = true)
+                useFor(ui, ageMs)
+                assertFalse(ui.pair(command), "$command after $ageMs ms")
+                assertTrue(ui.pairing.isEmpty())
+                ui.client.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a pairing may start until the confirmation is too old for all of it`() = onDevice {
+        val ui = PrivateUi(it, manages = true)
+        useFor(ui, 44_000)
+        assertTrue(ui.pair(invite))
+        ui.invitation()
+        advanceTimeBy(SessionManager.IDLE_TIMEOUT_MS * 3)
+        assertTrue(ui.ended.isEmpty())
+        assertTrue(ui.pair(PairingCommand.Cancel))
+
+        val phone = PrivateUi(it, manages = true)
+        useFor(phone, 164_000)
+        assertTrue(phone.pair(PairingCommand.JoinByCode("not a code", DeviceRole.BEDROOM, emptySet())))
     }
 
     @Test
