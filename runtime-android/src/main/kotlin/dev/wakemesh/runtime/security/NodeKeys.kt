@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import dev.wakemesh.channel.FrameSigner
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.TlsIdentity
+import dev.wakemesh.protocol.VerifiedMembership
 
 /** Identity of this node, see ADR-004. The private keys `tls` and `sign` never leave the Android Keystore. */
 class NodeKeys internal constructor(
@@ -12,9 +13,21 @@ class NodeKeys internal constructor(
     val signKey: ByteString,
     val signer: FrameSigner,
     val hpke: HpkeKeys,
+    /** While the signing key is being replaced, all that are here, by their public key (ADR-007). */
+    private val signers: Map<ByteString, FrameSigner> = mapOf(signKey to signer),
 ) {
     /** X.509 SubjectPublicKeyInfo, DER. Goes into `Member.tls_key`. */
     val tlsPublicKey: ByteString get() = ByteString.copyFrom(tls.certificate.publicKey.encoded)
+
+    /**
+     * The same node with the signing key that [composition] names for it. While there are two keys, nothing else tells
+     * which one the others expect, so a member always asks here. Null when that key is not here.
+     */
+    fun signingIn(composition: VerifiedMembership, deviceId: String): NodeKeys? =
+        composition.document.membersList.firstOrNull { it.deviceId == deviceId }?.let { signingWith(it.signKey) }
+
+    /** The same node with the signing key [key], or null when it is not here. */
+    fun signingWith(key: ByteString): NodeKeys? = signers[key]?.let { NodeKeys(tls, key, it, hpke, signers) }
 
     override fun toString(): String = "NodeKeys"
 }

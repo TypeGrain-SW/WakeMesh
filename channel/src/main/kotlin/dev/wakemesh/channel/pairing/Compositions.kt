@@ -77,6 +77,19 @@ class GroupOwner(private val self: NodeIdentity, private val signer: FrameSigner
         return sign(document.groupId, document.epoch + 1, others)
     }
 
+    /**
+     * The next composition, with [signKey] as the signing key of the owner. It is signed with the previous key, which
+     * the stations know. From then on only a [GroupOwner] with the new key makes compositions that they accept.
+     *
+     * @throws CompositionException also when a member has this key already
+     */
+    fun replaceSignKey(current: VerifiedMembership, signKey: ByteString): VerifiedMembership {
+        val document = current.document
+        require(document.ownerId == self.deviceId && signKey != self.signKey) { "not our composition or the same key" }
+        val members = document.membersList.map { if (it.deviceId == self.deviceId) it.toBuilder().setSignKey(signKey).build() else it }
+        return sign(document.groupId, document.epoch + 1, members)
+    }
+
     private fun sign(groupId: String, epoch: Long, members: List<Member>): VerifiedMembership {
         val document = MembershipDocument.newBuilder()
             .setGroupId(groupId).setEpoch(epoch).setOwnerId(self.deviceId).addAllMembers(members).build()

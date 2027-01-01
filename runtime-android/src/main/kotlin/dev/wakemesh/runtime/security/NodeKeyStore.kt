@@ -5,6 +5,7 @@ import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.google.protobuf.ByteString
+import dev.wakemesh.channel.FrameSigner
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.KeyWrapper
 import dev.wakemesh.channel.TlsIdentity
@@ -27,6 +28,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private const val PROVIDER = "AndroidKeyStore"
+
+/** Two places for a signing key. The second one is in use only after a replacement (ADR-007). */
+private val SIGN = listOf("sign", "sign2")
 
 /** The aliases belong to the whole process, not to one object. */
 private val LOCK = Any()
@@ -66,7 +70,7 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         is FileContent.Corrupt -> NodeKeysState.Unusable(stored.cause)
         is FileContent.Valid -> try {
             val identity = identity()
-            NodeKeysState.Ready(identity.with(HpkeKeys.unwrap(stored.value, wrapper(), identity.binding)))
+            NodeKeysState.Ready(identity.with(identity.unwrap(stored.value)))
         } catch (e: GeneralSecurityException) {
             NodeKeysState.Unusable(e)
         } catch (e: ProviderException) {
@@ -88,22 +92,60 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
         // Removes the rest of an interrupted creation.
         delete()
         generateSigning("tls") { setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256) }
-        generateSigning("sign") { setDigests(KeyProperties.DIGEST_SHA256) }
+        generateSign(SIGN.first())
         generateWrapping()
         val identity = identity()
         val hpke = HpkeKeys.generate()
-        hpkeFile.write(hpke.wrapped(wrapper(), identity.binding))
+        hpkeFile.write(hpke.wrapped(wrapper(), checkNotNull(identity.firstBinding)))
         identity.with(hpke)
     }
+
+    /**
+     * Makes another signing key next to [current], the one in the composition. It is in use only when a composition
+     * with it is in force. A key from an earlier attempt is lost, so nobody may need the previous one any more.
+     *
+     * @return the keys with the new one
+     * @throws StorageException, [GeneralSecurityException] or [ProviderException], and [current] still works then
+     */
+    fun addSignKey(current: ByteString): NodeKeys = synchronized(LOCK) {
+        val keys = require()
+        val used = placeOf(current)
+        // From now on the file does not depend on a signing key, so the old one can go later. Twice: the previous
+        // version stays as a fallback and has to open without that key too.
+        repeat(2) { hpkeFile.write(keys.hpke.wrapped(wrapper(), identity().binding)) }
+        val free = SIGN.first { it != used }
+        deleteKey(free)
+        generateSign(free)
+        val added = publicKey(free)
+        require().signingWith(added) ?: throw GeneralSecurityException("the new key is missing")
+    }
+
+    /** Forgets every signing key but [current]. @throws StorageException when [current] is not here */
+    fun keepSignKey(current: ByteString): Unit = synchronized(LOCK) {
+        require()
+        val used = placeOf(current)
+        SIGN.filter { it != used }.forEach(::deleteKey)
+    }
+
+    private fun placeOf(signKey: ByteString): String =
+        signPlaces().firstOrNull { publicKey(it) == signKey } ?: throw StorageException("The signing key is not here")
+
+    private fun signPlaces() = SIGN.filter { keystore.containsAlias(alias(it)) }
 
     /** @throws StorageException before the first unlock, nothing is deleted then. */
     fun delete(): Unit = synchronized(LOCK) {
         if (!isUnlocked()) throw StorageException("The storage is locked")
         hpkeFile.delete()
-        listOf("tls", "sign", "wrap").map(::alias).filter(keystore::containsAlias).forEach(keystore::deleteEntry)
+        (SIGN + "tls" + "wrap").forEach(::deleteKey)
+    }
+
+    private fun deleteKey(name: String) {
+        if (keystore.containsAlias(alias(name))) keystore.deleteEntry(alias(name))
     }
 
     private fun alias(name: String) = "$prefix.$name"
+
+    private fun generateSign(name: String) = generateSigning(name) { setDigests(KeyProperties.DIGEST_SHA256) }
 
     // TLS hashes the handshake itself and asks the Keystore to sign the result as it is (DIGEST_NONE).
     private fun generateSigning(name: String, allowDigests: KeyGenParameterSpec.Builder.() -> KeyGenParameterSpec.Builder) {
@@ -126,9 +168,22 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
 
     private fun identity() = Identity(
         tls = TlsIdentity(key("tls"), certificate("tls")),
-        signKey = key("sign"),
-        signPublic = ByteString.copyFrom(certificate("sign").publicKey.encoded),
+        signKeys = signPlaces().associate { publicKey(it) to key<PrivateKey>(it) }
+            .ifEmpty { throw GeneralSecurityException("key sign is missing") },
+        firstSign = SIGN.first().takeIf { it in signPlaces() }?.let(::publicKey),
     )
+
+    /** The file of a node whose signing key was never replaced is bound to that key too. */
+    private fun Identity.unwrap(stored: ByteArray): HpkeKeys {
+        val first = firstBinding ?: return HpkeKeys.unwrap(stored, wrapper(), binding)
+        return try {
+            HpkeKeys.unwrap(stored, wrapper(), first)
+        } catch (_: GeneralSecurityException) {
+            HpkeKeys.unwrap(stored, wrapper(), binding)
+        }
+    }
+
+    private fun publicKey(name: String): ByteString = ByteString.copyFrom(certificate(name).publicKey.encoded)
 
     private inline fun <reified K> key(name: String): K =
         keystore.getKey(alias(name), null) as? K ?: throw GeneralSecurityException("key $name is missing")
@@ -142,25 +197,33 @@ class NodeKeyStore(directory: File, private val prefix: String, private val isUn
 
 private class Identity(
     val tls: TlsIdentity,
-    val signKey: PrivateKey,
-    val signPublic: ByteString,
+    /** By their public keys. Not empty. */
+    val signKeys: Map<ByteString, PrivateKey>,
+    firstSign: ByteString?,
 ) {
-    /** Keys of two different creations must not be mixed. Both parts have a fixed length. */
-    val binding: ByteArray = "WakeMesh/node-keys/1".encodeToByteArray() + 0 +
-        tls.certificate.publicKey.encoded + signPublic.toByteArray()
+    private val tlsPublic = tls.certificate.publicKey.encoded
 
-    fun with(hpke: HpkeKeys) = NodeKeys(
-        tls = tls,
-        signKey = signPublic,
-        signer = { message ->
-            Signature.getInstance("SHA256withECDSA").run {
-                initSign(signKey)
-                update(message)
-                sign()
-            }
-        },
-        hpke = hpke,
-    )
+    /** Keys of two different creations must not be mixed. All parts have a fixed length. */
+    val binding: ByteArray = "WakeMesh/node-keys/2".encodeToByteArray() + 0 + tlsPublic
+
+    /** As the identity was created, before any replacement of the signing key. Null when that key is gone. */
+    val firstBinding: ByteArray? =
+        firstSign?.let { "WakeMesh/node-keys/1".encodeToByteArray() + 0 + tlsPublic + it.toByteArray() }
+
+    /** While there are two signing keys, only the composition knows which one is in use. */
+    fun with(hpke: HpkeKeys): NodeKeys {
+        val signers = signKeys.mapValues { (_, key) -> signer(key) }
+        val (signKey, signer) = signers.entries.first()
+        return NodeKeys(tls, signKey, signer, hpke, signers)
+    }
+
+    private fun signer(key: PrivateKey) = FrameSigner { message ->
+        Signature.getInstance("SHA256withECDSA").run {
+            initSign(key)
+            update(message)
+            sign()
+        }
+    }
 }
 
 /** AES-256-GCM in the Keystore, `iv(12) | ciphertext`. The Keystore chooses the IV. */
