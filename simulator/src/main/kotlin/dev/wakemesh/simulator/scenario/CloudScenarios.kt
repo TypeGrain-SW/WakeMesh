@@ -110,6 +110,19 @@ object CloudScenarios {
         },
     )
 
+    /** The phone still holds the plan when the composition changes, and has to seal it again. */
+    private val held = Scenario(
+        "cloud-held-over-change", "M5", evening(), "${TODAY}T10:00:00",
+        steps = steps {
+            at(PLAN, CloudOn(), SetAlarm(42, "07:00"))
+            at(AWAY, Isolate(P, true), CloudOffline(P, true))
+            at("2026-12-30T23:00:00", SetAlarm(43, "06:30"))
+            at("2026-12-30T23:30:00", SetMembers(listOf(P, B, O), epoch = 2, members = listOf(P, B, O)))
+            at("2026-12-31T01:00:00", ExpectRevision(B, 42), CloudOffline(P, false))
+            at("2026-12-31T01:00:05", ExpectRevision(B, 43), ExpectRevision(O, 43), ExpectReceipt(P, B, TODAY, "${TODAY}T06:30:00"))
+        },
+    )
+
     /** The owner removes the office tablet from afar: nothing more goes to it, and B follows the plan. */
     private val revoked = Scenario(
         "cloud-revoked-station", "M5", evening(), "${TODAY}T10:00:00", converges = false,
@@ -138,5 +151,5 @@ object CloudScenarios {
         }
     }
 
-    val all: List<Scenario> = crashes + listOf(epoch, revoked, plan, asleep, stop, t16, overflow, tiny)
+    val all: List<Scenario> = crashes + listOf(epoch, held, revoked, plan, asleep, stop, t16, overflow, tiny)
 }

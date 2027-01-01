@@ -85,8 +85,9 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     }
 
     /**
-     * The mailboxes can be used from now on: after the start of the process, or because the owner has turned the cloud
-     * on. Not for every new connection to the relay.
+     * The mailboxes can be used from now on: after the start of the process, because the owner has turned the cloud on,
+     * or after a change of the composition, when the node has dropped the frames that the relay did not have yet. Not
+     * for every new connection to the relay.
      */
     suspend fun onMailboxes() = mailboxPeers().forEach { peer ->
         postAll(peer)
@@ -94,8 +95,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     }
 
     /**
-     * Messages for this node were lost in its mailbox. Everybody is asked, because nobody knows who sent them. Returns
-     * after the requests are in the hands of the node.
+     * Messages for this node were lost in its mailbox. Everybody is asked, because nobody knows who sent them. At most
+     * once in [DeliveryPolicy.MAILBOX_LOSS_PAUSE_MS]: a later loss waits for the end of the pause, only in memory.
      */
     suspend fun onMailboxLoss() {
         val wait = lossPauseUntil - node.monotonicMs

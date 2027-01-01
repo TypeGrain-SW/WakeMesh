@@ -54,6 +54,9 @@ class Relay(
 
     fun onProcessEnd(station: Station) = held.getValue(station).clear()
 
+    /** The frames that [station] still holds are for the previous composition (ADR-009). */
+    fun onMembers(station: Station) = held.getValue(station).clear()
+
     /** Call after any change of a process. */
     fun refresh() {
         for (station in Station.entries.filter(::isThere)) {

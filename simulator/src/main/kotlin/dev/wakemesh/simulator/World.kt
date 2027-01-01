@@ -91,7 +91,11 @@ class World(val settings: WorldSettings, val seed: Long, val trace: Trace, val e
     /** The security layer hands a verified composition to one node. */
     fun updateHousehold(station: Station, household: Household) {
         val node = node(station)
-        node.guarded { node.apply(Input.UpdateHousehold(household), "security", "household") }
+        node.guarded {
+            node.apply(Input.UpdateHousehold(household), "security", "household")
+            relay.onMembers(station)
+            if (relay.isOn) node.delivery.run { onMailboxes() }
+        }
     }
 
     fun alias(id: AlarmId): String = aliases.getOrPut(id) { "alarm-${id.value.takeLast(4).trimStart('0')}" }

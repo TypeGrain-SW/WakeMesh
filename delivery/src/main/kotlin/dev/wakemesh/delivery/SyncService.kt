@@ -146,7 +146,8 @@ class SyncService internal constructor(
             }
             is SnapshotAssembly.Inconsistent -> {
                 unfinished.remove(page.snapshotId)
-                request(peer, "bad-snapshot")
+                // The open request in the mailbox has had its answer. With a pause: the next one may be as bad.
+                if (node.isConnected(peer)) request(peer, "bad-snapshot") else messenger.onMailboxLoss()
                 Reply(ResultCode.REJECTED, Reason.INVALID_STATE)
             }
             is SnapshotAssembly.Complete -> {

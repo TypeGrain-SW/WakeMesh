@@ -8,6 +8,7 @@ import dev.wakemesh.domain.model.Household
 import dev.wakemesh.domain.model.Input
 import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.OccurrenceId
+import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
@@ -16,6 +17,7 @@ import dev.wakemesh.protocol.AckResult
 import dev.wakemesh.protocol.DecodeResult
 import dev.wakemesh.protocol.Payload
 import dev.wakemesh.protocol.v1.Envelope
+import dev.wakemesh.protocol.v1.Snapshot
 import java.time.LocalDate
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -172,6 +174,49 @@ class MessengerTest {
         assertEquals(1, node.posts.size)
 
         pass(DeliveryPolicy.MAILBOX_LOSS_PAUSE_MS)
+        assertEquals(2, node.posts.size)
+    }
+
+    @Test
+    fun `a Stop goes both ways while there is a connection`() {
+        node.hasRelay = true
+        node.connected = true
+        val stop = Outbound.Stop(OccurrenceId(ALARM, LocalDate.of(2026, 12, 31)), planRevision = 1, round = 0)
+        run { messenger.enqueue(armed("a", round = 0).copy(messageId = MessageId("stop"), message = stop), "test") }
+
+        assertEquals(listOf("stop"), node.posts)
+        assertEquals(listOf("stop"), node.sent)
+    }
+
+    @Test
+    fun `one request for a comparison waits in a mailbox`() {
+        node.hasRelay = true
+        repeat(3) { run { messenger.sync.request(PHONE, "test") } }
+
+        assertEquals(1, node.posts.size)
+    }
+
+    @Test
+    fun `a request through a mailbox is returned once a day`() {
+        node.hasRelay = true
+        fun requests() = node.stored.values.count { it.payload is Payload.SyncRequest }
+        run { messenger.sync.onRequest(PHONE, "test") }
+        assertEquals(1, requests())
+        node.stored.clear()
+
+        node.utcMs += DeliveryPolicy.MAILBOX_TTL_MS / 2
+        run { messenger.sync.onRequest(PHONE, "test") }
+        assertEquals(0, requests())
+    }
+
+    @Test
+    fun `a snapshot that cannot be read is asked for again, but not without a pause`() {
+        node.hasRelay = true
+        run { messenger.sync.request(PHONE, "test") }
+        repeat(3) { number ->
+            val page = Snapshot.newBuilder().setSnapshotId("bad-$number").setWriterId(PHONE.value).setPage(2).setTotal(1).build()
+            run { messenger.sync.onPage(Origin.Remote(PHONE, MessageId("page-$number"), 1, node.utcMs), page, "test") }
+        }
         assertEquals(2, node.posts.size)
     }
 
