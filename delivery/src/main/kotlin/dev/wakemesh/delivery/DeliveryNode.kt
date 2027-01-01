@@ -6,6 +6,7 @@ import dev.wakemesh.domain.model.MessageId
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.State
 import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.v1.DeviceStatus
 
 data class MessageKey(val messageId: MessageId, val recipient: DeviceId)
 
@@ -65,6 +66,9 @@ interface DeliveryNode {
      * forgets the message. Throws when it cannot be stored, so that no answer is sent and the peer tries again.
      */
     suspend fun apply(inputs: List<Input>, cause: String, corr: String): List<Reply>
+
+    /** [peer] tells whether it can ring. A status that comes late may be older than the last one. */
+    fun onStatus(peer: DeviceId, status: DeviceStatus) = Unit
 
     /** Whether there is a connection now. A message for any other peer waits. */
     fun isConnected(peer: DeviceId): Boolean

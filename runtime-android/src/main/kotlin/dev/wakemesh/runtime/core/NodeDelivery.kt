@@ -26,9 +26,12 @@ import dev.wakemesh.protocol.MembershipOrder
 import dev.wakemesh.protocol.MembershipResult
 import dev.wakemesh.protocol.MembershipTrust
 import dev.wakemesh.protocol.Payload
+import dev.wakemesh.protocol.PowerMode
+import dev.wakemesh.protocol.Readiness
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
 import dev.wakemesh.protocol.confirmsApplied
+import dev.wakemesh.protocol.v1.DeviceStatus
 import dev.wakemesh.protocol.v1.Membership
 import dev.wakemesh.runtime.security.NodeKeys
 import dev.wakemesh.runtime.storage.GroupRecord
@@ -107,6 +110,9 @@ internal interface DeliveryHost {
     /** False while the memory knows more than the disk. */
     val isSaved: Boolean
 
+    /** False when an alarm of this device may not ring or may not be heard. */
+    val isReady: Boolean
+
     /** See [DeliveryNode.apply]. */
     suspend fun apply(inputs: List<Input>): List<Reply>
 
@@ -152,6 +158,10 @@ internal class NodeDelivery(
     /** Only in memory: after a restart the first connection tells more than an old time. */
     private val lastContacts = HashMap<DeviceId, Long>()
 
+    private val readiness = PeerReadiness()
+    private var lastTold: Boolean? = null
+    private var statusSeq = 0L
+
     suspend fun enqueue(effect: Effect.Broadcast) = messenger.enqueue(effect, effect.messageId.value)
 
     suspend fun requestSnapshot(peer: DeviceId) = messenger.sync.request(peer, "revision-conflict")
@@ -161,8 +171,33 @@ internal class NodeDelivery(
         lastContacts[peer] = utcMs
         if (peer.value in host.farewells) return sendFarewell(peer)
         sendGroup(peer)
+        readiness.onLinkUp(peer)
         messenger.onLinkUp(peer)
+        sendReadiness(peer)
     }
+
+    /** Called after everything that may change it. */
+    suspend fun tellReadiness() {
+        if (host.isReady == lastTold) return
+        lastTold = host.isReady
+        (state.household.members - state.self).filter(::isConnected).sortedBy { it.value }.forEach { sendReadiness(it) }
+    }
+
+    private suspend fun sendReadiness(peer: DeviceId) {
+        // By the clock, so that it usually grows after a restart too.
+        statusSeq = maxOf(statusSeq + 1, utcMs)
+        val status = DeviceStatus.newBuilder()
+            .setSeq(statusSeq)
+            // Nobody uses it yet, and a value that is not updated would mislead.
+            .setPowerMode(PowerMode.UNKNOWN.name)
+            .setReadiness((if (host.isReady) Readiness.READY else Readiness.NOT_READY).name)
+        lastContacts[peer]?.let(status::setLastSyncUtcMs)
+        messenger.sendStatus(peer, status.build())
+    }
+
+    override fun onStatus(peer: DeviceId, status: DeviceStatus) = readiness.onStatus(peer, status)
+
+    fun notReady(): Set<String> = readiness.notReady(state.household.members - state.self)
 
     /** The peer was there until now, or for at most the silence that ends a connection less. */
     fun onLinkDown(peer: DeviceId) {

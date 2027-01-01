@@ -6,6 +6,7 @@ import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.delivery.QueuedMessage
 import dev.wakemesh.domain.engine.Limits
 import dev.wakemesh.domain.engine.WakeEngine
+import dev.wakemesh.domain.model.ArmState
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.Effect
 import dev.wakemesh.domain.model.Household
@@ -162,6 +163,7 @@ class NodeCore(
         } else {
             publish(runtime)
             keepLink(runtime)
+            runtime.delivery?.tellReadiness()
         }
     }
 
@@ -486,6 +488,7 @@ class NodeCore(
         runtime.projectionSaved = runtime.executor.run(effects, source, Host(runtime))
         publish(runtime)
         keepLink(runtime)
+        runtime.delivery?.tellReadiness()
     }
 
     /** What the delivery of one opened storage may do with the core. */
@@ -495,6 +498,8 @@ class NodeCore(
         override val group get() = runtime.stored.group
         override val farewells get() = runtime.stored.farewells
         override val isSaved get() = runtime.isSaved
+        override val isReady get() = runtime.canRing(mutableView.value?.facts ?: parts.facts()) &&
+            state.occurrences.values.none { it.isWaiting && it.targets[state.self]?.armState == ArmState.FAILED }
 
         /**
          * A Stop of another device silences this one even when the disk refuses it (R4). But then the other
@@ -564,7 +569,7 @@ class NodeCore(
         val observations = StationObservations(
             batteryPercent = facts.batteryPercent,
             externalPower = facts.externalPower,
-            canRing = if (runtime.isUnknown) null else runtime.storageOk && facts.exactAlarms && facts.audible,
+            canRing = if (runtime.isUnknown) null else runtime.canRing(facts),
         )
         mutablePublic.value = PublicSnapshot(
             station = publicStates.build(state, parts.settings, observations, now),
@@ -573,15 +578,19 @@ class NodeCore(
             },
         )
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
-        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers())
+        mutableView.value = CoreView(state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady())
         mutableGroup.value = group
     }
 
+    private fun NodeRuntime.canRing(facts: PlatformFacts) = storageOk && facts.exactAlarms && facts.audible
+
     private fun NodeRuntime.peers(): Map<String, PeerContact> = delivery?.contacts().orEmpty()
+
+    private fun NodeRuntime.notReady(): Set<String> = delivery?.notReady().orEmpty()
 
     /** An answer or a connection changes only this, so the facts of the platform are not read again. */
     private fun publishPeers(runtime: NodeRuntime) {
-        mutableView.value = mutableView.value?.copy(peers = runtime.peers())
+        mutableView.value = mutableView.value?.copy(peers = runtime.peers(), notReady = runtime.notReady())
     }
 
     private fun isConfirmedByAll(state: State, input: Input): Boolean {
