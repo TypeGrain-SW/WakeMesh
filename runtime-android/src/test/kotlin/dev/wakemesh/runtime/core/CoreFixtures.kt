@@ -177,6 +177,10 @@ class CoreDevice(
                     override fun isConnected(peer: DeviceId) = transport.isConnected(peer)
 
                     override fun send(peer: DeviceId, frame: ByteArray) = transport.send(peer, frame)
+
+                    override fun addressOf(device: DeviceId) = transport.addressOf(device)
+
+                    override fun connectTo(peer: DeviceId, address: String) = transport.connectTo(peer, address)
                 },
                 log = { logs += it },
                 linkKeeper = { kept += it to (audio as? FakeAudio)?.playing.orEmpty().isNotEmpty() },

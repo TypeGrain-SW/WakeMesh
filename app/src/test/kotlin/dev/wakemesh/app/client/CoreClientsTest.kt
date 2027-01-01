@@ -128,6 +128,8 @@ private class FakeCore : ICore.Default(), CoreSource {
                 return removal
             }
 
+            override fun connectDevice(sessionId: String, deviceId: String, address: String) = pair("connect:$deviceId:$address")
+
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
                 beforeGrant()
@@ -171,6 +173,7 @@ private fun schedule() = ScheduleParcel().apply {
             role = "PHONE"
             isSelf = true
             isOwner = true
+            address = "192.0.2.1"
         },
     )
     alarms = arrayOf(
@@ -432,12 +435,23 @@ class CoreClientsTest {
         assertEquals(
             listOf(
                 LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true),
-                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
+                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false, address = "192.0.2.1"),
             ),
             devices,
         )
         assertEquals("1A2B-3C4D", devices.first().code)
         assertTrue(checkNotNull(session.schedule.value).mayNotRing)
+    }
+
+    @Test
+    fun `an address goes to the core, and a refusal is shown`() {
+        val session = signIn()
+        session.connectTo("x", "192.0.2.7")
+        eventually { "connect:x:192.0.2.7" in core.calls }
+        assertEquals(PairingUi.Idle, session.pairing.value)
+        core.acceptsPairing = false
+        session.connectTo("x", "192.0.2.7")
+        session.pairing.await { it == PairingUi.Refused }
     }
 
     @Test

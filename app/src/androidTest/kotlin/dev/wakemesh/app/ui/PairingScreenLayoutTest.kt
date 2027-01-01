@@ -14,6 +14,7 @@ import androidx.compose.ui.test.LayoutDirection
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.intl.LocaleList
@@ -50,6 +52,8 @@ import dev.wakemesh.app.ui.pairing.PairingScreen
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.pairing.readQr
+import dev.wakemesh.runtime.core.PeerContact
+import dev.wakemesh.runtime.core.PlanDelivery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -165,7 +169,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         compose.onNodeWithText(texts.getValue(R.string.linked_leaving)).performScrollTo().assertIsDisplayed()
         // Neither the phone nor the station that is already leaving has the button.
         compose.onAllNodesWithText(texts.getValue(R.string.linked_remove)).assertCountEquals(2)
-        val second = compose.onNode(hasContentDescription("CCCC", substring = true) and hasClickAction())
+        val second = compose.onNode(hasContentDescription("CCCC", substring = true) and hasText(texts.getValue(R.string.linked_remove)) and hasClickAction())
         second.performScrollTo().performClick()
         compose.onNode(hasText("CCCC", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         inQuestion(R.string.editor_cancel).performClick()
@@ -174,6 +178,31 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         second.performScrollTo().performClick()
         inQuestion(R.string.linked_remove).assertIsDisplayed().performClick()
         assertEquals(listOf("remove:1234cccc"), clicks)
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    /** The last known address is offered, and a text that is no address goes nowhere. */
+    @Test
+    fun anAddressIsEnteredOnlyForADeviceWithoutAConnection() {
+        fun contact(isConnected: Boolean) = PeerContact(isConnected, lastUtcMs = null, PlanDelivery.UNKNOWN)
+        ui = PairingUi.Idle
+        devices = listOf(
+            linked("aaaa0001", isSelf = true).copy(address = "192.0.2.1"),
+            linked("1234bbbb", StationRole.BEDROOM).copy(contact = contact(true), address = "192.0.2.2"),
+            linked("1234cccc", StationRole.OFFICE).copy(contact = contact(false), address = "192.0.2."),
+        )
+        show()
+        compose.onNodeWithText("192.0.2.1", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(texts.getValue(R.string.linked_connected), substring = true).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(texts.getValue(R.string.linked_enter_address)).assertCountEquals(1)
+        click(R.string.linked_enter_address)
+        inQuestion(R.string.linked_connect).assertIsDisplayed().assertIsNotEnabled()
+        val field = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        field.performImeAction()
+        assertEquals(emptyList<String>(), clicks)
+        field.performTextReplacement(" 192.0.2.33 ")
+        inQuestion(R.string.linked_connect).assertIsDisplayed().performClick()
+        assertEquals(listOf("connect:1234cccc:192.0.2.33"), clicks)
         compose.onAllNodes(isDialog()).assertCountEquals(0)
     }
 
@@ -221,11 +250,12 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
             DeviceConfigurationOverride.LayoutDirection(language.direction)
         val actions = PairingActions(
             onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onUnlock = {}, onClose = {},
-            onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" }, onCancel = { clicks += "cancel" },
+            onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" },
+            onConnect = { device, address -> clicks += "connect:$device:$address" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring).associateWith { stringResource(it) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring).associateWith { stringResource(it) }
                 WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing) }
             }
         }

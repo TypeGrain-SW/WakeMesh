@@ -74,6 +74,7 @@ private fun DeviceView.toParcel() = DeviceParcel().also {
     it.isConnected = contact?.isConnected == true
     it.lastContactUtcMs = contact?.lastUtcMs ?: ABSENT.toLong()
     it.plans = contact?.plans?.name
+    it.address = address
 }
 
 private fun AlarmView.toParcel() = AlarmViewParcel().also {

@@ -89,6 +89,8 @@ class PairingActions(
     val onDecline: () -> Unit,
     /** Takes a station out of the group, after a question. */
     val onRemove: (deviceId: String) -> Unit,
+    /** Connects to a device that was not found by itself. */
+    val onConnect: (deviceId: String, address: String) -> Unit,
     /** Ends the attempt or closes its result. */
     val onCancel: () -> Unit,
     /** Settings of the application, for a refused permission. */

@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import dev.wakemesh.channel.link.LinkTiming
 import dev.wakemesh.channel.link.PeerLinkEvents
 import dev.wakemesh.channel.link.PeerLinks
+import dev.wakemesh.channel.pairing.isAddress
 import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.runtime.core.NodeGroup
@@ -13,7 +14,9 @@ import dev.wakemesh.runtime.storage.StorageException
 import java.io.Closeable
 import java.io.IOException
 import java.net.BindException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.UnknownHostException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlin.random.Random
@@ -54,6 +57,11 @@ class LanTransport(
         // Without a connection the message stays in the queue and is sent again.
         val _ = session?.links?.send(peer.value, frame)
     }
+
+    override fun addressOf(device: DeviceId): String? = session?.addressOf(device.value)?.hostAddress
+
+    override fun connectTo(peer: DeviceId, address: String): Boolean =
+        isAddress(address) && session?.connectTo(peer.value, address) == true
 
     /** Works until it is cancelled. Blocks its thread for the key store and the sockets. */
     suspend fun run(groups: Flow<NodeGroup?>) {
@@ -205,6 +213,22 @@ class LanTransport(
             names.filterValues { !links.isConnected(it) }.forEach { (name, peer) ->
                 addresses.find(name)?.let { links.connect(peer, InetSocketAddress(it, lanPort(groupId, peer))) }
             }
+        }
+
+        fun addressOf(device: String): InetAddress? =
+            if (device == selfId) network?.address else addresses.find(lanName(groupId, device))
+
+        /** Without a network the address waits in [addresses] for the next one. */
+        fun connectTo(peer: String, text: String): Boolean {
+            if (peer == selfId || peer !in members) return false
+            val address = try {
+                InetAddress.getByName(text)
+            } catch (_: UnknownHostException) {
+                return false
+            }
+            addresses.save(lanName(groupId, peer), address)
+            if (network != null) links.connect(peer, InetSocketAddress(address, lanPort(groupId, peer)))
+            return true
         }
 
         /** The peer has found this node, perhaps from a new address. */

@@ -208,6 +208,8 @@ class PrivateAccess(
             showRemoval(result)
         }
 
+        override fun connectTo(deviceId: String, address: String) = pair { it.connectDevice(id, deviceId, address) }
+
         private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
 
         private fun pair(call: (IPrivateChannel) -> Boolean) = ordered {

@@ -54,6 +54,8 @@ data class DeviceView(
     val isLeaving: Boolean,
     /** Null for this device and for one that was removed. */
     val contact: PeerContact?,
+    /** In the local network: of this device now, of another one when it was last seen. */
+    val address: String?,
 )
 
 /** Private data of one station for a confirmed session. */
@@ -69,7 +71,7 @@ data class PrivateView(
 )
 
 internal object PrivateViewBuilder {
-    fun build(view: CoreView, zone: ZoneId, nowUtcMs: Long, role: Role): PrivateView = PrivateView(
+    fun build(view: CoreView, zone: ZoneId, nowUtcMs: Long, role: Role, addressOf: (DeviceId) -> String?): PrivateView = PrivateView(
         selfId = view.state.self.value,
         zone = zone,
         issues = issues(view),
@@ -78,7 +80,7 @@ internal object PrivateViewBuilder {
             .mapNotNull { record -> record.spec?.let { alarm(record, it, view, nowUtcMs) } }
             .sortedWith(compareBy({ it.spec.localTime }, { it.spec.alarmId.value })),
         canEdit = role >= scheduleRole(isOwner = view.state.self == view.state.household.ownerId),
-        devices = view.group?.let { devices(it, view.peers) }.orEmpty(),
+        devices = view.group?.let { devices(it, view.peers, addressOf) }.orEmpty(),
     )
 
     /**
@@ -92,26 +94,27 @@ internal object PrivateViewBuilder {
     private fun canChange(record: AlarmRecord, state: State): Boolean =
         record.writerId == state.self || record.writerId !in state.household.members
 
-    private fun devices(node: NodeGroup, peers: Map<String, PeerContact>): List<DeviceView> {
+    private fun devices(node: NodeGroup, peers: Map<String, PeerContact>, addressOf: (DeviceId) -> String?): List<DeviceView> {
+        fun Member.toView(ownerId: String?, isLeaving: Boolean, contact: PeerContact?) = DeviceView(
+            deviceId = deviceId,
+            role = role,
+            isSelf = deviceId == node.deviceId,
+            isOwner = deviceId == ownerId,
+            canControlRing = MemberRight.CONTROL_ACTIVE in knownRights,
+            isLeaving = isLeaving,
+            contact = contact,
+            address = addressOf(DeviceId(deviceId)),
+        )
+
         val document = node.group?.verified()?.document
-        val members = document?.membersList.orEmpty().map { it.toView(node, document?.ownerId, isLeaving = false, peers[it.deviceId]) }
+        val members = document?.membersList.orEmpty().map { it.toView(document?.ownerId, isLeaving = false, peers[it.deviceId]) }
         val leaving = node.farewells.mapNotNull { (id, last) ->
-            last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(node, ownerId = null, isLeaving = true, contact = null)
+            last.verified()?.document?.membersList?.find { it.deviceId == id }?.toView(ownerId = null, isLeaving = true, contact = null)
         }
         // The phone that is left alone has nothing to show about itself.
         val shown = members.takeIf { it.size > 1 }.orEmpty() + leaving
         return shown.sortedWith(compareBy({ !it.isOwner }, { it.isLeaving }, { it.role }, { it.deviceId }))
     }
-
-    private fun Member.toView(node: NodeGroup, ownerId: String?, isLeaving: Boolean, contact: PeerContact?) = DeviceView(
-        deviceId = deviceId,
-        role = role,
-        isSelf = deviceId == node.deviceId,
-        isOwner = deviceId == ownerId,
-        canControlRing = MemberRight.CONTROL_ACTIVE in knownRights,
-        isLeaving = isLeaving,
-        contact = contact,
-    )
 
     private fun issues(view: CoreView): Set<ReadinessIssue> = buildSet {
         if (!view.storageOk) add(ReadinessIssue.STORAGE_FAILED)

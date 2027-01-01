@@ -22,6 +22,7 @@ internal fun DeviceParcel.toLinked() = LinkedDevice(
     canControlRing = canControlRing,
     isLeaving = isLeaving,
     contact = plans?.let { PeerContact(isConnected, lastContactUtcMs.takeIf { last -> last >= 0 }, PlanDelivery.valueOf(it)) },
+    address = address,
 )
 
 /** Both processes come from one APK, so an unknown name can only be a defect. It must not look like a success. */

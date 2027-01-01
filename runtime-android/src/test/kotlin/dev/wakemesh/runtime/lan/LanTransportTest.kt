@@ -294,6 +294,27 @@ class LanTransportTest {
     }
 
     @Test
+    fun `an address from the owner connects at once and is used again later`() {
+        air.isBlocked = true
+        val owner = Node(15)
+        val office = Node(16)
+        val officeId = DeviceId(office.id)
+        assertFalse(owner.transport.connectTo(officeId, "127.0.0.1"))
+        val composition = owner.owner.found(GROUP, 2, office.identity.asMember(DeviceRole.OFFICE))
+        owner.join(composition)
+        office.join(composition)
+        await("address of this node") { owner.transport.addressOf(DeviceId(owner.id)) == "127.0.0.1" }
+        assertEquals(null, owner.transport.addressOf(officeId))
+
+        listOf("", "localhost", "127.0.0", "example.com").forEach { assertFalse(owner.transport.connectTo(officeId, it)) }
+        assertFalse(owner.transport.connectTo(DeviceId(owner.id), "127.0.0.1"))
+        assertFalse(owner.transport.connectTo(DeviceId(phone.id), "127.0.0.1"))
+        assertTrue(owner.transport.connectTo(officeId, "127.0.0.1"))
+        await("connection") { owner isConnectedTo office && office isConnectedTo owner }
+        assertEquals("127.0.0.1", owner.transport.addressOf(officeId))
+    }
+
+    @Test
     fun `a node whose usual port is taken still listens`() {
         ServerSocket(lanPort(GROUP, station.id), 1, InetAddress.getLoopbackAddress()).use {
             pair()

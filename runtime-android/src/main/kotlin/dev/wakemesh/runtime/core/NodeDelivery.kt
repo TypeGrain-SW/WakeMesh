@@ -48,6 +48,16 @@ interface PeerTransport {
 
     fun send(peer: DeviceId, frame: ByteArray)
 
+    /** Where [device] was last seen in the local network, and for this node where it listens now. */
+    fun addressOf(device: DeviceId): String? = null
+
+    /**
+     * The owner knows where [peer] is. Does not wait for the connection.
+     *
+     * @return false when it is not a member or [address] is not an address
+     */
+    fun connectTo(peer: DeviceId, address: String): Boolean = false
+
     /** A node that is alone or whose transport has not started yet. */
     object None : PeerTransport {
         override fun isConnected(peer: DeviceId) = false

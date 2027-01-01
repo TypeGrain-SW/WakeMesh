@@ -165,6 +165,12 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
         return blocking(RemovalResult.FAILED) { client.removeDevice(uid, sessionId, deviceId) }.name
     }
 
+    override fun connectDevice(sessionId: String?, deviceId: String?, address: String?): Boolean {
+        val uid = Binder.getCallingUid()
+        if (sessionId == null || deviceId == null || address == null) return false
+        return blocking(false) { client.connectDevice(uid, sessionId, deviceId, address) }
+    }
+
     private fun pair(sessionId: String?, command: PairingCommand): Boolean {
         val uid = Binder.getCallingUid()
         if (sessionId == null) return false
