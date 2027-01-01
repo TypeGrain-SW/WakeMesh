@@ -251,7 +251,17 @@ internal class NodeDelivery(
                 messenger.plans.isConfirmed(peer) -> PlanDelivery.CONFIRMED
                 else -> PlanDelivery.UNKNOWN
             }
-            peer.value to PeerContact(isConnected(peer), lastContacts[peer], plans, hasOtherGroup = peer in conflicts)
+            peer.value to PeerContact(isConnected(peer), lastContacts[peer], plans, hasOtherGroup = peer in conflicts, presence = presenceOf(peer))
+        }
+    }
+
+    /** Only the owner tells about its presence, so a station does not know what the other stations have heard. */
+    private fun presenceOf(peer: DeviceId): PlanDelivery {
+        val seq = state.presence.manualSeq
+        return when {
+            peer == state.household.ownerId || messenger.presence.isConfirmed(peer, seq) -> PlanDelivery.CONFIRMED
+            messenger.presence.isWaiting(peer) -> PlanDelivery.WAITING
+            else -> PlanDelivery.UNKNOWN
         }
     }
 

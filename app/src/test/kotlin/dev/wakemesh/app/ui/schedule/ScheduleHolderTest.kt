@@ -168,6 +168,17 @@ class ScheduleHolderTest {
     }
 
     @Test
+    fun `being away is sent once and its refusal is shown`() {
+        holder.setAway(LocalDate.parse("2027-01-10"))
+        await<ScheduleUi.Alarms> { it.isBusy }
+        holder.setAway(null)
+        session.answer.complete(EditResult.IN_PAST)
+
+        assertEquals(EditResult.IN_PAST, await<ScheduleUi.Alarms> { !it.isBusy && it.error != null }.error)
+        assertEquals(listOf("away:2027-01-10"), session.calls)
+    }
+
+    @Test
     fun `editing keeps the session alive`() {
         editValidDraft()
         assertTrue(session.touches > 0)
@@ -231,6 +242,11 @@ private class ScriptedSession : PrivateScheduleSession {
 
     override suspend fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean): EditResult {
         calls += "skip:$alarmId:$date:$skipped"
+        return answer.await()
+    }
+
+    override suspend fun setAway(returnDate: LocalDate?): EditResult {
+        calls += "away:$returnDate"
         return answer.await()
     }
 

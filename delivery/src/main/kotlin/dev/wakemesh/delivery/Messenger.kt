@@ -8,6 +8,7 @@ import dev.wakemesh.domain.model.OccurrenceId
 import dev.wakemesh.domain.model.Origin
 import dev.wakemesh.domain.model.Outbound
 import dev.wakemesh.domain.model.Phase
+import dev.wakemesh.domain.model.PresenceSource
 import dev.wakemesh.domain.model.Reply
 import dev.wakemesh.domain.model.ResultCode
 import dev.wakemesh.protocol.AckReason
@@ -30,6 +31,7 @@ import dev.wakemesh.protocol.v1.Envelope
 class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     val sync = SyncService(node, this, snapshotPageRecords)
     val plans = PlanConfirmations()
+    val presence = PresenceConfirmations()
 
     /** Volatile: current retry loop of every entry. */
     private val loops = HashMap<MessageKey, Int>()
@@ -44,13 +46,18 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
     /** Peers that get the status again after a pause. One pause for each, however many were refused. */
     private val statusRepeats = HashSet<DeviceId>()
 
+    /** The same for the presence of the owner. */
+    private val presenceRepeats = HashSet<DeviceId>()
+
     /** The process of the node ends. What is in the queue stays there. */
     fun reset() {
         loops.clear()
         encoded.clear()
         ahead.clear()
         statusRepeats.clear()
+        presenceRepeats.clear()
         plans.reset()
+        presence.reset()
         sync.reset()
     }
 
@@ -69,7 +76,9 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val useless = node.queue.all().filter { it.key.recipient !in members || it.expiresUtcMs <= node.utcMs }
         useless.forEach { giveUp(it) }
         plans.retain(members)
+        presence.retain(members)
         useless.filter { isMissed(it.payload.kind) }.map { it.key.recipient }.distinct().forEach { sync.request(it, "expired") }
+        useless.filter { it.payload.kind == Kind.PRESENCE_UPDATE }.map { it.key.recipient }.distinct().forEach { sync.sendPresence(it, "expired") }
     }
 
     /** Replaces a status that [peer] has not confirmed yet. Without a connection nothing is sent: the next one needs a new status. */
@@ -83,6 +92,8 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         val now = node.utcMs
         val expires = DeliveryPolicy.expiresUtcMs(effect.message, node.state, now)
         val payload = effect.message.toPayload(node.state.household.ownerId)
+        (effect.message as? Outbound.Presence)?.takeIf { it.source == PresenceSource.MANUAL }
+            ?.let { presence.onChanged(effect.recipients, it.seq) }
         enqueue(effect.messageId, effect.recipients, payload, expires, corr)
         when (val message = effect.message) {
             is Outbound.Stop -> watchDelivery(effect.messageId, message.occurrenceId)
@@ -119,6 +130,7 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
             node.trace("OUTBOX_EXPIRED", "deadline", entry.corr) { listOf("kind" to entry.payload.kind, "to" to key.recipient) }
             giveUp(entry)
             if (isMissed(entry.payload.kind)) sync.request(key.recipient, "expired")
+            if (entry.payload.kind == Kind.PRESENCE_UPDATE) sync.sendPresence(key.recipient, "expired")
             return
         }
         // Without a link the entry waits for the next one.
@@ -239,11 +251,14 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         if (DeliveryPolicy.isAction(kind)) node.apply(listOf(Input.PeerAck(origin, key.messageId, result)), "ack", corr)
         if (result == ResultCode.REJECTED) giveUp(entry) else drop(key)
         if (kind == Kind.SNAPSHOT && result != ResultCode.REJECTED) plans.onPageConfirmed(origin.senderId, key.messageId)
+        val told = (entry.payload as? Payload.PresenceUpdate)?.message
+        if (told?.manual == true && result != ResultCode.REJECTED) presence.onConfirmed(origin.senderId, told.seq)
         if (result == ResultCode.REJECTED) {
             // All pages were applied, but not every plan is in force there.
             if (kind == Kind.SNAPSHOT) plans.onLost(origin.senderId)
             node.trace("REJECTED_BY_PEER", ack.reason, corr) { listOf("kind" to kind, "from" to origin.senderId) }
             if (kind == Kind.DEVICE_STATUS && ack.reason == AckReason.EXPIRED.name) repeatStatusLater(origin.senderId)
+            if (told != null && ack.reason == AckReason.EXPIRED.name) repeatPresenceLater(origin.senderId)
             if (needsResync(kind)) node.later(RESYNC_MS) { sync.request(origin.senderId, "rejected") }
         }
     }
@@ -254,6 +269,14 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         node.later(DeliveryPolicy.STATUS_TTL_MS) {
             statusRepeats -= peer
             node.repeatStatus(peer)
+        }
+    }
+
+    private fun repeatPresenceLater(peer: DeviceId) {
+        if (!presenceRepeats.add(peer)) return
+        node.later(DeliveryPolicy.STATUS_TTL_MS) {
+            presenceRepeats -= peer
+            sync.sendPresence(peer, "expired")
         }
     }
 

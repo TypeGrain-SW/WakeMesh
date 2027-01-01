@@ -1,5 +1,7 @@
 package dev.wakemesh.app.ui.schedule
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -17,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.LocalUserActivity
 import dev.wakemesh.app.ui.common.reportsUserActivity
@@ -50,19 +53,22 @@ internal fun TimeDialog(initial: LocalTime, is24Hour: Boolean, onDismiss: () -> 
 @Composable
 internal fun DateDialog(
     initial: LocalDate?,
-    today: LocalDate,
+    /** Earlier dates cannot be chosen. */
+    first: LocalDate,
     locale: Locale,
     onDismiss: () -> Unit,
+    /** What the date is for, when the screen behind does not tell it. */
+    question: String? = null,
     onPick: (LocalDate) -> Unit,
 ) {
     val state = remember {
         DatePickerState(
             locale = locale,
             initialSelectedDateMillis = initial?.toUtcMillis(),
-            initialDisplayedMonthMillis = (initial ?: today).toUtcMillis(),
-            yearRange = minOf(today.year, initial?.year ?: today.year)..today.year + 1,
+            initialDisplayedMonthMillis = (initial ?: first).toUtcMillis(),
+            yearRange = minOf(first.year, initial?.year ?: first.year)..first.year + 1,
             selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today.toUtcMillis()
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= first.toUtcMillis()
             },
         )
     }
@@ -76,7 +82,12 @@ internal fun DateDialog(
             }
         },
         dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.editor_cancel)) } },
-    ) { DatePicker(state, Modifier.verticalScroll(rememberScrollState())) }
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            question?.let { Text(it, Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp)) }
+            DatePicker(state)
+        }
+    }
 }
 
 private fun LocalDate.toUtcMillis(): Long = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

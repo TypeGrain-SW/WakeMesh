@@ -16,6 +16,8 @@ interface IPrivateChannel {
     String save(String sessionId, in AlarmParcel alarm);
     String remove(String sessionId, String alarmId, long baseRevision);
     String skip(String sessionId, String alarmId, String date, boolean skip);
+    /** The owner is away until the start of this date, or at home when it is null. */
+    String setAway(String sessionId, @nullable String returnDate);
     /** Hides the notice that the phone has removed this station. */
     String dismissRemoval(String sessionId);
     /**

@@ -51,6 +51,8 @@ class ListActions(
     val onUnlockEditing: () -> Unit,
     val onClose: () -> Unit,
     val onRemovalSeen: () -> Unit = {},
+    /** The date of the return, or null when the owner is at home. */
+    val onAway: (returnDate: LocalDate?) -> Unit = {},
 )
 
 @Composable
@@ -75,6 +77,7 @@ fun AlarmListScreen(ui: ScheduleUi.Alarms, tick: ClockTick, actions: ListActions
             }
         }
         if (snapshot.wasRemoved) item { RemovedCard(ui.isBusy, actions.onRemovalSeen) }
+        item { PresenceCard(ui, tick, actions.onAway) }
         if (!snapshot.canEdit) item { StationCard(actions.onUnlockEditing) }
         items(snapshot.issues.sorted()) { IssueCard(it, actions.onFix) }
         items(snapshot.devices.filter { it.isLeaving }) { LeavingCard(it) }
@@ -178,6 +181,13 @@ private fun AlarmCard(item: AlarmItem, ui: ScheduleUi.Alarms, tick: ClockTick, a
         if (canChange) SkipButtons(item, tick, ui.isBusy, actions.onSkip)
         // An alarm that is off has no timers, so there is nothing to report about them.
         val shownTargets = if (draft.enabled && item.nextUtcMs != null) draft.targets else emptyMap()
+        if (shownTargets.isNotEmpty() && shownTargets.keys.all { id -> item.status.any { it.deviceId == id && it.isSilent } }) {
+            Text(
+                stringResource(R.string.away_rings_nowhere),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         shownTargets.forEach { (deviceId, delaySec) ->
             HorizontalDivider()
             StationStatusRow(
@@ -248,6 +258,7 @@ private fun StationStatusRow(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text("$name · ${delayText(delaySec)}", style = MaterialTheme.typography.titleSmall)
+        if (status?.isSilent == true) Text(stringResource(R.string.away_silent), style = MaterialTheme.typography.bodyMedium)
         StatusLine(R.string.status_armed, stringResource(armed.message()), armedColor(armed))
         if (!isSelf) StatusLine(R.string.status_contact, lastContact, MaterialTheme.colorScheme.onSurface)
         StatusLine(R.string.status_risk, stringResource(risk.message()), riskColor(risk))

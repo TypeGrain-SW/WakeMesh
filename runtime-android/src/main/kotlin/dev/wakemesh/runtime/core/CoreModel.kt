@@ -104,6 +104,8 @@ data class PeerContact(
     val plans: PlanDelivery,
     /** It has another composition of the group with the same epoch, so neither of the two replaces the other. */
     val hasOtherGroup: Boolean = false,
+    /** The same as [plans] for the last word of the owner about being away. CONFIRMED also when there is none, and for the owner. */
+    val presence: PlanDelivery = PlanDelivery.CONFIRMED,
 )
 
 /** Input for private views. It never leaves the core process as a whole. */

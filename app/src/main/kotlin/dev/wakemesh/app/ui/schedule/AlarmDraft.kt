@@ -27,6 +27,8 @@ data class AlarmDraft(
     val oneShotDate: LocalDate? = null,
     /** Station ID to delay in seconds. */
     val targets: Map<String, Int> = emptyMap(),
+    /** Those of the [targets] that stay silent while the owner is away. */
+    val homeOnly: Set<String> = emptySet(),
     val snoozeSec: Int = 10 * 60,
     val label: String = "",
 )
@@ -60,10 +62,16 @@ private fun isInFuture(date: LocalDate, time: LocalTime, now: ZonedDateTime): Bo
 }
 
 /** The other repeat mode stays in the editor for switching back, but it must not reach Core. */
-fun AlarmDraft.normalized(): AlarmDraft = when (repeat) {
-    RepeatMode.WEEKLY -> copy(oneShotDate = null, label = label.trim())
-    RepeatMode.ONCE -> copy(isoDays = emptySet(), label = label.trim())
+fun AlarmDraft.normalized(): AlarmDraft {
+    val common = copy(label = label.trim(), homeOnly = homeOnly intersect targets.keys)
+    return when (repeat) {
+        RepeatMode.WEEKLY -> common.copy(oneShotDate = null)
+        RepeatMode.ONCE -> common.copy(isoDays = emptySet())
+    }
 }
+
+/** While the owner is away this alarm rings nowhere. */
+val AlarmDraft.isSilentWhenAway: Boolean get() = targets.isNotEmpty() && homeOnly.containsAll(targets.keys)
 
 /** Moves by one step and lands on whole minutes, inside [range]. */
 fun stepSeconds(currentSec: Int, up: Boolean, range: IntRange): Int {

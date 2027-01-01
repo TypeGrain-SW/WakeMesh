@@ -13,4 +13,6 @@ parcelable ScheduleParcel {
     DeviceParcel[] devices;
     /** The phone has removed this station, and the person has not dismissed the notice. */
     boolean wasRemoved;
+    /** -1 when the owner is not away. */
+    long awayUntilUtcMs = -1;
 }

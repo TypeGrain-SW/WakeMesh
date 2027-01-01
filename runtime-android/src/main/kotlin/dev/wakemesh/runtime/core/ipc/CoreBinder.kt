@@ -116,13 +116,20 @@ private class PrivateChannel(private val client: ClientHub.PrivateClient) : IPri
     override fun remove(sessionId: String?, alarmId: String?, baseRevision: Long): String =
         edit(sessionId, alarmId?.let { AlarmEdit.Remove(it, baseRevision) })
 
+    override fun setAway(sessionId: String?, returnDate: String?): String {
+        val day = dayOf(returnDate)
+        return edit(sessionId, if (day == null && returnDate != null) null else AlarmEdit.Away(day))
+    }
+
     override fun skip(sessionId: String?, alarmId: String?, date: String?, skip: Boolean): String {
-        val day = try {
-            date?.let(LocalDate::parse)
-        } catch (_: DateTimeParseException) {
-            null
-        }
+        val day = dayOf(date)
         return edit(sessionId, if (alarmId == null || day == null) null else AlarmEdit.Skip(alarmId, day, skip))
+    }
+
+    private fun dayOf(date: String?): LocalDate? = try {
+        date?.let(LocalDate::parse)
+    } catch (_: DateTimeParseException) {
+        null
     }
 
     override fun dismissRemoval(sessionId: String?): String {

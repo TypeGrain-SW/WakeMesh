@@ -148,6 +148,8 @@ class ScheduleHolder(
 
     fun setSkipped(alarmId: String, date: LocalDate, skipped: Boolean) = runInList { it.setSkipped(alarmId, date, skipped) }
 
+    fun setAway(returnDate: LocalDate?) = runInList { it.setAway(returnDate) }
+
     fun dismissRemoval() = runInList { it.dismissRemoval() }
 
     private fun runInList(action: suspend (PrivateScheduleSession) -> EditResult) {
