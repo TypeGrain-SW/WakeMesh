@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { concat, fromBase64Url, isUuid, toBase64Url, uint64, uuidBytes } from "./bytes";
+import { createChallenge, readChallenge } from "./challenge";
 import { sameSecret, sha256, signedContext, verifySignature } from "./crypto";
 import { readFrameHeader } from "./frame";
 import { ApiError, parseNumber, readBody } from "./http";
@@ -14,7 +15,7 @@ import {
 } from "./limits";
 import { Mailboxes } from "./mailbox";
 import { type GroupInfo, Members } from "./members";
-import { RateLimiter } from "./rate";
+import { RateLimiter, networkOf } from "./rate";
 import { decodeKey, isSignedBy, readRoster } from "./roster";
 
 export interface Env {
@@ -42,7 +43,9 @@ interface StreamState {
 export class GroupRelay extends DurableObject<Env> {
   private readonly members = new Members(this.ctx.storage.sql);
   private readonly mailboxes = new Mailboxes(this.ctx.storage.sql);
-  private readonly rates = new RateLimiter();
+  /** Apart from each other: attempts of strangers must not use up what the members need. */
+  private readonly logins = new RateLimiter(MAX_LOGINS_PER_WINDOW);
+  private readonly requests = new RateLimiter(MAX_REQUESTS_PER_WINDOW);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -108,7 +111,7 @@ export class GroupRelay extends DurableObject<Env> {
       }
       Members.createTables(this.ctx.storage.sql);
       Mailboxes.createTables(this.ctx.storage.sql);
-      this.members.replace(roster, hash, now);
+      this.members.replace(roster, hash, now, crypto.getRandomValues(new Uint8Array(32)).buffer);
       for (const device of roster.members.keys()) this.mailboxes.open(device);
       return true;
     });
@@ -134,7 +137,7 @@ export class GroupRelay extends DurableObject<Env> {
       const isSameGroup = roster.route === info.route && roster.group === info.groupId && roster.owner === info.owner;
       if (!isSameGroup) throw new ApiError(403, "FORBIDDEN");
       if (roster.epoch <= info.epoch) throw new ApiError(409, "STALE_ROSTER", { epoch: info.epoch });
-      const changed = this.members.replace(roster, hash, now);
+      const changed = this.members.replace(roster, hash, now, info.challengeKey);
       for (const device of changed) this.mailboxes.dropDevice(device);
       for (const device of roster.members.keys()) this.mailboxes.open(device);
       return changed;
@@ -160,40 +163,39 @@ export class GroupRelay extends DurableObject<Env> {
   private async issueChallenge(request: Request): Promise<Response> {
     this.limitLogins(request);
     const { device } = await readJson(request);
-    this.requireGroup();
+    const { challengeKey } = this.requireGroup();
     if (!isUuid(device) || this.members.signKey(device) === null) throw new ApiError(403, "FORBIDDEN");
-    const value = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-    this.members.addChallenge(value, device, Date.now());
-    return Response.json({ challenge: value, expiresInMs: CHALLENGE_MS });
+    const challenge = await createChallenge(challengeKey, device, Date.now());
+    return Response.json({ challenge, expiresInMs: CHALLENGE_MS });
   }
 
   /** The signature covers the name of the server: a proof made for another server does not fit here. */
   private async openSession(request: Request, host: string): Promise<Response> {
     this.limitLogins(request);
-    const { device, challenge, signature } = await readJson(request);
-    const challengeBytes = fromBase64Url(challenge);
-    const signatureBytes = fromBase64Url(signature);
-    if (!isUuid(device) || typeof challenge !== "string" || challengeBytes === null || signatureBytes === null) {
-      throw new ApiError(400, "BAD_REQUEST");
-    }
-    const { route } = this.requireGroup();
+    const body = await readJson(request);
+    const device = body.device;
+    const signature = fromBase64Url(body.signature);
+    if (!isUuid(device) || signature === null) throw new ApiError(400, "BAD_REQUEST");
+    const { route, challengeKey } = this.requireGroup();
     const signKey = this.members.signKey(device);
-    if (signKey === null) throw new ApiError(403, "FORBIDDEN");
+    const challenge = await readChallenge(challengeKey, device, body.challenge);
+    if (signKey === null || challenge === null) throw new ApiError(403, "FORBIDDEN");
     const proof = signedContext(
       "session",
       uuidBytes(route),
       uuidBytes(device),
-      challengeBytes,
+      challenge.bytes,
       new TextEncoder().encode(host),
     );
-    const isProven = await verifySignature(decodeKey(signKey), signatureBytes, proof);
+    const isProven = await verifySignature(decodeKey(signKey), signature, proof);
     const token = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     const hash = await tokenHash(token);
     const now = Date.now();
 
     this.ctx.storage.transactionSync(() => {
       const isStillMember = this.members.signKey(device) === signKey;
-      if (!isProven || !isStillMember || !this.members.useChallenge(challenge, device, now)) {
+      const isFresh = challenge.expires > now;
+      if (!isProven || !isStillMember || !isFresh || !this.members.useChallenge(challenge.id, challenge.expires, now)) {
         throw new ApiError(403, "FORBIDDEN");
       }
       this.members.addSession(hash, device, now);
@@ -233,13 +235,7 @@ export class GroupRelay extends DurableObject<Env> {
   private async replay(request: Request, url: URL): Promise<Response> {
     const session = await this.readSession(request);
     const { after, resynced } = readPosition(url);
-    const now = Date.now();
-    const frames = this.ctx.storage.transactionSync(() => {
-      const { device } = this.requireMember(session, now);
-      this.mailboxes.dropExpired(now);
-      this.mailboxes.requireNoGap(device, after, resynced);
-      return this.mailboxes.page(device, after);
-    });
+    const frames = this.mailboxes.page(this.enterMailbox(session, after, resynced), after);
     const body = concat(
       ...frames.flatMap(({ cursor, frame }) => {
         const size = new Uint8Array(4);
@@ -254,6 +250,21 @@ export class GroupRelay extends DurableObject<Env> {
         "WakeMesh-More": frames.length === PAGE_FRAMES ? "1" : "0",
       },
     });
+  }
+
+  /**
+   * The losses are stored before the answer names their number. A refusal inside the transaction would undo them, and
+   * the next loss would get the same number.
+   */
+  private enterMailbox(session: string, after: number, resynced: number): string {
+    const device = this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      const member = this.requireMember(session, now);
+      this.mailboxes.dropExpired(now);
+      return member.device;
+    });
+    this.mailboxes.requireNoGap(device, after, resynced);
+    return device;
   }
 
   private async receive(request: Request): Promise<Response> {
@@ -273,13 +284,7 @@ export class GroupRelay extends DurableObject<Env> {
     const session = await this.readSession(request);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") throw new ApiError(426, "UPGRADE_REQUIRED");
     const { after, resynced } = readPosition(url);
-    const now = Date.now();
-    const device = this.ctx.storage.transactionSync(() => {
-      const member = this.requireMember(session, now);
-      this.mailboxes.dropExpired(now);
-      this.mailboxes.requireNoGap(member.device, after, resynced);
-      return member.device;
-    });
+    const device = this.enterMailbox(session, after, resynced);
     this.closeStreams(device, CLOSE.REPLACED, "REPLACED");
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [device]);
@@ -321,8 +326,9 @@ export class GroupRelay extends DurableObject<Env> {
     await this.scheduleCleanup();
   }
 
-  /** Sends what fits in the window. The rest follows the receipts. */
+  /** Sends what fits in the window. The rest follows the receipts, and by then it can be too old. */
   private pump(device: string): void {
+    this.ctx.storage.transactionSync(() => this.mailboxes.dropExpired(Date.now()));
     for (const socket of this.ctx.getWebSockets(device)) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const state = socket.deserializeAttachment() as StreamState;
@@ -359,7 +365,7 @@ export class GroupRelay extends DurableObject<Env> {
   }
 
   private limitLogins(request: Request): void {
-    this.rates.check(`login ${request.headers.get("CF-Connecting-IP")}`, MAX_LOGINS_PER_WINDOW, Date.now());
+    this.logins.check(networkOf(request.headers.get("CF-Connecting-IP")), Date.now());
   }
 
   /** Returns the hash of the token. The handler checks the session again in its last step. */
@@ -368,7 +374,7 @@ export class GroupRelay extends DurableObject<Env> {
     if (token === undefined) throw new ApiError(401, "SESSION_REQUIRED");
     const hash = await tokenHash(token);
     const now = Date.now();
-    this.rates.check(this.requireMember(hash, now).device, MAX_REQUESTS_PER_WINDOW, now);
+    this.requests.check(this.requireMember(hash, now).device, now);
     return hash;
   }
 

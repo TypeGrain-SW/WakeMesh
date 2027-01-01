@@ -1,5 +1,5 @@
 import { ApiError } from "./http";
-import { CHALLENGE_MS, MAX_SESSIONS_PER_DEVICE, SESSION_MS } from "./limits";
+import { MAX_SESSIONS_PER_DEVICE, SESSION_MS } from "./limits";
 import type { Roster } from "./roster";
 
 export interface GroupInfo extends Record<string, SqlStorageValue> {
@@ -9,6 +9,8 @@ export interface GroupInfo extends Record<string, SqlStorageValue> {
   epoch: number;
   documentHash: string;
   lastSeen: number;
+  /** Signs the challenges, so that an unfinished sign-in leaves nothing in the storage. */
+  challengeKey: ArrayBuffer;
 }
 
 /** The group, its current members and their sessions. Every method is synchronous, like in [Mailboxes]. */
@@ -24,10 +26,11 @@ export class Members {
         owner TEXT NOT NULL,
         epoch INTEGER NOT NULL,
         documentHash TEXT NOT NULL,
-        lastSeen INTEGER NOT NULL
+        lastSeen INTEGER NOT NULL,
+        challengeKey BLOB NOT NULL
       );
       CREATE TABLE member (device TEXT PRIMARY KEY, signKey TEXT NOT NULL) WITHOUT ROWID;
-      CREATE TABLE challenge (value TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE used_challenge (value TEXT PRIMARY KEY, expires INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE session (
         number INTEGER PRIMARY KEY AUTOINCREMENT,
         hash TEXT NOT NULL UNIQUE,
@@ -49,7 +52,7 @@ export class Members {
   }
 
   /** Stores the roster and returns devices whose earlier access has ended: removed ones and those with a new key. */
-  replace(roster: Roster, documentHash: string, now: number): string[] {
+  replace(roster: Roster, documentHash: string, now: number, challengeKey: ArrayBuffer): string[] {
     const ended = this.sql
       .exec<{ device: string; signKey: string }>("SELECT device, signKey FROM member")
       .toArray()
@@ -57,13 +60,14 @@ export class Members {
       .map(({ device }) => device);
     for (const device of ended) this.remove(device);
     this.sql.exec(
-      "INSERT OR REPLACE INTO info VALUES (1, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO info VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
       roster.route,
       roster.group,
       roster.owner,
       roster.epoch,
       documentHash,
       now,
+      challengeKey,
     );
     for (const [device, signKey] of roster.members) {
       this.sql.exec("INSERT OR IGNORE INTO member VALUES (?, ?)", device, signKey);
@@ -72,23 +76,15 @@ export class Members {
   }
 
   remove(device: string): void {
-    for (const table of ["member", "session", "challenge"]) {
-      this.sql.exec(`DELETE FROM ${table} WHERE device = ?`, device);
-    }
+    this.sql.exec("DELETE FROM member WHERE device = ?", device);
+    this.sql.exec("DELETE FROM session WHERE device = ?", device);
   }
 
-  /** One challenge waits at a time: asking again and again does not fill the storage. */
-  addChallenge(value: string, device: string, now: number): void {
-    this.sql.exec("DELETE FROM challenge WHERE device = ?", device);
-    this.sql.exec("INSERT INTO challenge VALUES (?, ?, ?)", value, device, now + CHALLENGE_MS);
-  }
-
-  /** True once for each challenge. */
-  useChallenge(value: string, device: string, now: number): boolean {
+  /** True once for each challenge. It is remembered as long as it could be used again. */
+  useChallenge(value: string, expires: number, now: number): boolean {
+    this.sql.exec("DELETE FROM used_challenge WHERE expires <= ?", now);
     return (
-      this.sql
-        .exec("DELETE FROM challenge WHERE value = ? AND device = ? AND expires > ? RETURNING 1", value, device, now)
-        .toArray().length > 0
+      this.sql.exec("INSERT OR IGNORE INTO used_challenge VALUES (?, ?) RETURNING 1", value, expires).toArray().length > 0
     );
   }
 

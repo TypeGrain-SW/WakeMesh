@@ -1,6 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHALLENGE_MS, IDLE_MS, MAX_LOGINS_PER_WINDOW, MAX_REQUESTS_PER_WINDOW, SESSION_MS } from "../src/limits";
+import { CHALLENGE_MS, IDLE_MS, MAX_LOGINS_PER_WINDOW, MAX_REQUESTS_PER_WINDOW, MAX_SESSIONS_PER_DEVICE, SESSION_MS } from "../src/limits";
+import { networkOf } from "../src/rate";
 import { Device, Home, rosterBody } from "./home";
 
 const START = Date.parse("2027-01-04T06:00:00Z");
@@ -12,6 +13,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -21,6 +23,21 @@ const tables = (home: Home) =>
     (_, { storage }) =>
       storage.sql.exec("SELECT COUNT(*) AS n FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").one().n,
   );
+
+const rows = (home: Home, table: string) =>
+  runInDurableObject(home.stub, (_, { storage }) => storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one().n);
+
+/** Changes the storage at the moment when a handler waits for the cryptography, as another request could. */
+async function duringSignatureCheck(home: Home, query: string, value: string): Promise<void> {
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  await runInDurableObject(home.stub, (_, { storage }) => {
+    vi.spyOn(crypto.subtle, "verify").mockImplementation(async (algorithm, ...rest) => {
+      const isValid = await verify(algorithm, ...rest);
+      if (algorithm !== "HMAC") storage.sql.exec(query, value);
+      return isValid;
+    });
+  });
+}
 
 async function challengeOf(home: Home, device: Device): Promise<string> {
   return (await (await home.challenge(device)).json<{ challenge: string }>()).challenge;
@@ -101,6 +118,43 @@ describe("session", () => {
     expect((await home.prove(home.bedroom, challenge)).status).toBe(403);
   });
 
+  it("does not depend on challenges that others ask for", async () => {
+    const home = await Home.open();
+    const challenge = await challengeOf(home, home.bedroom);
+    await home.challenge(home.bedroom);
+    expect((await home.prove(home.bedroom, challenge)).status).toBe(201);
+    expect(await rows(home, "used_challenge")).toBe(4);
+    advance(CHALLENGE_MS);
+    await home.signIn(home.bedroom);
+    expect(await rows(home, "used_challenge")).toBe(1);
+  });
+
+  it("is not given for a changed challenge", async () => {
+    const home = await Home.open();
+    const challenge = await challengeOf(home, home.bedroom);
+    const changed = (challenge.startsWith("A") ? "B" : "A") + challenge.slice(1);
+    expect((await home.prove(home.bedroom, changed)).status).toBe(403);
+    expect((await home.prove(home.bedroom, challenge.slice(0, 40))).status).toBe(403);
+  });
+
+  it("is kept for the last four sign-ins of a device", async () => {
+    const home = await Home.open();
+    const tokens: string[] = [];
+    for (let index = 0; index < MAX_SESSIONS_PER_DEVICE + 1; index++) {
+      const response = await home.prove(home.bedroom, await challengeOf(home, home.bedroom));
+      tokens.push((await response.json<{ token: string }>()).token);
+      advance(60_000);
+    }
+    const statuses = tokens.map(async (token) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      return (await home.request("GET", "/v1/mailbox?after=0", { headers })).status;
+    });
+    expect(await Promise.all(statuses)).toEqual([401, 200, 200, 200, 200]);
+    advance(SESSION_MS);
+    await home.signIn(home.phone);
+    expect(await rows(home, "session")).toBe(1);
+  });
+
   it("is not given to a stranger", async () => {
     const home = await Home.open();
     expect((await home.challenge(await Device.create())).status).toBe(403);
@@ -163,7 +217,8 @@ describe("revocation", () => {
     expect((await home.send(home.phone, home.office, "more")).status).toBe(403);
 
     expect(await home.replay(home.bedroom).then(({ status }) => status)).toBe(410);
-    expect(await home.read(home.bedroom, 0, 2)).toEqual([[1, "from the phone"]]);
+    expect(await home.read(home.bedroom, 0, 1)).toEqual([[1, "from the phone"]]);
+    expect(await rows(home, "accepted")).toBe(1);
   });
 
   it("is only for the owner, and not for the owner itself", async () => {
@@ -191,20 +246,11 @@ describe("revocation", () => {
     expect((await home.replay(home.bedroom)).status).toBe(200);
   });
 
-  it("wins over a session proof that is on its way", async () => {
+  it("wins over a session proof that is being checked", async () => {
     const home = await Home.open();
     const challenge = await challengeOf(home, home.office);
-    const [removal, session] = await Promise.all([
-      home.request("DELETE", `/v1/devices/${home.office.id}`, {}, home.phone),
-      home.prove(home.office, challenge),
-    ]);
-    expect(removal.status).toBe(204);
-    if (session.status === 201) {
-      const { token } = await session.json<{ token: string }>();
-      const headers = { Authorization: `Bearer ${token}` };
-      expect((await home.request("GET", "/v1/mailbox?after=0", { headers })).status).toBe(401);
-    }
-    expect((await home.challenge(home.office)).status).toBe(403);
+    await duringSignatureCheck(home, "DELETE FROM member WHERE device = ?", home.office.id);
+    expect((await home.prove(home.office, challenge)).status).toBe(403);
   });
 
   it("does not let a returned device use its old cursor for new frames", async () => {
@@ -217,7 +263,7 @@ describe("revocation", () => {
     await home.signIn(home.office);
     await home.send(home.phone, home.office, "3");
     expect((await home.replay(home.office, 1)).status).toBe(410);
-    expect(await home.read(home.office, 2, 2)).toEqual([[3, "3"]]);
+    expect(await home.read(home.office, 2)).toEqual([[3, "3"]]);
   });
 });
 
@@ -232,6 +278,12 @@ describe("roster", () => {
     expect((await home.publish({ route: crypto.randomUUID() })).status).toBe(403);
     expect((await home.publish({ owner: home.bedroom.id })).status).toBe(403);
     expect((await home.replay(home.office)).status).toBe(200);
+  });
+
+  it("is refused when the key of the owner changes while the signature is being checked", async () => {
+    const home = await Home.open();
+    await duringSignatureCheck(home, "UPDATE member SET signKey = 'new' WHERE device = ?", home.phone.id);
+    expect((await home.publish({ members: [home.phone] })).status).toBe(409);
   });
 
   /** ADR-007: the earlier key signs the roster with the new one. */
@@ -262,6 +314,27 @@ describe("limits", () => {
     expect(response.headers.get("Retry-After")).toBe("60");
     advance(60_000);
     expect((await home.challenge(home.bedroom)).status).toBe(200);
+  });
+
+  it("lets the members in when a crowd of strangers asks", async () => {
+    const home = await Home.open();
+    advance(60_000);
+    for (let start = 0; start < 1100; start += 100) {
+      const crowd = Array.from({ length: 100 }, (_, index) => `10.0.${start / 100}.${index}`).map((address) =>
+        home.request("POST", "/v1/challenges", { body: "x", headers: { "CF-Connecting-IP": address } }),
+      );
+      await Promise.all(crowd);
+    }
+    expect((await home.challenge(home.phone)).status).toBe(200);
+    expect((await home.send(home.bedroom, home.phone, "stop")).status).toBe(202);
+  });
+
+  it("counts an IPv6 network as one address", () => {
+    expect(networkOf("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+    expect(networkOf("2001:0DB8:0001:2::6")).toBe("2001:db8:1:2");
+    expect(networkOf("2001:db8::6")).toBe("2001:db8:0:0");
+    expect(networkOf("::1")).toBe("0:0:0:0");
+    expect(networkOf("192.0.2.1")).toBe("192.0.2.1");
   });
 
   it("slows down one device and not the others", async () => {

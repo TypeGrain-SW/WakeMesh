@@ -14,6 +14,9 @@ export const MAX_TTL_SECONDS = DAY_MS / SECOND_MS;
 export const MAX_QUEUED_FRAMES = 128;
 export const MAX_QUEUED_BYTES = 2 * 1024 * 1024;
 
+/** Keys of accepted frames that are kept per sender and recipient. A forgotten one costs only a duplicate. */
+export const MAX_REMEMBERED_KEYS = 1024;
+
 /** Frames in one page of a replay, and frames sent over a socket that wait for a receipt. */
 export const PAGE_FRAMES = 32;
 

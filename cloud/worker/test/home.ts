@@ -139,7 +139,7 @@ export class Home {
       "session",
       uuidBytes(this.route),
       uuidBytes(device.id),
-      decodeKey(challenge),
+      Uint8Array.from(decodeKey(challenge)),
       new TextEncoder().encode(host),
     );
     const signature = toBase64Url(await signer.sign(proof));

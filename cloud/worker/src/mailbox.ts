@@ -1,5 +1,5 @@
 import { ApiError } from "./http";
-import { MAX_QUEUED_BYTES, MAX_QUEUED_FRAMES, PAGE_FRAMES } from "./limits";
+import { MAX_QUEUED_BYTES, MAX_QUEUED_FRAMES, MAX_REMEMBERED_KEYS, PAGE_FRAMES } from "./limits";
 
 export interface QueuedFrame {
   cursor: number;
@@ -11,6 +11,7 @@ interface Counters extends Record<string, SqlStorageValue> {
   served: number;
   acked: number;
   lost: number;
+  losses: number;
 }
 
 /**
@@ -27,7 +28,8 @@ export class Mailboxes {
         last INTEGER NOT NULL DEFAULT 0,    -- newest cursor
         served INTEGER NOT NULL DEFAULT 0,  -- newest cursor the device was given
         acked INTEGER NOT NULL DEFAULT 0,   -- newest cursor the device has stored
-        lost INTEGER NOT NULL DEFAULT 0     -- newest cursor dropped without a receipt
+        lost INTEGER NOT NULL DEFAULT 0,    -- newest cursor dropped without a receipt
+        losses INTEGER NOT NULL DEFAULT 0   -- how many times something was dropped
       ) WITHOUT ROWID;
       CREATE TABLE frame (
         recipient TEXT NOT NULL,
@@ -39,13 +41,15 @@ export class Mailboxes {
       );
       CREATE INDEX frame_expires ON frame (expires);
       CREATE TABLE accepted (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
         sender TEXT NOT NULL,
         recipient TEXT NOT NULL,
         key TEXT NOT NULL,
         hash TEXT NOT NULL,
         expires INTEGER NOT NULL,
-        PRIMARY KEY (sender, recipient, key)
-      ) WITHOUT ROWID;
+        UNIQUE (sender, recipient, key)
+      );
+      CREATE INDEX accepted_order ON accepted (sender, recipient, number);
       CREATE INDEX accepted_expires ON accepted (expires);
     `);
   }
@@ -73,21 +77,40 @@ export class Mailboxes {
       .exec<{ last: number }>("UPDATE mailbox SET last = last + 1 WHERE device = ? RETURNING last", recipient)
       .one();
     this.sql.exec("INSERT INTO frame VALUES (?, ?, ?, ?, ?)", recipient, last, sender, expires, bytes);
-    this.sql.exec("INSERT INTO accepted VALUES (?, ?, ?, ?, ?)", sender, recipient, key, hash, expires);
+    this.sql.exec(
+      "INSERT INTO accepted (sender, recipient, key, hash, expires) VALUES (?, ?, ?, ?, ?)",
+      sender,
+      recipient,
+      key,
+      hash,
+      expires,
+    );
+    this.sql.exec(
+      `DELETE FROM accepted WHERE sender = ? AND recipient = ? AND number <=
+        (SELECT number FROM accepted WHERE sender = ? AND recipient = ? ORDER BY number DESC LIMIT 1 OFFSET ?)`,
+      sender,
+      recipient,
+      sender,
+      recipient,
+      MAX_REMEMBERED_KEYS,
+    );
   }
 
   /**
-   * Refuses when a frame after [after] is gone: the device has to compare its whole state with the others. It then
-   * continues from `resumeAfter` and names the loss it has dealt with in [resynced].
+   * Refuses when the device would miss a frame without knowing it. The device then compares its whole state with the
+   * others, continues from `resumeAfter` and names the number of losses it has dealt with in [resynced]. A loss that
+   * happens later changes the number, so it is never hidden. At worst the device compares once more than necessary.
    */
   requireNoGap(device: string, after: number, resynced: number): void {
-    const { last, acked, lost } = this.counters(device);
-    const gone = Math.max(lost, acked);
-    if (after <= last && gone <= Math.max(after, resynced)) return;
+    const { last, served, acked, lost, losses } = this.counters(device);
+    const isKnown = after >= acked && after <= last && !this.hasFrame(device, served, after);
+    if (isKnown && (lost <= after || resynced === losses)) return;
     const first = this.sql
       .exec<{ cursor: number | null }>("SELECT MIN(cursor) AS cursor FROM frame WHERE recipient = ?", device)
       .one().cursor;
-    throw new ApiError(410, "RESYNC_REQUIRED", { lost: gone, resumeAfter: first === null ? last : first - 1 });
+    const beforeFirst = first === null ? last : first - 1;
+    const resumeAfter = isKnown ? Math.max(after, beforeFirst) : beforeFirst;
+    throw new ApiError(410, "RESYNC_REQUIRED", { losses, resumeAfter });
   }
 
   page(device: string, after: number, limit = PAGE_FRAMES): QueuedFrame[] {
@@ -174,12 +197,22 @@ export class Mailboxes {
       )
       .toArray();
     for (const { recipient, cursor } of losses) {
-      this.sql.exec("UPDATE mailbox SET lost = MAX(lost, ?) WHERE device = ?", cursor, recipient);
+      this.sql.exec("UPDATE mailbox SET lost = MAX(lost, ?), losses = losses + 1 WHERE device = ?", cursor, recipient);
     }
     if (losses.length > 0) this.sql.exec(`DELETE FROM frame WHERE ${condition}`, ...values);
   }
 
+  private hasFrame(device: string, after: number, upTo: number): boolean {
+    return (
+      this.sql
+        .exec("SELECT 1 FROM frame WHERE recipient = ? AND cursor > ? AND cursor <= ? LIMIT 1", device, after, upTo)
+        .toArray().length > 0
+    );
+  }
+
   private counters(device: string): Counters {
-    return this.sql.exec<Counters>("SELECT last, served, acked, lost FROM mailbox WHERE device = ?", device).one();
+    return this.sql
+      .exec<Counters>("SELECT last, served, acked, lost, losses FROM mailbox WHERE device = ?", device)
+      .one();
   }
 }

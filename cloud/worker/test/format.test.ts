@@ -38,7 +38,9 @@ describe("frame made by the app", () => {
   });
 
   it("is refused without an error when the signature is not DER", async () => {
-    const broken = [new Uint8Array(), signature.slice(1), signature.slice(0, -1), concat(signature, new Uint8Array(1))];
+    // The length covers the extra byte, so only the numbers inside show it.
+    const trailing = concat(Uint8Array.of(0x30, (signature[1] ?? 0) + 1), signature.slice(2), new Uint8Array(1));
+    const broken = [new Uint8Array(), signature.slice(1), signature.slice(0, -1), concat(signature, new Uint8Array(1)), trailing];
     for (const bytes of broken) expect(await verifySignature(bedroomSignKey, bytes, signed)).toBe(false);
     expect(await verifySignature(new Uint8Array(91), signature, signed)).toBe(false);
   });

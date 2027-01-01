@@ -1,6 +1,6 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_BODY_BYTES, MAX_QUEUED_FRAMES, MAX_TTL_SECONDS, PAGE_FRAMES } from "../src/limits";
+import { MAX_BODY_BYTES, MAX_QUEUED_FRAMES, MAX_REMEMBERED_KEYS, MAX_TTL_SECONDS, PAGE_FRAMES } from "../src/limits";
 import { Home } from "./home";
 
 const START = Date.parse("2027-01-04T06:00:00Z");
@@ -70,6 +70,25 @@ describe("queue", () => {
     expect(await errorOf(response)).toEqual({ status: 409, error: "KEY_REUSED" });
   });
 
+  it("remembers a limited number of keys", async () => {
+    await home.send(home.phone, home.bedroom, "plan");
+    await runInDurableObject(home.stub, (_, { storage }) =>
+      storage.sql.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+          INSERT INTO accepted (sender, recipient, key, hash, expires) SELECT ?, ?, i, '', ? FROM n`,
+        MAX_REMEMBERED_KEYS,
+        home.phone.id,
+        home.bedroom.id,
+        START * 2,
+      ),
+    );
+    await home.send(home.phone, home.bedroom, "plan 2");
+    const { n } = await runInDurableObject(home.stub, (_, { storage }) =>
+      storage.sql.exec("SELECT COUNT(*) AS n FROM accepted").one(),
+    );
+    expect(n).toBe(MAX_REMEMBERED_KEYS);
+  });
+
   it("gives a long queue in pages", async () => {
     for (const text of numbers(PAGE_FRAMES + 1)) await home.send(home.phone, home.bedroom, text);
     const first = await home.replay(home.bedroom);
@@ -99,8 +118,8 @@ describe("loss", () => {
     advance(60_000);
 
     const answer = await errorOf(await home.replay(home.bedroom));
-    expect(answer).toEqual({ status: 410, error: "RESYNC_REQUIRED", lost: 2, resumeAfter: 0 });
-    expect(await home.read(home.bedroom, 0, 2)).toEqual([
+    expect(answer).toEqual({ status: 410, error: "RESYNC_REQUIRED", losses: 1, resumeAfter: 0 });
+    expect(await home.read(home.bedroom, 0, 1)).toEqual([
       [1, "long"],
       [3, "last"],
     ]);
@@ -113,7 +132,7 @@ describe("loss", () => {
     advance(61_000);
     await home.signIn(home.bedroom);
     const answer = await errorOf(await home.replay(home.bedroom));
-    expect(answer).toMatchObject({ status: 410, lost: 1, resumeAfter: 1 });
+    expect(answer).toMatchObject({ status: 410, losses: 1, resumeAfter: 1 });
     await home.send(home.phone, home.bedroom, "new plan");
     expect(await home.read(home.bedroom, 1, 1)).toEqual([[2, "new plan"]]);
   });
@@ -125,7 +144,54 @@ describe("loss", () => {
       advance(60_000);
       await home.send(home.phone, home.bedroom, text);
     }
-    expect(await errorOf(await home.replay(home.bedroom, 1))).toMatchObject({ status: 410, lost: 2, resumeAfter: 2 });
+    const lost = await runInDurableObject(home.stub, (_, { storage }) =>
+      storage.sql.exec("SELECT lost FROM mailbox WHERE device = ?", home.bedroom.id).one(),
+    );
+    expect(lost).toEqual({ lost: 2 });
+    expect(await errorOf(await home.replay(home.bedroom))).toMatchObject({ losses: 2, resumeAfter: 2 });
+  });
+
+  it("does not hide a loss that happens after the resync", async () => {
+    await home.send(home.phone, home.bedroom, "long", { ttl: 120 });
+    await home.send(home.phone, home.bedroom, "short", { ttl: 60 });
+    advance(60_000);
+    expect(await errorOf(await home.replay(home.bedroom))).toMatchObject({ losses: 1, resumeAfter: 0 });
+    advance(60_000);
+    expect(await errorOf(await home.replay(home.bedroom, 0, 1))).toMatchObject({ losses: 2, resumeAfter: 2 });
+    expect(await home.read(home.bedroom, 2, 2)).toEqual([]);
+  });
+
+  it("does not hide frames dropped between two pages", async () => {
+    await home.send(home.office, home.bedroom, "first", { ttl: 60 });
+    for (const text of numbers(PAGE_FRAMES + 4)) await home.send(home.office, home.bedroom, text, { ttl: 180 });
+    advance(60_000);
+    const { losses } = await errorOf(await home.replay(home.bedroom));
+    const page = await home.read(home.bedroom, 1, losses as number);
+    const after = page.at(-1)?.[0] ?? 0;
+    for (const text of numbers(MAX_QUEUED_FRAMES)) await home.send(home.office, home.bedroom, text);
+    const answer = await errorOf(await home.replay(home.bedroom, after, losses as number));
+    expect(answer).toMatchObject({ status: 410, resumeAfter: PAGE_FRAMES + 5 });
+  });
+
+  it("continues after what the device already has", async () => {
+    await home.send(home.phone, home.bedroom, "1");
+    await home.send(home.phone, home.bedroom, "2");
+    await home.read(home.bedroom);
+    await home.send(home.phone, home.bedroom, "old", { ttl: 60 });
+    advance(60_000);
+    expect(await errorOf(await home.replay(home.bedroom, 2))).toMatchObject({ losses: 1, resumeAfter: 2 });
+  });
+
+  it("refuses a cursor that it never gave, also when the queue is empty", async () => {
+    expect(await errorOf(await home.replay(home.bedroom, 5))).toMatchObject({ status: 410, resumeAfter: 0 });
+  });
+
+  it("does not let a device skip a frame it was not given", async () => {
+    await home.send(home.phone, home.bedroom, "1");
+    await home.send(home.phone, home.bedroom, "2");
+    const answer = await errorOf(await home.replay(home.bedroom, 1));
+    expect(answer).toMatchObject({ status: 410, resumeAfter: 0 });
+    expect((await home.acknowledge(home.bedroom, 2)).status).toBe(409);
   });
 
   it("does not count a frame as lost when the device has stored it", async () => {
@@ -142,8 +208,8 @@ describe("loss", () => {
       await home.send(home.phone, home.bedroom, text);
     }
     const answer = await errorOf(await home.replay(home.bedroom));
-    expect(answer).toMatchObject({ status: 410, lost: 3, resumeAfter: 0 });
-    const page = await home.read(home.bedroom, 0, 3);
+    expect(answer).toMatchObject({ status: 410, losses: 2, resumeAfter: 0 });
+    const page = await home.read(home.bedroom, 0, 2);
     expect(page.slice(0, 2)).toEqual([
       [1, "from the office"],
       [4, "3"],
@@ -154,7 +220,7 @@ describe("loss", () => {
     const big = "x".repeat(60_000);
     for (const text of numbers(36)) await home.send(home.phone, home.bedroom, text + big);
     const answer = await errorOf(await home.replay(home.bedroom));
-    expect(answer).toMatchObject({ status: 410, lost: 2, resumeAfter: 2 });
+    expect(answer).toMatchObject({ status: 410, losses: 2, resumeAfter: 2 });
   });
 
   it.each([5, 0])("does not trust a cursor the relay does not have any more: %i", async (after) => {
@@ -163,7 +229,7 @@ describe("loss", () => {
     await home.acknowledge(home.bedroom, 1);
     await home.send(home.phone, home.bedroom, "2");
     const answer = await errorOf(await home.replay(home.bedroom, after));
-    expect(answer).toMatchObject({ status: 410, lost: 1, resumeAfter: 1 });
+    expect(answer).toMatchObject({ status: 410, losses: 0, resumeAfter: 1 });
   });
 
   it("removes expired frames from the storage without a request", async () => {
@@ -270,6 +336,17 @@ describe("stream", () => {
     await home.send(home.phone, home.bedroom, "after the gap");
     await eventually(() => expect(stream.closeCode).toBe(4410));
     expect(stream.texts).toHaveLength(PAGE_FRAMES);
+  });
+
+  it("does not give a frame that has expired while it waited for a receipt", async () => {
+    const stream = await home.stream(home.bedroom);
+    for (const text of numbers(PAGE_FRAMES)) await home.send(home.phone, home.bedroom, text);
+    await home.send(home.phone, home.bedroom, "old", { ttl: 60 });
+    await eventually(() => expect(stream.texts).toHaveLength(PAGE_FRAMES));
+    advance(60_000);
+    stream.acknowledge(PAGE_FRAMES);
+    await eventually(() => expect(stream.closeCode).toBe(4410));
+    expect(stream.texts).not.toContain("old");
   });
 
   it("has one connection per device", async () => {
