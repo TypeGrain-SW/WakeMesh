@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.pairing.CompositionException
 import dev.wakemesh.channel.pairing.GroupOwner
 import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.delivery.QueuedMessage
@@ -48,6 +49,8 @@ import dev.wakemesh.runtime.storage.StateStore
 import dev.wakemesh.runtime.storage.StorageException
 import dev.wakemesh.runtime.storage.StoredState
 import dev.wakemesh.runtime.storage.toHousehold
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -238,10 +241,40 @@ class NodeCore(
      *
      * @throws StorageException when nothing was saved
      * @throws IllegalArgumentException when this node is not the owner or [deviceId] is not one of its stations
-     * @throws java.security.GeneralSecurityException when the key store does not sign
+     * @throws GeneralSecurityException when the key store does not sign
      */
-    suspend fun removeMember(deviceId: String): Unit = serial {
+    internal suspend fun removeMember(deviceId: String): Unit = serial { removeMember(runtime(WakeSource.SYSTEM), deviceId) }
+
+    /** Admission and removal are one queue item, as in [edit]. */
+    suspend fun removeMember(caller: Caller, sessionId: String, deviceId: String): RemovalResult = serial {
         val runtime = runtime(WakeSource.SYSTEM)
+        val access = admit(caller, sessionId, LocalCommand.Perform(Operation.MANAGE_MEMBERS), runtime.stored.state)
+        if (access == Admission.Allowed) tryToRemove(runtime, deviceId) else RemovalResult.REFUSED
+    }
+
+    private suspend fun tryToRemove(runtime: NodeRuntime, deviceId: String): RemovalResult = try {
+        removeMember(runtime, deviceId)
+        RemovalResult.REMOVED
+    } catch (e: StorageException) {
+        publish(runtime)
+        notRemoved(e)
+    } catch (e: GeneralSecurityException) {
+        notRemoved(e)
+    } catch (e: CompositionException) {
+        notRemoved(e)
+    } catch (e: ProviderException) {
+        // The key store of Android also throws this unchecked one.
+        notRemoved(e)
+    } catch (e: IllegalArgumentException) {
+        notRemoved(e)
+    }
+
+    private fun notRemoved(e: Exception): RemovalResult {
+        parts.log("A station was not removed: ${e.javaClass.simpleName}")
+        return RemovalResult.FAILED
+    }
+
+    private suspend fun removeMember(runtime: NodeRuntime, deviceId: String) {
         if (runtime.mode != StorageMode.FULL) throw StorageException("The main storage is not open")
         val current = requireNotNull(runtime.stored.group?.verified()) { "no group" }
         val keys = parts.nodeKeys()
@@ -517,8 +550,9 @@ class NodeCore(
                 it.delivery?.unconfirmed.orEmpty().isNotEmpty() && now <= it.baseUtcMs + Limits.WINDOW_MS
             },
         )
-        mutableView.value = CoreView(state, facts, runtime.storageOk)
-        mutableGroup.value = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
+        val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
+        mutableView.value = CoreView(state, facts, runtime.storageOk, group)
+        mutableGroup.value = group
     }
 
     private fun isConfirmedByAll(state: State, input: Input): Boolean {

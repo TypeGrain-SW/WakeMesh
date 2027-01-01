@@ -7,6 +7,7 @@ import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.PrivateScheduleSession
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
@@ -128,7 +129,7 @@ class PrivateAccess(
         override fun onPairing(sessionId: String, pairing: PairingParcel) {
             val state = pairing.toUi()
             synchronized(lock) {
-                mutableSession.value?.takeIf { it.id == sessionId && it.client === this }?.pairing?.value = state
+                mutableSession.value?.takeIf { it.id == sessionId && it.client === this }?.onPairing(state)
             }
         }
 
@@ -150,6 +151,19 @@ class PrivateAccess(
         /** Fair, so the calls reach Core in the order of the buttons. */
         private val pairingOrder = Mutex()
         private var touchedMs = Long.MIN_VALUE
+
+        /** From the start of a removal until its result is closed. Guarded by [lock]. */
+        private var showsRemoval = false
+
+        /** The last state of an ended pairing may come late. It must not replace a removal. Call it under [lock]. */
+        fun onPairing(state: PairingUi) {
+            if (!showsRemoval) pairing.value = state
+        }
+
+        private fun showRemoval(state: PairingUi) = synchronized(lock) {
+            showsRemoval = state != PairingUi.Idle
+            pairing.value = state
+        }
 
         override suspend fun save(draft: AlarmDraft) = edit { it.save(id, draft.toParcel()) }
 
@@ -179,19 +193,30 @@ class PrivateAccess(
         /** Nothing to cancel is fine too: the screen has to close either way. */
         override fun cancel() = pair {
             val _ = it.pairCancel(id)
-            pairing.value = PairingUi.Idle
+            showRemoval(PairingUi.Idle)
             true
+        }
+
+        override fun remove(deviceId: String) = ordered {
+            showRemoval(PairingUi.Removing)
+            val answer = scope.ipc(null) { client.channel?.removeDevice(id, deviceId) }
+            val result = when (RemovalResult.entries.find { it.name == answer }) {
+                RemovalResult.REMOVED -> PairingUi.Idle
+                RemovalResult.REFUSED -> PairingUi.Refused
+                RemovalResult.FAILED, null -> PairingUi.NotRemoved
+            }
+            showRemoval(result)
         }
 
         private fun rights(canControlRing: Boolean) = if (canControlRing) arrayOf(CONTROL_RIGHT) else emptyArray()
 
-        private fun pair(call: (IPrivateChannel) -> Boolean) {
-            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                pairingOrder.withLock {
-                    val isAccepted = scope.ipc(false) { client.channel?.let(call) ?: false }
-                    if (!isAccepted) pairing.value = PairingUi.Refused
-                }
-            }
+        private fun pair(call: (IPrivateChannel) -> Boolean) = ordered {
+            val isAccepted = scope.ipc(false) { client.channel?.let(call) ?: false }
+            if (!isAccepted) pairing.value = PairingUi.Refused
+        }
+
+        private fun ordered(work: suspend () -> Unit) {
+            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) { pairingOrder.withLock { work() } }
         }
 
         override fun touch() {

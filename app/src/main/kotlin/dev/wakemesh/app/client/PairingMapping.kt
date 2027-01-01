@@ -1,14 +1,25 @@
 package dev.wakemesh.app.client
 
 import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
+import dev.wakemesh.runtime.core.ipc.DeviceParcel
 import dev.wakemesh.runtime.core.ipc.PairingParcel
 import dev.wakemesh.runtime.core.ipc.PairingStage
 import dev.wakemesh.runtime.pairing.PairingProblem
 
 /** The only right of WM/1. */
 internal const val CONTROL_RIGHT = "CONTROL_ACTIVE"
+
+internal fun DeviceParcel.toLinked() = LinkedDevice(
+    deviceId = deviceId,
+    role = StationRole.entries.find { it.name == role },
+    isSelf = isSelf,
+    isOwner = isOwner,
+    canControlRing = canControlRing,
+    isLeaving = isLeaving,
+)
 
 /** Both processes come from one APK, so an unknown name can only be a defect. It must not look like a success. */
 internal fun PairingParcel.toUi(): PairingUi = when (PairingStage.entries.find { it.name == stage }) {

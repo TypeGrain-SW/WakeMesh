@@ -27,7 +27,7 @@ class PairingAwakeTest {
     fun theScreenStaysOnOnlyWhileThePairingRuns() {
         var ui by mutableStateOf<PairingUi>(PairingUi.Idle)
         lateinit var view: View
-        val actions = PairingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        val actions = PairingActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
         compose.setContent {
             view = LocalView.current
             WakeMeshTheme { PairingScreen(ui, PairingForm(), actions) }

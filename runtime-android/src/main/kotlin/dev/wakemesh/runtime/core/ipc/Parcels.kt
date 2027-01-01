@@ -8,6 +8,7 @@ import dev.wakemesh.domain.publicapi.PublicRinging
 import dev.wakemesh.domain.publicapi.PublicStationState
 import dev.wakemesh.runtime.core.AlarmEdit
 import dev.wakemesh.runtime.core.AlarmView
+import dev.wakemesh.runtime.core.DeviceView
 import dev.wakemesh.runtime.core.PrivateView
 import dev.wakemesh.runtime.core.PublicSnapshot
 import java.time.DateTimeException
@@ -59,6 +60,16 @@ fun PrivateView.toParcel() = ScheduleParcel().also { parcel ->
     parcel.issues = issues.map { it.name }.toTypedArray()
     parcel.alarms = alarms.map { it.toParcel() }.toTypedArray()
     parcel.canEdit = canEdit
+    parcel.devices = devices.map { it.toParcel() }.toTypedArray()
+}
+
+private fun DeviceView.toParcel() = DeviceParcel().also {
+    it.deviceId = deviceId
+    it.role = role
+    it.isSelf = isSelf
+    it.isOwner = isOwner
+    it.canControlRing = canControlRing
+    it.isLeaving = isLeaving
 }
 
 private fun AlarmView.toParcel() = AlarmViewParcel().also {

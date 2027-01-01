@@ -1,6 +1,7 @@
 package dev.wakemesh.app.ui.pairing
 
 import dev.wakemesh.runtime.pairing.PairingProblem
+import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 
 /** Names of WM/1. The phone itself is not a choice. */
@@ -36,10 +37,35 @@ sealed interface PairingUi {
 
     data object Done : PairingUi
 
+    /** A station is being removed. */
+    data object Removing : PairingUi
+
+    /** Refused or not answered in time. Only the list tells whether the station is gone. */
+    data object NotRemoved : PairingUi
+
     data class Failed(val problem: PairingProblem) : PairingUi
 
     /** Core wants a new confirmation of the person. */
     data object Refused : PairingUi
+}
+
+/** The devices linked with this one. Empty while it is alone. */
+data class LinkedDevice(
+    val deviceId: String,
+    /** Null for the phone and for a role that is not known to this version. */
+    val role: StationRole?,
+    val isSelf: Boolean,
+    val isOwner: Boolean,
+    val canControlRing: Boolean,
+    /** Removed, but it does not know it yet and may still ring by its old plan. */
+    val isLeaving: Boolean,
+) {
+    /** Tells two stations of one place apart: each shows its own code on its own screen. */
+    val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT).chunked(CODE_LENGTH / 2).joinToString("-")
+
+    private companion object {
+        const val CODE_LENGTH = 8
+    }
 }
 
 /** What must be the same on both screens. */
@@ -65,6 +91,9 @@ interface PairingSession {
     fun confirm()
 
     fun decline()
+
+    /** Takes a station out of the group of this phone. The list itself comes with the schedule. */
+    fun remove(deviceId: String)
 
     /** Also closes a result. */
     fun cancel()

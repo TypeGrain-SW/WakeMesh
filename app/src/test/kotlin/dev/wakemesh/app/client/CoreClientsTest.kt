@@ -6,6 +6,7 @@ import dev.wakemesh.app.ui.access.AccessUi
 import dev.wakemesh.app.ui.access.AccessViewModel
 import dev.wakemesh.app.ui.access.PrivateArea
 import dev.wakemesh.app.ui.pairing.Check
+import dev.wakemesh.app.ui.pairing.LinkedDevice
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.schedule.AlarmDraft
@@ -17,9 +18,11 @@ import dev.wakemesh.domain.publicapi.PublicReadiness
 import dev.wakemesh.runtime.core.ArmedStatus
 import dev.wakemesh.runtime.core.AlarmRisk
 import dev.wakemesh.runtime.core.EditResult
+import dev.wakemesh.runtime.core.RemovalResult
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
 import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
+import dev.wakemesh.runtime.core.ipc.DeviceParcel
 import dev.wakemesh.runtime.core.ipc.ICore
 import dev.wakemesh.runtime.core.ipc.IPrivateCallback
 import dev.wakemesh.runtime.core.ipc.IPrivateChannel
@@ -73,6 +76,10 @@ private class FakeCore : ICore.Default(), CoreSource {
     var saved: AlarmParcel? = null
 
     var acceptsPairing = true
+    var removal: String? = RemovalResult.REMOVED.name
+
+    /** Runs before the answer to a removal. */
+    var duringRemoval: () -> Unit = {}
 
     private fun pair(call: String): Boolean {
         calls += call
@@ -111,6 +118,13 @@ private class FakeCore : ICore.Default(), CoreSource {
 
             override fun pairCancel(sessionId: String) = pair("cancel")
 
+            override fun removeDevice(sessionId: String, deviceId: String): String? {
+                if (isDead) throw DeadObjectException()
+                calls += "remove:$sessionId:$deviceId"
+                duringRemoval()
+                return removal
+            }
+
             override fun finishAuth(requestId: String, method: String): String? {
                 calls += "finish:$requestId:$method"
                 beforeGrant()
@@ -142,6 +156,20 @@ private fun schedule() = ScheduleParcel().apply {
     selfId = "self"
     zoneId = "Asia/Jerusalem"
     issues = arrayOf(ReadinessIssue.EXACT_ALARMS_OFF.name)
+    devices = arrayOf(
+        DeviceParcel().apply {
+            deviceId = "1a2b3c4d"
+            role = "OFFICE"
+            canControlRing = true
+            isLeaving = true
+        },
+        DeviceParcel().apply {
+            deviceId = "self"
+            role = "PHONE"
+            isSelf = true
+            isOwner = true
+        },
+    )
     alarms = arrayOf(
         AlarmViewParcel().apply {
             alarm = AlarmParcel().apply {
@@ -356,6 +384,66 @@ class CoreClientsTest {
         session.pairing.await { it == PairingUi.Refused }
         session.cancel()
         session.pairing.await { it == PairingUi.Idle }
+    }
+
+    @Test
+    fun `the linked devices come with the schedule`() {
+        val session = signIn()
+        core.privateCallback.onSchedule("s1", schedule())
+        val devices = checkNotNull(session.schedule.value).devices
+        assertEquals(
+            listOf(
+                LinkedDevice("1a2b3c4d", StationRole.OFFICE, isSelf = false, isOwner = false, canControlRing = true, isLeaving = true),
+                LinkedDevice("self", role = null, isSelf = true, isOwner = true, canControlRing = false, isLeaving = false),
+            ),
+            devices,
+        )
+        assertEquals("1A2B-3C4D", devices.first().code)
+        assertTrue(checkNotNull(session.schedule.value).mayNotRing)
+    }
+
+    @Test
+    fun `every answer to a removal has its own screen`() {
+        val session = signIn()
+        mapOf(
+            RemovalResult.REMOVED.name to PairingUi.Idle,
+            RemovalResult.REFUSED.name to PairingUi.Refused,
+            RemovalResult.FAILED.name to PairingUi.NotRemoved,
+            "NEWER" to PairingUi.NotRemoved,
+            null to PairingUi.NotRemoved,
+        ).entries.forEachIndexed { index, (answer, expected) ->
+            core.removal = answer
+            session.remove("x")
+            eventually { core.calls.count { it == "remove:s1:x" } == index + 1 }
+            session.pairing.await { it == expected }
+        }
+        core.isDead = true
+        session.cancel()
+        session.pairing.await { it == PairingUi.Idle }
+        session.remove("x")
+        session.pairing.await { it == PairingUi.NotRemoved }
+    }
+
+    @Test
+    fun `a late state of an ended pairing does not hide a removal`() {
+        val session = signIn()
+        val late = PairingParcel().apply { stage = "IDLE" }
+        core.removal = RemovalResult.FAILED.name
+        var shown: PairingUi? = null
+        core.duringRemoval = {
+            core.privateCallback.onPairing("s1", late)
+            shown = session.pairing.value
+        }
+        session.remove("x")
+        session.pairing.await { it == PairingUi.NotRemoved }
+        assertEquals(PairingUi.Removing, shown)
+        core.privateCallback.onPairing("s1", late)
+        assertEquals(PairingUi.NotRemoved, session.pairing.value)
+
+        session.cancel()
+        session.pairing.await { it == PairingUi.Idle }
+        core.privateCallback.onPairing("s1", PairingParcel().apply { stage = "PREPARING" })
+        assertEquals(PairingUi.Preparing, session.pairing.value)
     }
 
     @Test
