@@ -44,6 +44,7 @@ import dev.wakemesh.app.ui.common.ClockTick
 import dev.wakemesh.app.ui.common.LocalUserActivity
 import dev.wakemesh.app.ui.common.dayName
 import dev.wakemesh.app.ui.common.formatDate
+import dev.wakemesh.app.ui.common.formatMoment
 import dev.wakemesh.app.ui.common.formatTime
 import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.common.orderedIsoDays
@@ -93,7 +94,7 @@ fun AlarmEditorScreen(ui: ScheduleUi.Editing, tick: ClockTick, actions: EditorAc
             style = MaterialTheme.typography.bodySmall,
         )
         RepeatSection(draft, tick.style.locale, actions.onChange) { dialog = EditorDialog.DATE }
-        TargetsSection(ui, actions.onChange)
+        TargetsSection(ui, tick, actions.onChange)
         Stepper(
             title = stringResource(R.string.editor_snooze),
             valueSec = draft.snoozeSec,
@@ -195,7 +196,7 @@ private fun DayChip(isoDay: Int, selected: Boolean, locale: Locale, onChange: ((
 }
 
 @Composable
-private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> AlarmDraft) -> Unit) {
+private fun TargetsSection(ui: ScheduleUi.Editing, tick: ClockTick, onChange: ((AlarmDraft) -> AlarmDraft) -> Unit) {
     val targets = ui.draft.targets
     val stationIds = ui.snapshot.stationIds
     Column {
@@ -230,6 +231,9 @@ private fun TargetsSection(ui: ScheduleUi.Editing, onChange: ((AlarmDraft) -> Al
                 }
             }
         }
+        // The end was set for the alarms of that time. In another zone it may be later than the start of the day.
+        val awayUntil = ui.snapshot.awayUntilUtcMs?.takeIf { it > tick.nowUtcMs && ui.draft.homeOnly.isNotEmpty() }
+        if (awayUntil != null) Text(stringResource(R.string.away_until, formatMoment(awayUntil, tick.nowUtcMs, tick.style)))
         if (ui.draft.isSilentWhenAway) Text(stringResource(R.string.editor_home_only_all), color = MaterialTheme.colorScheme.error)
     }
 }

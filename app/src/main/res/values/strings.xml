@@ -220,7 +220,7 @@
     <string name="away_start">I\'m going away</string>
     <string name="away_end">I\'m back home</string>
     <string name="away_change">Change the date</string>
-    <string name="away_question">On which day do you come back? From the start of that day all alarms ring again</string>
+    <string name="away_question">On which day do you come back? From the start of that day all alarms ring again. The list shows the exact time</string>
     <string name="away_silent">Silent: the owner is away</string>
     <string name="away_rings_nowhere">This alarm will not ring anywhere next time: you are away</string>
     <string name="editor_home_only">Silent while I am away: %1$s</string>

@@ -223,7 +223,7 @@
     <string name="away_start">Уезжаю</string>
     <string name="away_end">Я снова дома</string>
     <string name="away_change">Изменить дату</string>
-    <string name="away_question">В какой день вы вернётесь? С начала этого дня снова звонят все будильники</string>
+    <string name="away_question">В какой день вы вернётесь? С начала этого дня снова звонят все будильники. Точное время будет в списке</string>
     <string name="away_silent">Молчит: владелец в отъезде</string>
     <string name="away_rings_nowhere">В следующий раз этот будильник не прозвонит нигде: вы в отъезде</string>
     <string name="editor_home_only">Молчать, когда я в отъезде: %1$s</string>

@@ -29,6 +29,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
+/** Between two attempts: 60 s and up to a fifth more. */
+private const val LONGEST_PAUSE_MS = 80_000L
+
 /** The owner says to be away: the devices that were chosen for it stay silent, and nobody else. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PresenceTest {
@@ -150,10 +153,10 @@ class PresenceTest {
         it.onWay = { null }
         away(it.phone, "2027-01-10")
         it.phone.clock.advanceTo(it.phone.clock.utcMs + DeliveryPolicy.STATUS_TTL_MS + 1)
-        advanceTimeBy(61_000)
+        advanceTimeBy(LONGEST_PAUSE_MS)
         it.onWay = { frame -> frame }
         it.station.clock.advanceTo(it.phone.clock.utcMs)
-        advanceTimeBy(61_000)
+        advanceTimeBy(LONGEST_PAUSE_MS)
         runCurrent()
         assertEquals(AlarmRisk.NONE, stationOf(it).risk)
         assertEquals(at("2027-01-10T00:00"), view(it.station).awayUntilUtcMs)
@@ -185,6 +188,20 @@ class PresenceTest {
         val again = it.owner().add(alone, it.station.identityOf().asMember(DeviceRole.BEDROOM), mayReplace = false)
         it.phone.core.changeGroup(again, alone.nextTrust)
         assertEquals(PlanDelivery.UNKNOWN, told())
+    }
+
+    @Test
+    fun `a station does not know what another station has heard`() = onPair {
+        val third = strangerKeys().identityOf(THIRD).asMember(DeviceRole.OFFICE)
+        val larger = it.owner().add(it.composition, third, mayReplace = false)
+        it.phone.core.changeGroup(larger, it.composition.nextTrust)
+        runCurrent()
+        fun told(peer: String) = it.station.core.view.value?.peers?.get(peer)?.presence
+        assertEquals(PlanDelivery.CONFIRMED, told(THIRD))
+
+        away(it.phone, "2027-01-10")
+        assertEquals(PlanDelivery.UNKNOWN, told(THIRD))
+        assertEquals(PlanDelivery.CONFIRMED, told(it.phone.state.self.value))
     }
 
     @Test

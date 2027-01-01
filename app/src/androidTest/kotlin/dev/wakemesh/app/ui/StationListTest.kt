@@ -127,7 +127,7 @@ class StationListTest {
 
     @Test
     fun aStationIsChosenInTheEditor() {
-        val snapshot = sampleSnapshot()
+        val snapshot = sampleSnapshot().copy(awayUntilUtcMs = tick.nowUtcMs + 86_400_000)
         var draft by mutableStateOf(AlarmDraft(targets = mapOf(snapshot.selfId to 0)))
         val actions = EditorActions(onChange = { draft = it(draft) }, {}, {}, {}, {}, {}, {})
         compose.setContent {
@@ -138,11 +138,14 @@ class StationListTest {
         compose.waitForIdle()
         assertEquals(mapOf("station-o" to 0), draft.targets)
 
+        val away = text(R.string.away_until).substringBefore("%")
+        compose.onNodeWithText(away, substring = true).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.editor_home_only_all)).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.editor_home_only).substringBefore("%"), substring = true).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(setOf("station-o"), draft.homeOnly)
         compose.onNodeWithText(text(R.string.editor_home_only_all)).assertExists()
+        compose.onNodeWithText(away, substring = true).assertExists()
         // The first row with this name chooses the station, the second one its silence.
         val _ = compose.onAllNodes(hasText(text(R.string.pair_role_office), substring = true) and isToggleable())[0].performScrollTo().performClick()
         compose.waitForIdle()

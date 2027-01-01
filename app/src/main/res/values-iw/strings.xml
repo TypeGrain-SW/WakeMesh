@@ -221,7 +221,7 @@
     <string name="away_start">יציאה לנסיעה</string>
     <string name="away_end">חזרתי הביתה</string>
     <string name="away_change">שינוי התאריך</string>
-    <string name="away_question">באיזה יום תחזרו? מתחילת אותו יום כל השעונים המעוררים יצלצלו שוב</string>
+    <string name="away_question">באיזה יום תחזרו? מתחילת אותו יום כל השעונים המעוררים יצלצלו שוב. השעה המדויקת תופיע ברשימה</string>
     <string name="away_silent">שותק: הבעלים אינו בבית</string>
     <string name="away_rings_nowhere">בפעם הבאה השעון המעורר הזה לא יצלצל בשום מקום: אינכם בבית</string>
     <string name="editor_home_only">לשתוק כשאיני בבית: %1$s</string>

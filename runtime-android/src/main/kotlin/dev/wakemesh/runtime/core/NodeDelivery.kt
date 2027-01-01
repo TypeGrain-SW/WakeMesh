@@ -255,11 +255,11 @@ internal class NodeDelivery(
         }
     }
 
-    /** Only the owner tells about its presence. */
+    /** Only the owner tells about its presence, so a station does not know what the other stations have heard. */
     private fun presenceOf(peer: DeviceId): PlanDelivery {
         val seq = state.presence.manualSeq
         return when {
-            state.self != state.household.ownerId || messenger.presence.isConfirmed(peer, seq) -> PlanDelivery.CONFIRMED
+            peer == state.household.ownerId || messenger.presence.isConfirmed(peer, seq) -> PlanDelivery.CONFIRMED
             messenger.presence.isWaiting(peer) -> PlanDelivery.WAITING
             else -> PlanDelivery.UNKNOWN
         }
