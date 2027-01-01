@@ -11,8 +11,12 @@ import dev.wakemesh.channel.office
 import dev.wakemesh.channel.open
 import dev.wakemesh.channel.phone
 import dev.wakemesh.channel.seal
+import java.io.IOException
 import java.net.URI
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -85,6 +89,92 @@ class RealRelayTest {
         store.isLost = false
         inbox.pull()
         assertFalse(store.isLost)
+    }
+
+    /** Listens on another thread until the relay ends the connection or [use] is over. */
+    private fun listening(store: MemoryStore, use: (CompletableFuture<CloudEnd>) -> Unit) {
+        val open = CompletableFuture<AutoCloseable>()
+        val end = CompletableFuture<CloudEnd>()
+        val _ = thread(isDaemon = true) {
+            try {
+                end.complete(CloudInbox(client(office), store).listen(open::complete))
+            } catch (e: IOException) {
+                open.completeExceptionally(e)
+                end.completeExceptionally(e)
+            }
+        }
+        open.get(20, TimeUnit.SECONDS).use { use(end) }
+    }
+
+    private fun waitFor(condition: () -> Boolean) {
+        repeat(400) {
+            if (condition()) return
+            Thread.sleep(25)
+        }
+        throw AssertionError("it did not happen")
+    }
+
+    @Test
+    fun `a live connection brings more frames than fit on their way`() {
+        val _ = enroll()
+        val sender = client(bedroom)
+        val store = MemoryStore()
+        val frames = List(40) { seal().frame() }
+        frames.take(5).forEach { sender.send(it) }
+        listening(store) { end ->
+            frames.drop(5).forEach { sender.send(it) }
+            waitFor { store.position().cursor == 40L }
+            assertFalse(end.isDone)
+        }
+        assertEquals(frames.map { it.toList() }, store.frames.map { it.toList() })
+        // All of them were confirmed: nothing comes twice.
+        val later = MemoryStore(store.position())
+        CloudInbox(client(office), later).pull()
+        assertEquals(emptyList<ByteArray>(), later.frames)
+    }
+
+    @Test
+    fun `receipts that got lost do not stop a live connection`() {
+        val _ = enroll()
+        val sender = client(bedroom)
+        repeat(32) { sender.send(seal().frame()) }
+        // Saved, but the process has ended before the receipt.
+        val _ = client(office).read(CloudPosition())
+        val store = MemoryStore(CloudPosition(32))
+        listening(store) {
+            sender.send(seal().frame())
+            waitFor { store.position().cursor == 33L }
+        }
+    }
+
+    @Test
+    fun `the relay tells why a live connection ends`() {
+        val owner = enroll()
+        val first = MemoryStore()
+        listening(first) { replaced ->
+            listening(MemoryStore()) { removed ->
+                assertEquals(CloudEnd.REPLACED, replaced.get(20, TimeUnit.SECONDS))
+                owner.remove(office.id)
+                assertEquals(CloudEnd.ACCESS_ENDED, removed.get(20, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
+    fun `after a loss the mailbox comes first and then the live connection`() {
+        val _ = enroll()
+        val sender = client(bedroom)
+        sender.send(seal().frame(), ttlSeconds = 1)
+        Thread.sleep(1_200)
+        val store = MemoryStore()
+        val inbox = CloudInbox(client(office), store)
+        assertEquals(CloudEnd.LOST, inbox.listen { throw AssertionError("opened") })
+        inbox.pull()
+        assertTrue(store.isLost)
+        listening(store) {
+            sender.send(seal().frame())
+            waitFor { store.frames.size == 1 }
+        }
     }
 
     @Test

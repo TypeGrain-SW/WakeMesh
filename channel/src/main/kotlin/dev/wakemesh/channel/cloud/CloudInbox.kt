@@ -59,11 +59,45 @@ class CloudInbox(private val relay: CloudRelay, private val store: CloudInboxSto
         return true
     }
 
+    /**
+     * Waits for new frames over a live connection and saves each at once, until the connection ends. Never together
+     * with [pull], and best right after it.
+     *
+     * @param onOpen gets what ends the waiting from another thread; this call then throws
+     * @throws IOException when the connection fails or is lost. What was saved stays
+     */
+    fun listen(onOpen: (AutoCloseable) -> Unit): CloudEnd {
+        val position = store.position()
+        // The relay keeps only a few frames without a receipt on their way, and counts the old ones too.
+        confirm(position.cursor)
+        val opened = try {
+            relay.stream(position)
+        } catch (e: CloudRefusal) {
+            if (e.status == GONE) return CloudEnd.LOST
+            throw e
+        }
+        opened.use { stream ->
+            onOpen(stream)
+            while (true) {
+                when (val news = stream.next()) {
+                    is CloudNews.End -> return news.reason
+                    is CloudNews.Frame -> {
+                        val cursor = news.frame.cursor
+                        store.save(listOf(news.frame.bytes), position.copy(cursor = cursor), isLost = false)
+                        stream.confirm(cursor)
+                    }
+                }
+            }
+        }
+    }
+
     private fun confirm(cursor: Long) {
         if (cursor > confirmed && relay.confirm(cursor)) confirmed = cursor
     }
 
     private companion object {
+        const val GONE = 410
+
         /** In one call. More losses after the first one come together with a page. */
         const val MAX_LOSSES = 3
 
