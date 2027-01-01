@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal class RelayAnswer(val status: Int, val body: ByteArray, private val headers: (String) -> String?) {
@@ -50,24 +51,47 @@ internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
     fun request(method: String, path: String, headers: Map<String, String>, body: ByteArray?, maxAnswer: Int): RelayAnswer {
         val connection = base.resolve(path).toURL().openConnection() as HttpURLConnection
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
-        // Ends the wait for the status. It may have to wait itself, and then the watchdog must not.
-        val abort = { val _ = thread(name = "wakemesh-cloud-abort", isDaemon = true) { connection.disconnect() } }
-        return Watchdog.limit(timeoutMs.toLong(), abort, { SocketTimeoutException("relay") }) {
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.connectTimeout = timeoutMs
-            connection.readTimeout = timeoutMs
-            connection.requestMethod = method
-            headers.forEach(connection::setRequestProperty)
-            if (body != null) {
-                connection.doOutput = true
-                connection.outputStream.use { it.write(body) }
+        val isOver = AtomicBoolean()
+        // Ends the wait for the status. It may have to wait itself, and then the watchdog must not. Repeated, because
+        // it does nothing while the request has no connection yet.
+        val abort = {
+            val _ = thread(name = "wakemesh-cloud-abort", isDaemon = true) {
+                while (!isOver.get()) {
+                    connection.disconnect()
+                    Thread.sleep(ABORT_PAUSE_MS)
+                }
             }
-            val status = connection.responseCode
-            if (status < 0) throw IOException("not an HTTP answer")
-            val stream = if (status < HttpURLConnection.HTTP_BAD_REQUEST) connection.inputStream else connection.errorStream
-            RelayAnswer(status, stream?.use { it.readUpTo(maxAnswer, deadline) } ?: ByteArray(0), connection::getHeaderField)
         }
+        return Watchdog.limit(timeoutMs.toLong(), abort, { SocketTimeoutException("relay") }) {
+            try {
+                connection.exchange(method, headers, body, maxAnswer, deadline)
+            } finally {
+                isOver.set(true)
+            }
+        }
+    }
+
+    private fun HttpURLConnection.exchange(
+        method: String,
+        headers: Map<String, String>,
+        body: ByteArray?,
+        maxAnswer: Int,
+        deadlineNanos: Long,
+    ): RelayAnswer {
+        instanceFollowRedirects = false
+        useCaches = false
+        connectTimeout = timeoutMs
+        readTimeout = timeoutMs
+        requestMethod = method
+        headers.forEach(::setRequestProperty)
+        if (body != null) {
+            doOutput = true
+            outputStream.use { it.write(body) }
+        }
+        val status = responseCode
+        if (status < 0) throw IOException("not an HTTP answer")
+        val stream = if (status < HttpURLConnection.HTTP_BAD_REQUEST) inputStream else errorStream
+        return RelayAnswer(status, stream?.use { it.readUpTo(maxAnswer, deadlineNanos) } ?: ByteArray(0), ::getHeaderField)
     }
 
     /**
@@ -90,5 +114,6 @@ internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
         /** For tests with a local relay. */
         const val LOOPBACK = "127.0.0.1"
         const val CHUNK_BYTES = 16 * 1024
+        const val ABORT_PAUSE_MS = 50L
     }
 }
