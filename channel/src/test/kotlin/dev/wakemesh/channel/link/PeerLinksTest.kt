@@ -131,6 +131,20 @@ class PeerLinksTest {
     }
 
     @Test
+    fun `a known port where nobody answers does not stand in the way`() {
+        val phone = phone()
+        val station = station()
+        val closedPort = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
+        val address = station.listen()
+        phone.links.connect(STATION, InetSocketAddress(LOOPBACK, closedPort))
+        // Until the first attempt has failed, the known port is kept.
+        awaitTrue {
+            phone.links.connectToHost(STATION, address)
+            phone.links.isConnected(STATION)
+        }
+    }
+
+    @Test
     fun `a stranger gets no connection`() {
         val station = station()
         val address = station.listen()

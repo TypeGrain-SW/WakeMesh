@@ -123,6 +123,9 @@ enum class ConnectResult {
     /** The session has ended, may not manage members or needs a new confirmation of the person. */
     REFUSED,
 
+    /** The address is kept until the owner allows the application to use the local network. */
+    NO_PERMISSION,
+
     /** The address is kept for the next local network. */
     NO_NETWORK,
 

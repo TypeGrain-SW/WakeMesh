@@ -72,6 +72,9 @@ class PeerLinks(
         /** The address is new or has been seen again, so the pause is over. */
         var isFresh = true
 
+        /** The last attempt at this address has failed. */
+        var hasFailed = false
+
         /** The attempt that is running and the key that it expects. Null while there is none. */
         var attempt: Pair<Socket, ByteString>? = null
     }
@@ -139,6 +142,7 @@ class PeerLinks(
             endpoints[peer] = endpoint
             start("wakemesh-link-dial") { keepConnected(endpoint) }
         } else {
+            if (known.address != address) known.hasFailed = false
             known.address = address
             known.isFresh = true
             changed.signalAll()
@@ -150,9 +154,10 @@ class PeerLinks(
         if (endpoints[peer]?.address?.address != address.address) connect(peer, address)
     }
 
-    /** As [connect], but at the known port when the host is the same: that port may be newer. */
+    /** As [connect], but at the known port of the same host while nothing speaks against it: it may be newer. */
     fun connectToHost(peer: String, address: InetSocketAddress): Unit = lock.withLock {
-        connect(peer, endpoints[peer]?.address?.takeIf { it.address == address.address } ?: address)
+        val known = endpoints[peer]?.takeIf { it.address.address == address.address && !it.hasFailed }
+        connect(peer, known?.address ?: address)
     }
 
     /** No more attempts to connect. A connection that exists stays. */
@@ -249,8 +254,11 @@ class PeerLinks(
                 endpoint.isFresh = false
                 endpoint.address
             }
-            if (dial(endpoint, address)) failures = 0
+            val isDone = dial(endpoint, address)
+            if (isDone) failures = 0
             val isSeenAgain = lock.withLock {
+                // The address may have changed during the attempt.
+                if (endpoint.address == address) endpoint.hasFailed = !isDone && endpoint.peer !in links
                 var left = TimeUnit.MILLISECONDS.toNanos(pauseMs(failures))
                 while (endpoint.isWanted() && !endpoint.isFresh && left > 0) left = changed.awaitNanos(left)
                 endpoint.isFresh

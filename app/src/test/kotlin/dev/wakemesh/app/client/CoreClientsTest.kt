@@ -454,6 +454,7 @@ class CoreClientsTest {
         mapOf(
             ConnectResult.STARTED.name to PairingUi.Idle,
             ConnectResult.REFUSED.name to PairingUi.Refused,
+            ConnectResult.NO_PERMISSION.name to PairingUi.Failed(PairingProblem.NO_PERMISSION),
             ConnectResult.NO_NETWORK.name to PairingUi.Failed(PairingProblem.NO_NETWORK),
             ConnectResult.FAILED.name to PairingUi.Failed(PairingProblem.CONNECTION),
             "NEWER" to PairingUi.Failed(PairingProblem.CONNECTION),

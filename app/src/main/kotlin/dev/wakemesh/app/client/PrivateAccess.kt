@@ -215,6 +215,7 @@ class PrivateAccess(
             when (ConnectResult.entries.find { it.name == answer }) {
                 ConnectResult.STARTED -> Unit
                 ConnectResult.REFUSED -> pairing.value = PairingUi.Refused
+                ConnectResult.NO_PERMISSION -> pairing.value = PairingUi.Failed(PairingProblem.NO_PERMISSION)
                 ConnectResult.NO_NETWORK -> pairing.value = PairingUi.Failed(PairingProblem.NO_NETWORK)
                 ConnectResult.FAILED, null -> pairing.value = PairingUi.Failed(PairingProblem.CONNECTION)
             }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 
 /** Wi-Fi or Ethernet, and the service discovery of the system (mDNS). */
 internal class AndroidLanSystem(private val context: Context, private val log: (String) -> Unit) : LanSystem {
@@ -48,7 +49,17 @@ internal class AndroidLanSystem(private val context: Context, private val log: (
         }
     }.distinctUntilChanged()
 
-    override val network: Flow<LanNetwork?> = combine(places(), isAllowed) { place, allowed -> place.takeIf { allowed } }
+    @Volatile
+    private var hasPlace = false
+
+    override val access: LanAccess
+        get() = when {
+            !context.mayUseLocalNetwork -> LanAccess.DENIED
+            hasPlace -> LanAccess.READY
+            else -> LanAccess.NO_NETWORK
+        }
+
+    override val network: Flow<LanNetwork?> = combine(places().onEach { hasPlace = it != null }, isAllowed) { place, allowed -> place.takeIf { allowed } }
 
     /** Also without internet. Never the mobile network and never a VPN. Stays in one network as long as it lasts. */
     private fun places(): Flow<Place?> = callbackFlow {
