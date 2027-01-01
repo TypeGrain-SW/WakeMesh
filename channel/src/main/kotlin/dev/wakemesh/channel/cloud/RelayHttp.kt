@@ -5,9 +5,16 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
 internal class RelayAnswer(val status: Int, val body: ByteArray, private val headers: (String) -> String?) {
@@ -33,7 +40,11 @@ internal fun relayNumber(text: String): Long? = text.toLongOrNull()?.takeIf { it
 internal const val MAX_RELAY_NUMBER = 9_007_199_254_740_991L
 
 /** One request at a time on the calling thread. Follows no redirects: the signature is for this server only. */
-internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
+internal class RelayHttp(
+    private val base: URI,
+    private val timeoutMs: Int,
+    private val tls: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+) {
     /** The name of the server as it sees itself. */
     val host: String
 
@@ -71,6 +82,70 @@ internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
     }
 
     /**
+     * Opens a live connection. The time limit is for the opening only.
+     *
+     * @param pingMs how often a silent connection is checked. One that gives no sign until the next check is closed
+     */
+    fun connect(path: String, headers: Map<String, String>, maxMessage: Int, pingMs: Long): RelaySocket {
+        val current = AtomicReference<Socket?>()
+        val isLate = AtomicBoolean()
+        // Without TLS: closing a TLS connection may wait for its writer.
+        val abort: () -> Unit = {
+            isLate.set(true)
+            current.get()?.closeQuietly()
+        }
+        try {
+            return Watchdog.limit(timeoutMs.toLong(), abort, { SocketTimeoutException("relay") }) {
+                val plain = dial(current, isLate)
+                val socket = if (base.scheme == "https") secure(plain) else plain
+                RelaySocket.open(
+                    socket.getInputStream().buffered(), socket.getOutputStream(), host, path, headers, maxMessage, pingMs,
+                    closeNow = { plain.closeQuietly() },
+                )
+            }
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            current.get()?.closeQuietly()
+            throw e
+        }
+    }
+
+    /** One of the addresses may not work, often that of IPv6. */
+    private fun dial(current: AtomicReference<Socket?>, isLate: AtomicBoolean): Socket {
+        val port = if (base.port == -1) base.toURL().defaultPort else base.port
+        var failure: IOException? = null
+        for (address in InetAddress.getAllByName(base.host)) {
+            val socket = Socket()
+            current.set(socket)
+            if (isLate.get()) break
+            try {
+                socket.connect(InetSocketAddress(address, port), timeoutMs / CONNECT_ATTEMPTS)
+                // Receipts are small and must not wait for each other.
+                socket.tcpNoDelay = true
+                return socket
+            } catch (e: IOException) {
+                socket.closeQuietly()
+                failure = e
+            }
+        }
+        throw failure ?: SocketTimeoutException("relay")
+    }
+
+    /** The certificate has to belong to the name, which a plain socket does not check by itself. */
+    private fun secure(plain: Socket): Socket {
+        val port = plain.port
+        val socket = tls.createSocket(plain, base.host, port, true) as SSLSocket
+        socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        socket.startHandshake()
+        return socket
+    }
+
+    private fun Socket.closeQuietly() = try {
+        close()
+    } catch (_: IOException) {
+        // It is over in any case.
+    }
+
+    /**
      * Does not believe the length in the header. Looks at the clock itself: [HttpURLConnection.disconnect] does not
      * end the reading of a body that comes slowly.
      */
@@ -90,5 +165,8 @@ internal class RelayHttp(private val base: URI, private val timeoutMs: Int) {
         /** For tests with a local relay. */
         const val LOOPBACK = "127.0.0.1"
         const val CHUNK_BYTES = 16 * 1024
+
+        /** So many addresses fit into the time limit when none of them answers. */
+        const val CONNECT_ATTEMPTS = 3
     }
 }

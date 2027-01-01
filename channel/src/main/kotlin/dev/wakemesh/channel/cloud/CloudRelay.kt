@@ -44,6 +44,7 @@ class CloudRelay(
     private val deviceId: String,
     private val signer: FrameSigner,
     timeoutMs: Int = TIMEOUT_MS,
+    private val pingMs: Long = PING_MS,
 ) {
     private val http = RelayHttp(server, timeoutMs)
     private val signInLock = Any()
@@ -108,6 +109,28 @@ class CloudRelay(
         return true
     }
 
+    /**
+     * Opens a live connection that continues after [position]. It replaces an earlier one of this device.
+     *
+     * @throws CloudRefusal with the status 410 when frames were lost: [read] tells where to continue
+     */
+    internal fun stream(position: CloudPosition): CloudStream {
+        val path = "/v1/stream?after=${position.cursor}&resynced=${position.losses}"
+        fun attempt(token: String) =
+            CloudStream(http.connect(path, authorization(token), CloudStream.MAX_MESSAGE, pingMs), position.cursor)
+        val used = token ?: signIn(ended = null)
+        return try {
+            try {
+                attempt(used)
+            } catch (e: UpgradeRefused) {
+                if (e.status != UNAUTHORIZED) throw e
+                attempt(signIn(ended = used))
+            }
+        } catch (e: UpgradeRefused) {
+            throw CloudRefusal(e.status, pauseOf(e.retryAfter))
+        }
+    }
+
     private fun readPage(body: ByteArray, after: Long): List<CloudFrame> {
         val buffer = ByteBuffer.wrap(body)
         var last = after
@@ -133,7 +156,7 @@ class CloudRelay(
         headers: Map<String, String> = emptyMap(),
         maxAnswer: Int = MAX_ANSWER_BYTES,
     ): RelayAnswer {
-        fun attempt(token: String) = request(method, path, body, headers + ("Authorization" to "Bearer $token"), maxAnswer)
+        fun attempt(token: String) = request(method, path, body, headers + authorization(token), maxAnswer)
         val used = token ?: signIn(ended = null)
         val answer = attempt(used)
         return if (answer.status == UNAUTHORIZED) attempt(signIn(ended = used)) else answer
@@ -178,11 +201,15 @@ class CloudRelay(
         maxAnswer: Int = MAX_ANSWER_BYTES,
     ): RelayAnswer = http.request(method, path, headers + ("WakeMesh-Route" to route), body, maxAnswer)
 
+    private fun authorization(token: String) = mapOf("WakeMesh-Route" to route, "Authorization" to "Bearer $token")
+
     private fun RelayAnswer.require(vararg expected: Int) {
         if (status in expected) return
-        val seconds = header("Retry-After")?.toLongOrNull()?.takeIf { it in 0..MAX_TTL_SECONDS }
-        throw CloudRefusal(status, seconds?.let(TimeUnit.SECONDS::toMillis))
+        throw CloudRefusal(status, pauseOf(header("Retry-After")))
     }
+
+    private fun pauseOf(retryAfter: String?): Long? =
+        retryAfter?.toLongOrNull()?.takeIf { it in 0..MAX_TTL_SECONDS }?.let(TimeUnit.SECONDS::toMillis)
 
     private companion object {
         const val OK = 200
@@ -194,6 +221,9 @@ class CloudRelay(
         const val GONE = 410
 
         const val TIMEOUT_MS = 30_000
+
+        /** A lost connection is noticed within two of them. More often would cost battery for nothing. */
+        const val PING_MS = 60_000L
         const val MAX_TTL_SECONDS = 86_400L
         const val CHALLENGE_BYTES = 56
         const val ENTRY_HEADER_BYTES = Long.SIZE_BYTES + Int.SIZE_BYTES
