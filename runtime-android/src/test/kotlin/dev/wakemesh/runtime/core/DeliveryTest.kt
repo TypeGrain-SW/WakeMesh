@@ -448,7 +448,7 @@ class DeliveryTest {
     }
 
     @Test
-    fun `a removed station tells that until the person has seen it or it is paired again`() = onPair {
+    fun `a removed station tells that until the person has seen it`() = onPair {
         it.startWithAlarm()
         suspend fun isTold() = PrivateUi(it.station).run {
             runCurrent()
@@ -473,6 +473,19 @@ class DeliveryTest {
         it.station.restartProcess()
         it.station.core.refresh()
         assertFalse(isTold())
+    }
+
+    @Test
+    fun `a removed station that is paired again no longer tells that`() = onPair {
+        it.startWithAlarm()
+        it.removeStation()
+        assertTrue(it.station.memory.saved().wasRemoved)
+
+        val alone = checkNotNull(it.phone.memory.saved().group?.verified())
+        val again = it.owner().add(alone, it.station.identityOf().asMember(DeviceRole.BEDROOM), mayReplace = false)
+        it.phone.core.changeGroup(again, alone.nextTrust)
+        it.station.core.changeGroup(again, alone.nextTrust)
+        assertFalse(it.station.memory.saved().wasRemoved)
     }
 
     @Test
@@ -521,7 +534,6 @@ class DeliveryTest {
         runCurrent()
 
         assertEquals(4, it.station.epoch)
-        assertFalse(it.station.memory.saved().wasRemoved)
         it.saveForBoth("08:00")
         // The first alarm has moved to the phone, and the station has learned that too.
         val times = it.station.state.alarms.values.filter { record -> record.spec?.target(it.station.state.self) != null }
