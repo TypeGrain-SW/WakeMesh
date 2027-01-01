@@ -40,7 +40,7 @@ class AccessViewModel(private val access: PrivateAccess, writeDiary: suspend (St
     val session = access.session
     val schedule = ScheduleHolder(access.session, viewModelScope)
 
-    val diary = DiaryHolder(viewModelScope, writeDiary)
+    val diary = DiaryHolder(viewModelScope, write = writeDiary)
 
     val pairingForm = PairingForm()
     private val mutableArea = MutableStateFlow(PrivateArea.ALARMS)

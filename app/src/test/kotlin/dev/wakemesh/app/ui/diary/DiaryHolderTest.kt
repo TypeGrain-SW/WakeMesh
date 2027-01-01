@@ -2,6 +2,7 @@ package dev.wakemesh.app.ui.diary
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -14,7 +15,7 @@ class DiaryHolderTest {
     private val written = mutableListOf<String>()
     private var fileName: String? = "WakeMesh/diary.txt"
 
-    private fun TestScope.holder() = DiaryHolder(this) {
+    private fun TestScope.holder() = DiaryHolder(this, StandardTestDispatcher(testScheduler)) {
         written += it
         fileName
     }

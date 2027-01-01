@@ -2,6 +2,7 @@ package dev.wakemesh.app.ui.diary
 
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -28,6 +29,11 @@ class DiaryDownloads(private val resolver: ContentResolver, private val now: () 
         } catch (_: IllegalArgumentException) {
             null
         } catch (_: SecurityException) {
+            null
+        } catch (_: SQLiteException) {
+            // A full disk stops the database of the media provider, and the error arrives here.
+            null
+        } catch (_: UnsupportedOperationException) {
             null
         }
     }
@@ -56,6 +62,7 @@ class DiaryDownloads(private val resolver: ContentResolver, private val now: () 
         resolver.update(file, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) > 0
 
     private companion object {
-        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
+        /** With milliseconds: for a name in use the system would silently choose another one. */
+        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT)
     }
 }
