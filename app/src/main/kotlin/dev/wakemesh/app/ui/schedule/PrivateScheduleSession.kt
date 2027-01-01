@@ -34,7 +34,10 @@ data class ScheduleSnapshot(
     /** False on a station: editing there needs one more confirmation. */
     val canEdit: Boolean = true,
     val devices: List<LinkedDevice> = emptyList(),
-)
+) {
+    /** At least one alarm of this device, for example one taken over from a removed station. */
+    val mayNotRing: Boolean get() = alarms.any { alarm -> alarm.status.any { it.risk == RiskState.MAY_NOT_RING } }
+}
 
 /** [name] is null for this device: the UI names it in its own language. */
 data class Station(val deviceId: String, val name: String?)

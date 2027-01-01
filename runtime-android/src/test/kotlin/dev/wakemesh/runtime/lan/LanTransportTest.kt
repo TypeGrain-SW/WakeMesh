@@ -140,8 +140,13 @@ class LanTransportTest {
 
     /** The reports come after the connection itself, and crossing connections give two of them. */
     private fun settledUps(): Int {
-        var last = -1
-        await("quiet") { (phone.ups.size > 0 && phone.ups.size == last).also { last = phone.ups.size; Thread.sleep(300) } }
+        var last = 0
+        await("quiet") {
+            Thread.sleep(300)
+            val before = last
+            last = phone.ups.size
+            last > 0 && last == before
+        }
         return last
     }
 

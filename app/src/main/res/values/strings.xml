@@ -120,6 +120,7 @@
     <string name="linked_remove_question">Remove %1$s?</string>
     <string name="linked_remove_text">Alarms set on the station itself stay on it and do not move to this phone: set them here if you need them. If the station is not connected now, it may also keep ringing by the plan from this phone until it connects. To link it again, pair the devices once more</string>
     <string name="linked_not_removed">The removal is not confirmed. Look at the list: if the station is still there, try again</string>
+    <string name="linked_may_not_ring">An alarm on this device may not ring. Go back to the alarms to see why</string>
     <string name="linked_removing">Removing…</string>
     <string name="pair_station_title">This device is a station</string>
     <string name="pair_station_text">The phone will manage it. Both devices must be in the same local network</string>

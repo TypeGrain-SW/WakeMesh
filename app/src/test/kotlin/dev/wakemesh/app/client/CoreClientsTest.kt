@@ -78,6 +78,9 @@ private class FakeCore : ICore.Default(), CoreSource {
     var acceptsPairing = true
     var removal: String? = RemovalResult.REMOVED.name
 
+    /** Runs before the answer to a removal. */
+    var duringRemoval: () -> Unit = {}
+
     private fun pair(call: String): Boolean {
         calls += call
         return acceptsPairing
@@ -118,6 +121,7 @@ private class FakeCore : ICore.Default(), CoreSource {
             override fun removeDevice(sessionId: String, deviceId: String): String? {
                 if (isDead) throw DeadObjectException()
                 calls += "remove:$sessionId:$deviceId"
+                duringRemoval()
                 return removal
             }
 
@@ -394,7 +398,8 @@ class CoreClientsTest {
             ),
             devices,
         )
-        assertEquals("1A2B", devices.first().code)
+        assertEquals("1A2B-3C4D", devices.first().code)
+        assertTrue(checkNotNull(session.schedule.value).mayNotRing)
     }
 
     @Test
@@ -417,6 +422,28 @@ class CoreClientsTest {
         session.pairing.await { it == PairingUi.Idle }
         session.remove("x")
         session.pairing.await { it == PairingUi.NotRemoved }
+    }
+
+    @Test
+    fun `a late state of an ended pairing does not hide a removal`() {
+        val session = signIn()
+        val late = PairingParcel().apply { stage = "IDLE" }
+        core.removal = RemovalResult.FAILED.name
+        var shown: PairingUi? = null
+        core.duringRemoval = {
+            core.privateCallback.onPairing("s1", late)
+            shown = session.pairing.value
+        }
+        session.remove("x")
+        session.pairing.await { it == PairingUi.NotRemoved }
+        assertEquals(PairingUi.Removing, shown)
+        core.privateCallback.onPairing("s1", late)
+        assertEquals(PairingUi.NotRemoved, session.pairing.value)
+
+        session.cancel()
+        session.pairing.await { it == PairingUi.Idle }
+        core.privateCallback.onPairing("s1", PairingParcel().apply { stage = "PREPARING" })
+        assertEquals(PairingUi.Preparing, session.pairing.value)
     }
 
     @Test

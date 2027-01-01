@@ -1,5 +1,6 @@
 package dev.wakemesh.runtime.core
 
+import dev.wakemesh.channel.pairing.CompositionException
 import dev.wakemesh.channel.pairing.GroupOwner
 import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.delivery.QueuedMessage
@@ -258,6 +259,8 @@ class NodeCore(
         publish(runtime)
         notRemoved(e)
     } catch (e: GeneralSecurityException) {
+        notRemoved(e)
+    } catch (e: CompositionException) {
         notRemoved(e)
     } catch (e: ProviderException) {
         // The key store of Android also throws this unchecked one.

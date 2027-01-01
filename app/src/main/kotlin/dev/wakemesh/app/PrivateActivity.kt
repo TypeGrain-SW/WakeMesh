@@ -85,7 +85,7 @@ class PrivateActivity : ComponentActivity() {
                     if (ui == AccessUi.Open && area == PrivateArea.DEVICES && devices != null) {
                         val pairing by devices.pairing.collectAsStateWithLifecycle()
                         val schedule by devices.schedule.collectAsStateWithLifecycle()
-                        PairingScreen(pairing, model.pairingForm, pairingActions(devices), schedule?.devices.orEmpty())
+                        PairingScreen(pairing, model.pairingForm, pairingActions(devices), schedule?.devices.orEmpty(), schedule?.mayNotRing == true)
                     } else if (ui == AccessUi.Open) {
                         ScheduleRoute(session, model.schedule, host, onClosed = ::closeAndLock)
                     } else {

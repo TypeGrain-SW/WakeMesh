@@ -157,7 +157,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     fun aStationIsRemovedOnlyAfterTheQuestion() {
         ui = PairingUi.Idle
         devices = listOf(
-            linked("aaaa-1", isSelf = true), linked("bbbb-1", StationRole.BEDROOM), linked("cccc-1", StationRole.BEDROOM),
+            linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM), linked("1234cccc", StationRole.BEDROOM),
             linked("dddd-1", StationRole.OFFICE, isLeaving = true),
         )
         show()
@@ -172,7 +172,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
 
         second.performScrollTo().performClick()
         inQuestion(R.string.linked_remove).assertIsDisplayed().performClick()
-        assertEquals(listOf("remove:cccc-1"), clicks)
+        assertEquals(listOf("remove:1234cccc"), clicks)
         compose.onAllNodes(isDialog()).assertCountEquals(0)
     }
 

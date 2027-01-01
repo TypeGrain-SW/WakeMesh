@@ -99,7 +99,14 @@ class PairingActions(
 )
 
 @Composable
-fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions, devices: List<LinkedDevice> = emptyList()) {
+fun PairingScreen(
+    ui: PairingUi,
+    form: PairingForm,
+    actions: PairingActions,
+    devices: List<LinkedDevice> = emptyList(),
+    /** An alarm of this device may fail: who removes a station must not rely on it. */
+    mayNotRing: Boolean = false,
+) {
     val isScanning = ui == PairingUi.Idle && form.isScanning
     BackHandler {
         when {
@@ -128,6 +135,7 @@ fun PairingScreen(ui: PairingUi, form: PairingForm, actions: PairingActions, dev
                     PairingUi.Idle -> if (isScanning) {
                         Scanner(actions.onScanned, onKeepOpen = actions.onInput, onStop = { form.isScanning = false })
                     } else {
+                        if (mayNotRing && devices.isNotEmpty()) Warning(R.string.linked_may_not_ring)
                         DeviceList(devices, actions)
                         Start(form, actions)
                     }

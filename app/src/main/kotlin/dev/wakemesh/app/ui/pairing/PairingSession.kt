@@ -61,10 +61,10 @@ data class LinkedDevice(
     val isLeaving: Boolean,
 ) {
     /** Tells two stations of one place apart: each shows its own code on its own screen. */
-    val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT)
+    val code: String get() = deviceId.take(CODE_LENGTH).uppercase(Locale.ROOT).chunked(CODE_LENGTH / 2).joinToString("-")
 
     private companion object {
-        const val CODE_LENGTH = 4
+        const val CODE_LENGTH = 8
     }
 }
 
