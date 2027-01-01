@@ -154,10 +154,15 @@ class SyncService internal constructor(
         plans.firstOrNull { it.code == ResultCode.FAILED }?.let { return it }
         plans.firstOrNull { it.code == ResultCode.REJECTED || it.original == ResultCode.REJECTED }
             ?.let { return Reply(ResultCode.REJECTED, it.reason) }
+        return refusalForOldRing(peer) ?: Messenger.ACCEPTED
+    }
+
+    /** Not null while a ring of an old plan of [peer] is ahead here, although its changes are saved. */
+    internal fun refusalForOldRing(peer: DeviceId): Reply? {
         val until = node.state.lastOutdatedRingUtcMs(peer, node.utcMs)
         if (until == null) {
             outdatedUntil.remove(peer)
-            return Messenger.ACCEPTED
+            return null
         }
         // Nothing changes here before that ring, so the next comparison comes after it.
         if (outdatedUntil.put(peer, until) != until) {

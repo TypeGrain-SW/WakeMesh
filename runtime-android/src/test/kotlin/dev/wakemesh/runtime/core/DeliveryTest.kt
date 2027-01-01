@@ -747,6 +747,37 @@ class DeliveryTest {
     }
 
     @Test
+    fun `a change after the start is not confirmed by a copy that comes after a full disk`() = onPair {
+        it.start()
+        it.connect()
+        val (phone, station) = it.phone.state.self.value to it.station.state.self.value
+        val ui = it.managing(it.phone)
+        val edit = daily(it.phone).copy(offsetsSec = mapOf(phone to 0, station to 1_800))
+        assertEquals(EditResult.SAVED, ui.edit(edit))
+        runCurrent()
+        it.advanceBothTo("2027-01-04T07:10")
+        it.station.diskFull = true
+        val alarm = ui.views.last().alarms.single()
+        val off = edit.copy(alarmId = alarm.spec.alarmId.value, baseRevision = alarm.revision, enabled = false)
+        assertEquals(EditResult.SAVED, it.managing(it.phone).edit(off))
+        runCurrent()
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.station.diskFull = false
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertTrue(it.phone.outbox.rows.isEmpty())
+        assertEquals(at("2027-01-04T07:30"), it.station.nextTimer)
+        assertEquals(PlanDelivery.WAITING, it.managing(it.phone).station().contact?.plans)
+
+        it.advanceBothTo("2027-01-04T07:30")
+        it.station.press(PublicAction.STOP)
+        advanceTimeBy(21 * 60_000L)
+        runCurrent()
+        assertEquals(PlanDelivery.CONFIRMED, it.managing(it.phone).station().contact?.plans)
+    }
+
+    @Test
     fun `a station that is taken out after the start shows the alarm until its last ring`() = onPair {
         it.start()
         it.connect()

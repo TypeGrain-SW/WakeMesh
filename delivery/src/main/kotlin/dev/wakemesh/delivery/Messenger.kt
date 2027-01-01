@@ -189,9 +189,9 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
             ACCEPTED
         }
         else -> payload.toInput(origin)?.let { input ->
-            node.apply(listOf(input), "network", corr).single().also {
+            node.apply(listOf(input), "network", corr).single().let {
                 if (input is Input.UpsertAlarm) onPlan(input, it)
-                if (it.code == ResultCode.APPLIED) onChange(input, origin.senderId)
+                if (DeliveryPolicy.isSchedule(payload.kind)) scheduleAnswer(it, origin.senderId) else it
             }
         } ?: ACCEPTED
     }
@@ -202,10 +202,10 @@ class Messenger(private val node: DeliveryNode, snapshotPageRecords: Int) {
         if (reply.code == ResultCode.APPLIED && started) sync.requestAll("late-plan")
     }
 
-    /** APPLIED says that the change is known here. Only a comparison can tell the author that an old ring stays. */
-    private suspend fun onChange(input: Input, author: DeviceId) {
-        if (input !is Input.UpsertAlarm && input !is Input.DeleteAlarm) return
-        if (node.state.lastOutdatedRingUtcMs(author, node.utcMs) != null) sync.request(author, "old-ring")
+    /** By the present state and not by the history of the message: a copy must not confirm more than the first one. */
+    private fun scheduleAnswer(reply: Reply, author: DeviceId): Reply {
+        val isRefused = reply.code == ResultCode.REJECTED || reply.code == ResultCode.FAILED
+        return if (isRefused) reply else sync.refusalForOldRing(author) ?: reply
     }
 
     private suspend fun onAck(origin: Origin.Remote, ack: Ack, corr: String) {
