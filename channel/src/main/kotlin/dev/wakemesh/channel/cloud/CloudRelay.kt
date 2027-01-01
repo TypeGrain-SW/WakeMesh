@@ -91,7 +91,7 @@ class CloudRelay(
         }
         answer.require(OK)
         val newLosses = answer.header("WakeMesh-Losses")?.let { text ->
-            relayNumber(text) ?: throw IOException("bad number of losses")
+            relayNumber(text)?.takeIf { it > 0 } ?: throw IOException("bad number of losses")
         }
         return CloudRead.Page(readPage(answer.body, position.cursor), answer.header("WakeMesh-More") == "1", newLosses)
     }

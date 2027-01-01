@@ -142,6 +142,7 @@ class CloudRelayTest {
             json(410, """{"losses":1,"resumeAfter":$tooLarge}"""),
             page(5L to "a", headers = mapOf("WakeMesh-Losses" to tooLarge)),
             page(5L to "a", headers = mapOf("WakeMesh-Losses" to "-1")),
+            page(5L to "a", headers = mapOf("WakeMesh-Losses" to "0")),
         )
         for (answer in answers) {
             ScriptedRelay { if ("mailbox" in it.call) answer else null }.use { relay ->
