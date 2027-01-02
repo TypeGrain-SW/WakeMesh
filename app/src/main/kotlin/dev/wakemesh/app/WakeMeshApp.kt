@@ -42,7 +42,7 @@ class WakeMeshApp : Application(), RuntimeHost, CoreProcessHost {
             ring = { screen(Intent(this, RingActivity::class.java)) },
             home = { screen(Intent(this, MainActivity::class.java)) },
         )
-        node = CoreProcess(this, screens, playbackOutput(this)).also { it.start() }
+        node = CoreProcess(this, screens, playbackOutput(this), cloudServer()).also { it.start() }
     }
 
     /** Explicit, immutable and without any data: a screen asks Core what to show. */

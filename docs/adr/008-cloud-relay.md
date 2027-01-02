@@ -104,14 +104,16 @@ WebSocket написан в `RelaySocket`, примерно 250 строк. OkHt
 
 Все группы создаются в Евросоюзе (`JURISDICTION=eu`), в тестовой среде уже так. Место задаётся при создании группы, и перенести её нельзя. Ограничение Cloudflare касается хранения и работы объекта. Сам запрос сначала принимает ближайший к устройству сервер Cloudflare, он может быть и вне ЕС. Номер объекта Cloudflare хранит в своих журналах тоже вне этой границы.
 
+Удалённые кадры и списки устройств ещё 30 дней можно восстановить: Cloudflare хранит историю базы объекта ([PITR](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)). Об этом сказано в тексте согласия.
+
 До открытия для посторонних: политика конфиденциальности, договор с Cloudflare об обработке данных, согласие в приложении, удаление группы по запросу владельца и проверка юристом для стран продажи.
 
 Источники: [Cloudflare о расположении данных](https://developers.cloudflare.com/durable-objects/reference/data-location/), [Израиль, передача за границу](https://resourcehub.bakermckenzie.com/en/resources/global-data-and-cyber-handbook/emea/israel/topics/international-data-transfer), [Израиль, поправка 13](https://www.loc.gov/item/global-legal-monitor/2025-11-17/israel-amendment-to-privacy-protection-law-goes-into-effect/), [Россия, изменения 2025 года](https://epam.ru/en/media/view/lokalizaciya-personalnyh-dannyh-i-osobaya-kategoriya-subuektov).
 
 ## Открыто
 
-Требуют владельца: боевая среда и её бюджет. Требуют кода: хранение курсора в БД приложения, согласие в интерфейсе, удаление группы владельцем. Развёртывание боевой среды запрещено без отдельного поручения.
+Требуют владельца: боевая среда и её бюджет. Требует кода: удаление группы владельцем. Курсор в БД и согласие в интерфейсе уже есть (#126, #127). Развёртывание боевой среды запрещено без отдельного поручения.
 
 ## Откат
 
-Настоящих данных в облаке нет, приложение его не вызывает. Достаточно удалить тестовую среду (`wrangler delete --env staging`), `cloud/worker`, `channel/cloud` и задачу CI.
+Настоящих данных в облаке нет, обычные сборки его не вызывают: адреса сервера в них нет. Достаточно удалить тестовую среду (`wrangler delete --env staging`), `cloud/worker`, `channel/cloud` и задачу CI.

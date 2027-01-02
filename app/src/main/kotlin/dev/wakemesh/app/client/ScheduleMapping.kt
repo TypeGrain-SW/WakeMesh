@@ -7,6 +7,7 @@ import dev.wakemesh.app.ui.schedule.RepeatMode
 import dev.wakemesh.app.ui.schedule.RiskState
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
 import dev.wakemesh.app.ui.schedule.StationStatus
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.core.ipc.AlarmParcel
 import dev.wakemesh.runtime.core.ipc.AlarmViewParcel
@@ -26,6 +27,7 @@ internal fun ScheduleParcel.toSnapshot() = ScheduleSnapshot(
     devices = devices.map { it.toLinked() },
     wasRemoved = wasRemoved,
     awayUntilUtcMs = awayUntilUtcMs.takeIf { it >= 0 },
+    cloud = CloudUse.valueOf(cloud),
 )
 
 private fun AlarmViewParcel.toItem() = AlarmItem(

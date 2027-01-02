@@ -104,11 +104,11 @@ class CloudTransport(
         val own = try {
             keys().signingIn(composition, place.deviceId)
         } catch (e: StorageException) {
-            throw IOException("keys", e)
+            throw OwnFailureException(e)
         } catch (e: GeneralSecurityException) {
-            throw IOException("keys", e)
+            throw OwnFailureException(e)
         } catch (e: ProviderException) {
-            throw IOException("keys", e)
+            throw OwnFailureException(e)
         }
         return own ?: throw IOException("the signing key is lost")
     }
@@ -173,9 +173,9 @@ class CloudTransport(
             try {
                 CloudRoster(route, groupId, epoch, ownerId, membersList.associate { it.deviceId to it.signKey }).sign(signer)
             } catch (e: GeneralSecurityException) {
-                throw IOException("cannot sign", e)
+                throw OwnFailureException(e)
             } catch (e: ProviderException) {
-                throw IOException("cannot sign", e)
+                throw OwnFailureException(e)
             }
         }
 
@@ -243,7 +243,7 @@ class CloudTransport(
                 // All of it may come again: the core knows the messages that it has had.
                 // Every one of them, also behind a refused one: a Stop must silence the ring with a full disk, too (R4).
                 val areSaved = frames.map { events.onFrame(it) }
-                if (false in areSaved) throw NotSavedException(null)
+                if (false in areSaved) throw OwnFailureException(null)
                 this@Session.save(checkNotNull(record).copy(position = position))
                 // Not on the disk: every start of the process compares everything anyway.
                 if (isLost) events.onLoss()
@@ -258,7 +258,7 @@ class CloudTransport(
         private suspend fun <T> onDisk(work: suspend () -> T): T = try {
             work()
         } catch (e: StorageException) {
-            throw NotSavedException(e)
+            throw OwnFailureException(e)
         }
     }
 
@@ -278,8 +278,8 @@ class CloudTransport(
     }
 }
 
-/** This node could not save a message or its position, so they have to come again. */
-private class NotSavedException(cause: StorageException?) : IOException("not saved", cause)
+/** The disk or the key store of this node has refused. The relay is not the reason. */
+private class OwnFailureException(cause: Exception?) : IOException("disk or keys", cause)
 
 /** Growing pauses, up to a fifth longer so that the devices do not try in step. */
 internal class Pause {
@@ -295,7 +295,7 @@ internal class Pause {
     fun afterRefusal(): Long = grown(FIRST_REFUSED_MS, LONGEST_REFUSED_MS)
 
     fun after(e: IOException): Long {
-        if (e is NotSavedException) return minOf(next(), LONGEST_FULL_DISK_MS)
+        if (e is OwnFailureException) return minOf(next(), LONGEST_OWN_MS)
         val refusal = e as? CloudRefusal ?: return next()
         val pause = if (refusal.status in REFUSALS) afterRefusal() else next()
         return maxOf(pause, refusal.retryAfterMs ?: 0)
@@ -312,7 +312,7 @@ internal class Pause {
         const val LONGEST_MS = 5 * 60_000L
 
         /** The relay is there, and a Stop may come at any moment. Without a saved position there is no live connection. */
-        const val LONGEST_FULL_DISK_MS = 30_000L
+        const val LONGEST_OWN_MS = 30_000L
         const val FIRST_REFUSED_MS = 30_000L
         const val LONGEST_REFUSED_MS = 15 * 60_000L
         const val DOUBLINGS = 10

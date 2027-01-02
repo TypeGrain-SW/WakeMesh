@@ -5,10 +5,13 @@ import dev.wakemesh.domain.model.Phase
 import dev.wakemesh.domain.model.ReconcileReason
 import dev.wakemesh.domain.model.TimeSample
 import dev.wakemesh.domain.publicapi.PublicAction
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.CoreDevice
 import dev.wakemesh.runtime.core.DevicePair
+import dev.wakemesh.runtime.core.GroupResult
 import dev.wakemesh.runtime.core.Mailboxes
 import dev.wakemesh.runtime.core.PlatformFacts
+import dev.wakemesh.runtime.core.PrivateUi
 import dev.wakemesh.runtime.core.removeStation
 import dev.wakemesh.runtime.core.saved
 import dev.wakemesh.runtime.receiver.WakeSource
@@ -42,6 +45,9 @@ private class CloudPair(val test: TestScope, directory: File) {
     val station = pair.station
     val stores = mapOf(phone to MemoryCloudStore(), station to MemoryCloudStore())
     private val ways = mapOf(phone to MutableStateFlow<Any?>("wifi"), station to MutableStateFlow<Any?>("wifi"))
+
+    /** For the connections to the relay only. The core has its own hook. */
+    var isKeyStoreBroken = false
     private val works = HashMap<CoreDevice, Job>()
 
     /** Both are at home, and the cloud is on. */
@@ -59,7 +65,7 @@ private class CloudPair(val test: TestScope, directory: File) {
             server = CloudServer(URI("https://relay.invalid"), ENROLL_KEY.takeIf { device === phone }),
             network = ways.getValue(device),
             store = { stores.getValue(device) },
-            keys = { device.keys },
+            keys = { if (isKeyStoreBroken) throw StorageException("key store") else device.keys },
             events = object : CloudEvents {
                 override suspend fun onFrame(frame: ByteArray) = device.core.onMail(frame)
 
@@ -250,6 +256,32 @@ class CloudTransportTest {
         it.press(it.phone, PublicAction.STOP)
         it.settle(30_000)
         assertTrue(it.station.playing.isEmpty())
+    }
+
+    @Test
+    fun `a signature that is always refused is tried less and less often`() = inCloud {
+        it.leaveHome()
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.signKeys.refusesToSign = true
+        it.restart(it.phone)
+        it.phone.logs.clear()
+        it.settle(3_600_000)
+        assertTrue(it.phone.logs.count { line -> line.startsWith("Not sent") } in 1..12)
+    }
+
+    @Test
+    fun `the relay is used soon after the key store answers again`() = inCloud {
+        it.leaveHome()
+        it.isKeyStoreBroken = true
+        it.setWay(it.phone, null)
+        it.setWay(it.phone, "mobile")
+        it.pair.saveForBoth()
+        it.settle(1_800_000)
+        assertEquals(0, it.station.state.alarms.size)
+        it.isKeyStoreBroken = false
+        it.settle(30_000)
+        it.assertSamePlans(1)
     }
 
     @Test
@@ -461,6 +493,22 @@ class CloudTransportTest {
         it.settle()
         assertNotEquals(route, it.route())
         assertEquals(2, it.relay.created)
+    }
+
+    @Test
+    fun `the cloud needs a fresh confirmation on the phone, and both screens show it`() = inCloud {
+        val viewer = PrivateUi(it.phone)
+        assertEquals(GroupResult.REFUSED, viewer.useCloud(false))
+        val station = PrivateUi(it.station, manages = true)
+        assertEquals(GroupResult.FAILED, station.useCloud(false))
+        val owner = PrivateUi(it.phone, manages = true)
+        it.settle()
+        assertEquals(listOf(CloudUse.ON, CloudUse.ON), listOf(owner.views.last().cloud, station.views.last().cloud))
+
+        assertEquals(GroupResult.DONE, owner.useCloud(false))
+        assertEquals(GroupResult.FAILED, owner.useCloud(false))
+        it.settle()
+        assertEquals(listOf(CloudUse.OFF, CloudUse.OFF), listOf(owner.views.last().cloud, station.views.last().cloud))
     }
 
     @Test

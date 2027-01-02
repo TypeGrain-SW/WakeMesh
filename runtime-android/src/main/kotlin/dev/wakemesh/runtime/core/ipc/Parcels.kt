@@ -65,6 +65,7 @@ fun PrivateView.toParcel() = ScheduleParcel().also { parcel ->
     parcel.devices = devices.map { it.toParcel() }.toTypedArray()
     parcel.wasRemoved = wasRemoved
     parcel.awayUntilUtcMs = awayUntilUtcMs ?: ABSENT.toLong()
+    parcel.cloud = cloud.name
 }
 
 private fun DeviceView.toParcel() = DeviceParcel().also {

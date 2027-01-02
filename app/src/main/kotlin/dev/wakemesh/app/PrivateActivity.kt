@@ -31,6 +31,7 @@ import dev.wakemesh.app.ui.schedule.AlarmDraft
 import dev.wakemesh.app.ui.schedule.ScheduleHost
 import dev.wakemesh.app.ui.schedule.ScheduleRoute
 import dev.wakemesh.app.ui.schedule.ScheduleSnapshot
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.ReadinessIssue
 import dev.wakemesh.runtime.security.AuthAvailability
 import dev.wakemesh.runtime.security.AuthPromptText
@@ -87,7 +88,10 @@ class PrivateActivity : ComponentActivity() {
                     if (ui == AccessUi.Open && area == PrivateArea.DEVICES && devices != null) {
                         val pairing by devices.pairing.collectAsStateWithLifecycle()
                         val schedule by devices.schedule.collectAsStateWithLifecycle()
-                        PairingScreen(pairing, model.pairingForm, pairingActions(devices), schedule?.devices.orEmpty(), schedule?.mayNotRing == true)
+                        PairingScreen(
+                            pairing, model.pairingForm, pairingActions(devices), schedule?.devices.orEmpty(),
+                            mayNotRing = schedule?.mayNotRing == true, cloud = schedule?.cloud ?: CloudUse.UNAVAILABLE,
+                        )
                     } else if (ui == AccessUi.Open && area == PrivateArea.DIARY) {
                         val diary by model.diary.ui.collectAsStateWithLifecycle()
                         DiaryScreen(diary, model.diary::save, model::closeDiary)
@@ -155,6 +159,7 @@ class PrivateActivity : ComponentActivity() {
             onRemove = session::remove,
             onForget = session::forget,
             onReplaceKey = session::replaceKey,
+            onUseCloud = session::useCloud,
             onConnect = { deviceId, address -> withNetwork { session.connectTo(deviceId, address) } },
             onCancel = session::cancel,
             onSettings = { SystemSettings.openApplication(this) },

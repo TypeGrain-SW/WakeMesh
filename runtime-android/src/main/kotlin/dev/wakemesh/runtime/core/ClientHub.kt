@@ -184,6 +184,12 @@ class ClientHub(
             return core.replaceSignKey(caller, sessionId)
         }
 
+        /** Lets the devices of this phone meet at the relay, or ends that. The same confirmation. */
+        suspend fun useCloud(uid: Int, sessionId: String, isOn: Boolean): GroupResult {
+            verify(caller, uid)
+            return core.useCloud(caller, sessionId, isOn)
+        }
+
         /** The person has read the address of a device on its screen. Needs the same confirmation as a pairing. */
         suspend fun connectDevice(uid: Int, sessionId: String, deviceId: String, address: String): ConnectResult {
             verify(caller, uid)

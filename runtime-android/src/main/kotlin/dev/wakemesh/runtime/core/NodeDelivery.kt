@@ -216,11 +216,14 @@ internal class NodeDelivery(
     /** See [PeerContact.hasOtherGroup]. Every connection compares the compositions again. */
     private val conflicts = HashSet<DeviceId>()
 
-    /** The key store has failed since the last frame from the mailbox began. Lost keys do not count: they never come back. */
+    /** The key store has failed since the last frame from the mailbox began. */
     private var areKeysRefused = false
 
-    /** Another attempt to open the mailboxes is planned. */
-    private var opensAgain = false
+    /** When the mailboxes are opened again, by the monotonic clock. */
+    private var opensAgainMs: Long? = null
+
+    /** After refused signatures in a row. */
+    private var signRetryMs = KEYS_RETRY_MS
 
     private var lastTold: Boolean? = null
     private var statusSeq = 0L
@@ -594,17 +597,30 @@ internal class NodeDelivery(
         refusedKeys()
     }
 
+    /** Only the previous key may refuse, for one peer, and every attempt tells the others everything again. So the attempts get rare. */
+    private fun refusedSignature(): Nothing? {
+        val isPlanned = opensAgainMs != null
+        refusedKeys(signRetryMs)
+        if (!isPlanned) signRetryMs = (signRetryMs * 2).coerceAtMost(LONGEST_SIGN_RETRY_MS)
+        return null
+    }
+
     /**
      * Without the keys there seem to be no mailboxes, and a composition or a key change that was not signed is not in
      * the queue. Nothing else would send them later to a peer without a connection.
      */
-    private fun refusedKeys(): Nothing? {
+    private fun refusedKeys(retryMs: Long = KEYS_RETRY_MS): Nothing? {
         areKeysRefused = true
-        if (opensAgain || !parts.mailboxes.isAvailable) return null
-        opensAgain = true
-        later(KEYS_RETRY_MS) {
-            opensAgain = false
+        if (!parts.mailboxes.isAvailable) return null
+        val at = monotonicMs + retryMs
+        // The rare attempt of one refused signature must not hold up the others.
+        if (opensAgainMs.let { it != null && it <= at }) return null
+        opensAgainMs = at
+        later(retryMs) {
+            if (opensAgainMs != at) return@later
+            opensAgainMs = null
             openMailboxes()
+            if (opensAgainMs == null) signRetryMs = KEYS_RETRY_MS
         }
         return null
     }
@@ -647,7 +663,7 @@ internal class NodeDelivery(
             is SealResult.Sealed -> result.frame
             is SealResult.Rejected -> {
                 parts.log("Not sent: ${message.payload.kind} ${result.refusal} ${result.error?.code ?: ""}")
-                if (result.refusal == SealRefusal.SIGNING) refusedKeys() else null
+                if (result.refusal == SealRefusal.SIGNING) refusedSignature() else null
             }
         }
     }
@@ -664,6 +680,7 @@ internal class NodeDelivery(
     private companion object {
         const val PAGE_RECORDS = 64
         const val KEYS_RETRY_MS = 30_000L
+        const val LONGEST_SIGN_RETRY_MS = 10 * 60_000L
 
         /** Messages that tell a peer what this node has saved. An action is not one: it must go out in any case. */
         val PROMISES = setOf(Kind.ALARM_ARMED, Kind.SNAPSHOT)

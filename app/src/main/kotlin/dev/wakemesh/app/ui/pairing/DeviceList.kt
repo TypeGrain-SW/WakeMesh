@@ -31,11 +31,12 @@ import androidx.compose.ui.unit.dp
 import dev.wakemesh.app.R
 import dev.wakemesh.app.ui.common.isolateLtr
 import dev.wakemesh.app.ui.common.reportsUserActivity
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.pairing.isDeviceAddress
 
 /** The group of this device. Only the phone changes it. */
 @Composable
-internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions: PairingActions) {
+internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions: PairingActions, cloud: CloudUse) {
     if (devices.isEmpty()) return
     // A phone whose last station is leaving is not in the list itself.
     val isOwner = devices.none { it.isSelf && !it.isOwner }
@@ -57,6 +58,8 @@ internal fun DeviceList(devices: List<LinkedDevice>, form: PairingForm, actions:
         }
         if (!isOwner) Text(stringResource(R.string.linked_only_phone))
     }
+    // Without the group in force, as with a last station that is leaving, there is nothing to turn on.
+    if (cloud != CloudUse.UNAVAILABLE && devices.any { it.isSelf }) CloudSection(isOn = cloud == CloudUse.ON, isOwner, actions)
     if (isOwner) KeySection(isAwaited = devices.any { it.awaitsKey }, actions)
     // The device may have left the list while the question was open.
     devices.find { it.deviceId == asked && !it.isLeaving }?.let { device ->
@@ -166,6 +169,34 @@ private fun KeySection(isAwaited: Boolean, actions: PairingActions) {
             onKeep = { isAsked = false },
         )
     }
+}
+
+/** The relay sees when and from where the devices write, so the owner has to agree first. */
+@Composable
+private fun CloudSection(isOn: Boolean, isOwner: Boolean, actions: PairingActions) {
+    // What was asked, so that the question closes when another answer has changed the state.
+    var asked by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    Section(R.string.cloud_title) {
+        Text(stringResource(if (isOn) R.string.cloud_on else R.string.cloud_off))
+        if (isOwner) {
+            OutlinedButton({ asked = !isOn }) { Text(stringResource(if (isOn) R.string.cloud_turn_off else R.string.cloud_turn_on)) }
+        } else {
+            Text(stringResource(R.string.cloud_only_phone))
+        }
+    }
+    val wanted = asked ?: return
+    if (!isOwner || wanted == isOn) return
+    QuestionDialog(
+        title = stringResource(if (wanted) R.string.cloud_on_question else R.string.cloud_off_question),
+        text = if (wanted) R.string.cloud_consent else R.string.cloud_off_text,
+        confirm = if (wanted) R.string.cloud_agree else R.string.cloud_turn_off,
+        onInput = actions.onInput,
+        onConfirm = {
+            asked = null
+            actions.onUseCloud(wanted)
+        },
+        onKeep = { asked = null },
+    )
 }
 
 /** For a network that does not let the devices find each other. */

@@ -40,6 +40,8 @@ interface IPrivateChannel {
     String forgetDevice(String sessionId, String deviceId);
     /** Replaces the signing key of this phone. Returns the name of GroupResult. */
     String replaceKey(String sessionId);
+    /** Lets the devices of this phone meet at the cloud relay, or ends that. Returns the name of GroupResult. */
+    String useCloud(String sessionId, boolean isOn);
     /** Where the person has seen the device. Returns the name of ConnectResult. */
     String connectDevice(String sessionId, String deviceId, String address);
 }

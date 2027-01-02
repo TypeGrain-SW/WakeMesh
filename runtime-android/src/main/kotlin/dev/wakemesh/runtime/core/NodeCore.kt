@@ -353,6 +353,10 @@ class NodeCore(
     suspend fun replaceSignKey(caller: Caller, sessionId: String): GroupResult =
         manage(caller, sessionId, "key replacement") { replaceSignKey(it) }
 
+    /** See the other [useCloud]. */
+    suspend fun useCloud(caller: Caller, sessionId: String, isOn: Boolean): GroupResult =
+        manage(caller, sessionId, "cloud") { useCloud(it, isOn) }
+
     /** Admission and [step] are one queue item, as in [edit]. */
     private suspend fun manage(caller: Caller, sessionId: String, what: String, step: suspend (NodeRuntime) -> Unit) = serial {
         val runtime = runtime(WakeSource.SYSTEM)
@@ -443,6 +447,13 @@ class NodeCore(
     private fun isKnownToRelay(composition: VerifiedMembership, keys: NodeKeys): Boolean {
         val route = composition.document.cloudRoute
         return route.isEmpty() || parts.mailboxes.knowsSignKey(route, keys.signKey)
+    }
+
+    private fun NodeRuntime.cloudUse(): CloudUse = when {
+        // Also in a build without a relay: the stations may use it, and the owner must be able to turn it off.
+        cloudRoute().isNotEmpty() -> CloudUse.ON
+        parts.mailboxes.isAvailable -> CloudUse.OFF
+        else -> CloudUse.UNAVAILABLE
     }
 
     private fun NodeRuntime.cloudRoute(): String = stored.group?.verified()?.document?.cloudRoute.orEmpty()
@@ -820,7 +831,7 @@ class NodeCore(
         val group = if (runtime.mode == StorageMode.FULL) runtime.nodeGroup() else null
         mutableView.value = CoreView(
             state, facts, runtime.storageOk, group, runtime.peers(), runtime.notReady(), runtime.unclear(), runtime.stored.keyChanges.keys,
-            runtime.stored.wasRemoved,
+            runtime.stored.wasRemoved, runtime.cloudUse(),
         )
         mutableGroup.value = group
     }

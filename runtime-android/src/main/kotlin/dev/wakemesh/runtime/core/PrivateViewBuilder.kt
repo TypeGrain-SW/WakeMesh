@@ -80,6 +80,7 @@ data class PrivateView(
     val wasRemoved: Boolean = false,
     /** The owner has said to be away until then. Null when not away. */
     val awayUntilUtcMs: Long? = null,
+    val cloud: CloudUse = CloudUse.UNAVAILABLE,
 )
 
 internal object PrivateViewBuilder {
@@ -96,6 +97,7 @@ internal object PrivateViewBuilder {
         wasRemoved = view.wasRemoved,
         awayUntilUtcMs = view.state.presence.manual
             ?.takeIf { it.status == PresenceStatus.AWAY_CONFIRMED && nowUtcMs < it.validUntilUtcMs }?.validUntilUtcMs,
+        cloud = view.cloud,
     )
 
     /**

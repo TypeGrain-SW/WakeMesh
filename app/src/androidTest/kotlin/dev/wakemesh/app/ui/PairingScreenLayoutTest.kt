@@ -52,6 +52,7 @@ import dev.wakemesh.app.ui.pairing.PairingScreen
 import dev.wakemesh.app.ui.pairing.PairingUi
 import dev.wakemesh.app.ui.pairing.StationRole
 import dev.wakemesh.app.ui.pairing.readQr
+import dev.wakemesh.runtime.core.CloudUse
 import dev.wakemesh.runtime.core.PeerContact
 import dev.wakemesh.runtime.core.PlanDelivery
 import org.junit.Assert.assertEquals
@@ -82,6 +83,7 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
     private var inputs = 0
     private var devices by mutableStateOf(emptyList<LinkedDevice>())
     private var mayNotRing = false
+    private var cloud by mutableStateOf(CloudUse.UNAVAILABLE)
     private lateinit var texts: Map<Int, String>
 
     @Test
@@ -277,6 +279,38 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         compose.onAllNodesWithText(texts.getValue(R.string.key_replace)).assertCountEquals(0)
     }
 
+    /** The text of the consent is the longest one: the answers must stay on the smallest screen. */
+    @Test
+    fun theCloudIsTurnedOnOnlyAfterTheConsent() {
+        ui = PairingUi.Idle
+        devices = listOf(linked("aaaa0001", isSelf = true), linked("1234bbbb", StationRole.BEDROOM))
+        show()
+        compose.onAllNodesWithText(texts.getValue(R.string.cloud_title)).assertCountEquals(0)
+        cloud = CloudUse.OFF
+        click(R.string.cloud_turn_on)
+        inQuestion(R.string.editor_cancel).assertIsDisplayed().performClick()
+        assertEquals(emptyList<String>(), clicks)
+        click(R.string.cloud_turn_on)
+        inQuestion(R.string.cloud_agree).assertIsDisplayed().performClick()
+        assertEquals(listOf("cloud:true"), clicks)
+        cloud = CloudUse.ON
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+        click(R.string.cloud_turn_off)
+        inQuestion(R.string.cloud_turn_off).assertIsDisplayed().performClick()
+        assertEquals(listOf("cloud:true", "cloud:false"), clicks)
+    }
+
+    @Test
+    fun aStationOnlySeesWhetherTheCloudIsOn() {
+        ui = PairingUi.Idle
+        cloud = CloudUse.ON
+        devices = listOf(linked("aaaa0001"), linked("1234bbbb", StationRole.BEDROOM, isSelf = true))
+        show()
+        compose.onNodeWithText(texts.getValue(R.string.cloud_on)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(texts.getValue(R.string.cloud_only_phone)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(texts.getValue(R.string.cloud_turn_off)).assertCountEquals(0)
+    }
+
     @Test
     fun aStationWithAnotherGroupIsShown() {
         ui = PairingUi.Idle
@@ -321,13 +355,13 @@ class PairingScreenLayoutTest(private val language: Language, private val screen
         val actions = PairingActions(
             onInput = { inputs++ }, onInvite = {}, onScan = {}, onScanned = {}, onJoin = { clicks += "join" }, onSettings = {}, onDiary = {}, onUnlock = {}, onClose = {},
             onConfirm = { clicks += "confirm" }, onDecline = { clicks += "decline" }, onRemove = { clicks += "remove:$it" },
-            onForget = { clicks += "forget:$it" }, onReplaceKey = { clicks += "key" },
+            onForget = { clicks += "forget:$it" }, onReplaceKey = { clicks += "key" }, onUseCloud = { clicks += "cloud:$it" },
             onConnect = { device, address -> clicks += "connect:$device:$address" }, onCancel = { clicks += "cancel" },
         )
         compose.setContent {
             DeviceConfigurationOverride(override) {
-                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring, R.string.linked_forget, R.string.linked_awaits_key, R.string.linked_other_group, R.string.key_replace, R.string.key_awaited).associateWith { stringResource(it) }
-                WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing) }
+                texts = listOf(R.string.pair_code_description, R.string.pair_different, R.string.pair_same, R.string.editor_cancel, R.string.dialog_ok, R.string.linked_remove, R.string.linked_enter_address, R.string.linked_connected, R.string.linked_leaving, R.string.linked_only_phone, R.string.linked_may_not_ring, R.string.linked_forget, R.string.linked_awaits_key, R.string.linked_other_group, R.string.key_replace, R.string.key_awaited, R.string.cloud_title, R.string.cloud_on, R.string.cloud_only_phone, R.string.cloud_turn_on, R.string.cloud_turn_off).associateWith { stringResource(it) }
+                WakeMeshTheme { PairingScreen(ui, form, actions, devices, mayNotRing, cloud) }
             }
         }
     }
