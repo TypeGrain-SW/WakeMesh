@@ -203,10 +203,18 @@ class MessengerTest {
         run { messenger.sync.onRequest(PHONE, "test") }
         assertEquals(1, requests())
         node.stored.clear()
+        // The answer closes the request. Only the pause holds the next one back.
+        val page = Snapshot.newBuilder().setSnapshotId("s").setWriterId(PHONE.value).setPage(1).setTotal(1).build()
+        run { messenger.sync.onPage(Origin.Remote(PHONE, MessageId("page"), 1, node.utcMs), page, "test") }
+        node.stored.clear()
 
         node.utcMs += DeliveryPolicy.MAILBOX_TTL_MS / 2
         run { messenger.sync.onRequest(PHONE, "test") }
         assertEquals(0, requests())
+
+        node.utcMs += DeliveryPolicy.MAILBOX_TTL_MS
+        run { messenger.sync.onRequest(PHONE, "test") }
+        assertEquals(1, requests())
     }
 
     @Test
