@@ -215,8 +215,11 @@ internal class NodeDelivery(
     /** See [PeerContact.hasOtherGroup]. Every connection compares the compositions again. */
     private val conflicts = HashSet<DeviceId>()
 
-    /** The key store has failed since the last frame from the mailbox began. Lost keys do not count: they never come back. */
+    /** The key store has failed since the last frame from the mailbox or the last opening of the mailboxes began. Lost keys do not count: they never come back. */
     private var areKeysRefused = false
+
+    /** Another attempt to open the mailboxes is planned. */
+    private var opensAgain = false
 
     private var lastTold: Boolean? = null
     private var statusSeq = 0L
@@ -237,8 +240,17 @@ internal class NodeDelivery(
     }
 
     /** The process has started, or the relay can be used from now on. Peers with a connection need no mailbox. */
-    suspend fun openMailboxes() =
+    suspend fun openMailboxes() {
+        areKeysRefused = false
         (state.household.members - state.self).filter { !isConnected(it) && hasMailbox(it) }.sortedBy { it.value }.forEach { openMailbox(it) }
+        // Without the keys there seem to be no mailboxes, and nothing else would open them later.
+        if (!areKeysRefused || opensAgain) return
+        opensAgain = true
+        later(KEYS_RETRY_MS) {
+            opensAgain = false
+            openMailboxes()
+        }
+    }
 
     /** As [onLinkUp], but the peer may not be there for hours. */
     private suspend fun openMailbox(peer: DeviceId) {
@@ -649,6 +661,7 @@ internal class NodeDelivery(
 
     private companion object {
         const val PAGE_RECORDS = 64
+        const val KEYS_RETRY_MS = 30_000L
 
         /** Messages that tell a peer what this node has saved. An action is not one: it must go out in any case. */
         val PROMISES = setOf(Kind.ALARM_ARMED, Kind.SNAPSHOT)

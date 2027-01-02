@@ -225,6 +225,20 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `a later Stop silences the ring soon, also after a long time with a full disk`() = inCloud {
+        it.pair.saveForBoth()
+        it.leaveHome()
+        it.pair.advanceBothTo("2027-01-04T07:00")
+        it.station.diskFull = true
+        it.pair.saveForBoth()
+        it.settle(1_800_000)
+        assertTrue(it.station.playing.isNotEmpty())
+        it.press(it.phone, PublicAction.STOP)
+        it.settle(30_000)
+        assertTrue(it.station.playing.isEmpty())
+    }
+
+    @Test
     fun `a message waits until the key store answers`() = inCloud {
         it.leaveHome()
         it.station.onKeys = { throw StorageException("key store") }
@@ -235,6 +249,22 @@ class CloudTransportTest {
         assertEquals(position, it.stores.getValue(it.station).record)
         it.station.onKeys = {}
         it.settle(60_000)
+        it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `a saved message goes out when the key store answers after the start`() = inCloud {
+        it.leaveHome()
+        it.relay.unreachable += it.id(it.phone)
+        it.pair.saveForBoth()
+        it.settle()
+        it.relay.unreachable.clear()
+        it.phone.onKeys = { throw StorageException("key store") }
+        it.restart(it.phone)
+        it.settle(70_000)
+        assertEquals(0, it.station.state.alarms.size)
+        it.phone.onKeys = {}
+        it.settle(32_000)
         it.assertSamePlans(1)
     }
 

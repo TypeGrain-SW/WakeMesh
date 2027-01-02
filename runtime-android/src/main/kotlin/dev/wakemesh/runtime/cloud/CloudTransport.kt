@@ -229,6 +229,8 @@ class CloudTransport(
                         throw e
                     }
                     pause.after(e)
+                } catch (_: NotSavedException) {
+                    minOf(pause.next(), LONGEST_FULL_DISK_MS)
                 } catch (e: IOException) {
                     pause.after(e)
                 }
@@ -243,7 +245,7 @@ class CloudTransport(
                 // All of it may come again: the core knows the messages that it has had.
                 // Every one of them, also behind a refused one: a Stop must silence the ring with a full disk, too (R4).
                 val areSaved = frames.map { events.onFrame(it) }
-                if (false in areSaved) throw IOException("a message was not saved")
+                if (false in areSaved) throw NotSavedException()
                 this@Session.save(checkNotNull(record).copy(position = position))
                 // Not on the disk: every start of the process compares everything anyway.
                 if (isLost) events.onLoss()
@@ -273,10 +275,16 @@ class CloudTransport(
         const val MAX_TTL_SECONDS = 86_400L
         const val LONG_PAUSE_MS = 5 * 60_000L
 
+        /** The relay is there, and a Stop may come at any moment. Without a saved position there is no live connection. */
+        const val LONGEST_FULL_DISK_MS = 30_000L
+
         /** A connection that lasts so long was a good one. */
         const val STEADY_MS = 60_000L
     }
 }
+
+/** A message has to come again, because this node could not save it. */
+private class NotSavedException : IOException("a message was not saved")
 
 /** Growing pauses, up to a fifth longer so that the devices do not try in step. */
 internal class Pause {
