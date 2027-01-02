@@ -125,11 +125,13 @@ class CloudTransport(
         val knownKey = former.ownerKey ?: return
         val own = signingKeys(place, composition)
         // The relay may have the current key already when its answer was lost.
-        val isDeleted = listOfNotNull(own.signingWith(knownKey), own).distinctBy { it.signKey }
+        val known = own.signingWith(knownKey)
+        val isDeleted = listOfNotNull(known, own).distinctBy { it.signKey }
             .any { connect(former.route, place.deviceId, it.signer).isGroupDeleted() }
         if (!isDeleted) {
-            if (route.isEmpty()) throw CloudRefusal(FORBIDDEN, null)
-            // The new group must not wait for it. The relay forgets the earlier one by itself after months.
+            if (route.isEmpty() && known != null) throw CloudRefusal(FORBIDDEN, null)
+            // Without the key nothing can delete it, and a new group must not wait for it. The relay forgets the earlier
+            // one by itself after months.
             log("The relay does not delete the earlier group")
         }
         save(CloudRecord(route))

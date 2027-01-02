@@ -580,6 +580,74 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `a group whose key is gone does not block the next keys`() = inCloud {
+        it.setWay(it.phone, null)
+        // A build without a relay keeps no key for it.
+        it.phone.mailboxes = Mailboxes.None
+        it.phone.core.useCloud(false)
+        it.phone.core.replaceSignKey()
+        it.settle()
+        assertEquals(1, it.phone.signKeys.count)
+
+        it.connectToCloud(it.phone)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertNull(it.stores.getValue(it.phone).record?.ownerKey)
+        it.phone.core.replaceSignKey()
+    }
+
+    @Test
+    fun `no key goes before the disk has told which one the relay knows`() = inCloud {
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.stores.getValue(it.phone).isBroken = true
+        it.restart(it.phone)
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(2, it.phone.signKeys.count)
+    }
+
+    @Test
+    fun `the key is not replaced until the relay has confirmed the new group`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.useCloud(true)
+        it.settle()
+        assertThrows<IllegalArgumentException> { it.phone.core.replaceSignKey() }
+    }
+
+    @Test
+    fun `the group is deleted also when the answer about the new key was lost`() = inCloud {
+        it.relay.losesAnswer = true
+        it.phone.core.replaceSignKey()
+        it.settle(100)
+        assertEquals(1, it.relay.replaced)
+        it.phone.core.useCloud(false)
+        it.settle()
+        assertTrue(it.relay.groups.isEmpty())
+    }
+
+    @Test
+    fun `a group that was started with the last key learns the new one`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.leaveHome()
+        it.relay.losesAnswer = true
+        it.phone.core.useCloud(true)
+        it.settle(100)
+        it.setWay(it.phone, null)
+        it.phone.mailboxes = Mailboxes.None
+        it.phone.core.replaceSignKey()
+
+        it.connectToCloud(it.phone)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertEquals(it.ownerKey(), it.relay.group.members[it.id(it.phone)])
+    }
+
+    @Test
     fun `the key can be replaced without the cloud and without a way to the internet`() = runTest {
         val cloud = CloudPair(this, directory)
         cloud.setWay(cloud.phone, null)
