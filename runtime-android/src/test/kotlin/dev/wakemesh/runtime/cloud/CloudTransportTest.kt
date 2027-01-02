@@ -45,6 +45,9 @@ private class CloudPair(val test: TestScope, directory: File) {
     val station = pair.station
     val stores = mapOf(phone to MemoryCloudStore(), station to MemoryCloudStore())
     private val ways = mapOf(phone to MutableStateFlow<Any?>("wifi"), station to MutableStateFlow<Any?>("wifi"))
+
+    /** For the connections to the relay only. The core has its own hook. */
+    var isKeyStoreBroken = false
     private val works = HashMap<CoreDevice, Job>()
 
     /** Both are at home, and the cloud is on. */
@@ -62,7 +65,7 @@ private class CloudPair(val test: TestScope, directory: File) {
             server = CloudServer(URI("https://relay.invalid"), ENROLL_KEY.takeIf { device === phone }),
             network = ways.getValue(device),
             store = { stores.getValue(device) },
-            keys = { device.keys },
+            keys = { if (isKeyStoreBroken) throw StorageException("key store") else device.keys },
             events = object : CloudEvents {
                 override suspend fun onFrame(frame: ByteArray) = device.core.onMail(frame)
 
@@ -253,6 +256,20 @@ class CloudTransportTest {
         it.press(it.phone, PublicAction.STOP)
         it.settle(30_000)
         assertTrue(it.station.playing.isEmpty())
+    }
+
+    @Test
+    fun `the relay is used soon after the key store answers again`() = inCloud {
+        it.leaveHome()
+        it.isKeyStoreBroken = true
+        it.setWay(it.phone, null)
+        it.setWay(it.phone, "mobile")
+        it.pair.saveForBoth()
+        it.settle(1_800_000)
+        assertEquals(0, it.station.state.alarms.size)
+        it.isKeyStoreBroken = false
+        it.settle(30_000)
+        it.assertSamePlans(1)
     }
 
     @Test
