@@ -31,6 +31,8 @@ interface CloudLink {
 
     suspend fun replaceRoster(roster: ByteArray)
 
+    suspend fun deleteGroup()
+
     suspend fun send(frame: ByteArray, key: String, ttlSeconds: Long)
 
     /** @return true when more may be waiting */
@@ -48,6 +50,8 @@ internal class RelayLink(server: URI, route: String, deviceId: String, signer: F
     override suspend fun createGroup(enrollKey: String, roster: ByteArray) = blocking { relay.createGroup(enrollKey, roster) }
 
     override suspend fun replaceRoster(roster: ByteArray) = blocking { relay.replaceRoster(roster) }
+
+    override suspend fun deleteGroup() = blocking { relay.deleteGroup() }
 
     override suspend fun send(frame: ByteArray, key: String, ttlSeconds: Long) = blocking { relay.send(frame, key, ttlSeconds) }
 

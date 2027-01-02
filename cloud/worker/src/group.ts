@@ -70,6 +70,8 @@ export class GroupRelay extends DurableObject<Env> {
     switch (`${request.method} ${url.pathname}`) {
       case "POST /v1/groups":
         return this.createGroup(request);
+      case "DELETE /v1/groups":
+        return this.deleteGroup(request);
       case "PUT /v1/roster":
         return this.replaceRoster(request);
       case "POST /v1/challenges":
@@ -119,6 +121,20 @@ export class GroupRelay extends DurableObject<Env> {
     });
     await this.scheduleCleanup();
     return new Response(null, { status: isNew ? 201 : 200 });
+  }
+
+  /**
+   * Everything about the group goes at once. A repetition gets 404: nobody can sign in to a group that is not there.
+   * The address is free again, but only the enroll key could start a group at it.
+   */
+  private async deleteGroup(request: Request): Promise<Response> {
+    const session = await this.readSession(request);
+    this.requireOwner(session, Date.now());
+    // First: a closed stream confirms nothing more, so nothing looks for the tables that are gone.
+    for (const socket of this.ctx.getWebSockets()) socket.close(CLOSE.ACCESS_ENDED, "ACCESS_ENDED");
+    // Also deletes the alarm.
+    await this.ctx.storage.deleteAll();
+    return new Response(null, { status: 204 });
   }
 
   /** A new composition. Like in the app, a new key of the owner is believed when the earlier one signed it. */

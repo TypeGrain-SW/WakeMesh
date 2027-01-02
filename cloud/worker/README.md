@@ -43,6 +43,6 @@ WAKEMESH_ENROLL_KEY="$(sed -n 's/^ENROLL_KEY=//p' <файл с ключом> | t
   ./gradlew :channel:test --rerun --tests 'dev.wakemesh.channel.cloud.RealRelayTest'
 ```
 
-Каждый прогон создаёт девять маленьких групп, они удаляются сами через 90 дней.
+Каждый прогон создаёт маленькие группы и после каждого теста удаляет их. Группа прерванного прогона исчезнет сама через 90 дней.
 
 Откат на прошлую версию: `npx wrangler rollback --env staging`. Закрыть среду совсем, вместе с данными: `npx wrangler delete --env staging`.

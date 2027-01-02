@@ -17,6 +17,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -34,6 +35,16 @@ class RealRelayTest {
     private val route = UUID.randomUUID().toString()
 
     private fun client(node: TestNode) = CloudRelay(URI(System.getenv("WAKEMESH_RELAY_URL")), route, node.id, node.signer)
+
+    /** A deployed relay would keep the group of every test for months. */
+    @AfterEach
+    fun deleteGroup() {
+        try {
+            client(phone).deleteGroup()
+        } catch (e: CloudRefusal) {
+            if (e.status != 404) throw e
+        }
+    }
 
     private fun roster(epoch: Long, vararg members: TestNode) =
         CloudRoster(route, GROUP, epoch, phone.id, members.associate { it.id to it.signKey })
@@ -192,6 +203,20 @@ class RealRelayTest {
         owner.replaceRoster(roster(2, phone, bedroom, office).sign(phone.signer))
         assertFalse(removed.confirm(1))
         assertEquals(409, refusal { owner.replaceRoster(roster(2, phone, bedroom).sign(phone.signer)) })
+    }
+
+    @Test
+    fun `the owner deletes the whole group`() {
+        val owner = enroll()
+        val station = client(bedroom)
+        station.send(seal().frame())
+        assertEquals(403, refusal { station.deleteGroup() })
+        listening(MemoryStore()) { end ->
+            owner.deleteGroup()
+            assertEquals(CloudEnd.ACCESS_ENDED, end.get(20, TimeUnit.SECONDS))
+        }
+        assertEquals(404, refusal { owner.deleteGroup() })
+        assertEquals(404, refusal { station.confirm(1) })
     }
 
     @Test

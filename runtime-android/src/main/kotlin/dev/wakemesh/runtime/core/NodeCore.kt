@@ -444,10 +444,8 @@ class NodeCore(
     }
 
     /** The relay believes a new key of the owner only when the key that it knows has signed it. */
-    private fun isKnownToRelay(composition: VerifiedMembership, keys: NodeKeys): Boolean {
-        val route = composition.document.cloudRoute
-        return route.isEmpty() || parts.mailboxes.knowsSignKey(route, keys.signKey)
-    }
+    private fun isKnownToRelay(composition: VerifiedMembership, keys: NodeKeys): Boolean =
+        parts.mailboxes.knowsSignKey(composition.document.cloudRoute, keys.signKey)
 
     private fun NodeRuntime.cloudUse(): CloudUse = when {
         // Also in a build without a relay: the stations may use it, and the owner must be able to turn it off.

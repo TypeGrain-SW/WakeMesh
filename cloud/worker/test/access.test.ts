@@ -172,6 +172,7 @@ describe("session", () => {
   it("is needed everywhere, and the token itself is not stored", async () => {
     const home = await Home.open();
     const requests: [string, string][] = [
+      ["DELETE", "/v1/groups"],
       ["PUT", "/v1/roster"],
       ["POST", "/v1/mailbox"],
       ["GET", "/v1/mailbox?after=0"],
@@ -264,6 +265,45 @@ describe("revocation", () => {
     await home.send(home.phone, home.office, "3");
     expect((await home.replay(home.office, 1)).status).toBe(410);
     expect(await home.read(home.office, 2)).toEqual([[3, "3"]]);
+  });
+});
+
+describe("deleting the group", () => {
+  const remove = (home: Home, by: Device) => home.request("DELETE", "/v1/groups", {}, by);
+
+  it("leaves nothing and ends every connection", async () => {
+    const home = await Home.open();
+    await home.send(home.phone, home.office, "plan");
+    const streams = [await home.stream(home.bedroom), await home.stream(home.phone)];
+    expect((await remove(home, home.phone)).status).toBe(204);
+    await eventually(() => expect(streams.map(({ closeCode }) => closeCode)).toEqual([4403, 4403]));
+    expect(await tables(home)).toBe(0);
+    expect(await runInDurableObject(home.stub, (_, { storage }) => storage.getAlarm())).toBeNull();
+    expect((await home.replay(home.office)).status).toBe(404);
+    expect((await home.challenge(home.phone)).status).toBe(404);
+  });
+
+  it("is over also when it is asked for again", async () => {
+    const home = await Home.open();
+    await remove(home, home.phone);
+    expect((await remove(home, home.phone)).status).toBe(404);
+  });
+
+  it("is only for the owner", async () => {
+    const home = await Home.open();
+    await home.send(home.phone, home.office, "plan");
+    expect((await remove(home, home.bedroom)).status).toBe(403);
+    expect(await home.read(home.office)).toEqual([[1, "plan"]]);
+  });
+
+  it("does not open a group that is started at the same address to the old sessions", async () => {
+    const home = await Home.open();
+    await home.send(home.phone, home.office, "old plan");
+    await remove(home, home.phone);
+    expect((await home.enroll()).status).toBe(201);
+    expect((await home.replay(home.office)).status).toBe(401);
+    await home.signIn(home.office);
+    expect(await home.read(home.office)).toEqual([]);
   });
 });
 
