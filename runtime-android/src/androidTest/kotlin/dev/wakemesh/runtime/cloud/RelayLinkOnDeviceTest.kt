@@ -35,7 +35,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeNotNull
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,7 +70,8 @@ class RelayLinkOnDeviceTest {
 
     @Before
     fun clean() {
-        assumeNotNull(arguments.getString("relay"), arguments.getString("relayKey"))
+        // Without the values: a skipped test reports what it has compared.
+        assumeTrue(arguments.getString("relay") != null && arguments.getString("relayKey") != null)
         delete()
     }
 
