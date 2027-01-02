@@ -120,6 +120,7 @@ class RelayLinkOnDeviceTest {
         listening.cancelAndJoin()
         assertTrue(SystemClock.elapsedRealtime() - start < 5_000)
         assertEquals(3L, sink.position.cursor)
+        sender.deleteGroup()
     }
 
     /** The name leads to a server with a valid certificate for other names. Nothing is sent before this check. */

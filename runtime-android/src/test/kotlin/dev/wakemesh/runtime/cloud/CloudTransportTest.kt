@@ -496,6 +496,171 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `the group at the relay is deleted when the cloud is turned off`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        assertTrue(it.relay.groups.isEmpty())
+        assertNull(it.stores.getValue(it.phone).record?.ownerKey)
+        it.settle(3_600_000)
+        assertEquals(listOf(1, 1), listOf(it.relay.created, it.relay.deleted))
+    }
+
+    @Test
+    fun `the group is deleted later when there is no way to the relay, also after a restart`() = inCloud {
+        it.setWay(it.phone, null)
+        it.phone.core.useCloud(false)
+        it.restart(it.phone)
+        assertEquals(1, it.relay.groups.size)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertTrue(it.relay.groups.isEmpty())
+    }
+
+    @Test
+    fun `the deletion is over also when its answer was lost`() = inCloud {
+        it.relay.losesAnswer = true
+        it.phone.core.useCloud(false)
+        it.settle(10_000)
+        assertEquals(1, it.relay.deleted)
+        assertNull(it.stores.getValue(it.phone).record?.ownerKey)
+    }
+
+    @Test
+    fun `turned off and on without a way, only the new group stays at the relay`() = inCloud {
+        it.setWay(it.phone, null)
+        it.phone.core.useCloud(false)
+        it.phone.core.useCloud(true)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertEquals(setOf(it.route()), it.relay.groups.keys)
+    }
+
+    @Test
+    fun `a group whose start was not confirmed is deleted, too`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.relay.losesAnswer = true
+        it.phone.core.useCloud(true)
+        // Before the next attempt.
+        it.settle(100)
+        assertEquals(1, it.relay.groups.size)
+        it.phone.core.useCloud(false)
+        it.settle()
+        assertTrue(it.relay.groups.isEmpty())
+    }
+
+    @Test
+    fun `the key that the relay knows stays until the group is deleted`() = inCloud {
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(2, it.phone.signKeys.count)
+
+        it.relay.unreachable.clear()
+        it.settle(400_000)
+        assertTrue(it.relay.groups.isEmpty())
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(1, it.phone.signKeys.count)
+    }
+
+    @Test
+    fun `a relay that refuses the deletion is asked again, but does not hold up a new group`() = inCloud {
+        val route = it.route()
+        val group = it.relay.group
+        // As if the relay knew another owner.
+        it.relay.groups[route] = FakeRelay.Group(group.epoch, it.id(it.station), group.members, group.boxes)
+        it.phone.core.useCloud(false)
+        it.settle(100_000)
+        assertEquals(route, it.stores.getValue(it.phone).record?.route)
+        it.phone.core.useCloud(true)
+        it.settle()
+        assertTrue(it.route() in it.relay.groups)
+    }
+
+    @Test
+    fun `a group whose key is gone does not block the next keys`() = inCloud {
+        it.setWay(it.phone, null)
+        // A build without a relay keeps no key for it.
+        it.phone.mailboxes = Mailboxes.None
+        it.phone.core.useCloud(false)
+        it.phone.core.replaceSignKey()
+        it.settle()
+        assertEquals(1, it.phone.signKeys.count)
+
+        it.connectToCloud(it.phone)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertNull(it.stores.getValue(it.phone).record?.ownerKey)
+        it.phone.core.replaceSignKey()
+    }
+
+    @Test
+    fun `no key goes before the disk has told which one the relay knows`() = inCloud {
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.stores.getValue(it.phone).isBroken = true
+        it.restart(it.phone)
+        it.phone.core.submit(Input.Reconcile(ReconcileReason.PERIODIC), WakeSource.SYSTEM)
+        assertEquals(2, it.phone.signKeys.count)
+    }
+
+    @Test
+    fun `the key is not replaced until the relay has confirmed the new group`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.useCloud(true)
+        it.settle()
+        assertThrows<IllegalArgumentException> { it.phone.core.replaceSignKey() }
+    }
+
+    @Test
+    fun `the group is deleted also when the answer about the new key was lost`() = inCloud {
+        it.relay.losesAnswer = true
+        it.phone.core.replaceSignKey()
+        it.settle(100)
+        assertEquals(1, it.relay.replaced)
+        it.phone.core.useCloud(false)
+        it.settle()
+        assertTrue(it.relay.groups.isEmpty())
+    }
+
+    @Test
+    fun `a group that was started with the last key learns the new one`() = inCloud {
+        it.phone.core.useCloud(false)
+        it.settle()
+        it.leaveHome()
+        it.relay.losesAnswer = true
+        it.phone.core.useCloud(true)
+        it.settle(100)
+        it.setWay(it.phone, null)
+        it.phone.mailboxes = Mailboxes.None
+        it.phone.core.replaceSignKey()
+
+        it.connectToCloud(it.phone)
+        it.setWay(it.phone, "wifi")
+        it.settle()
+        assertEquals(it.ownerKey(), it.relay.group.members[it.id(it.phone)])
+    }
+
+    @Test
+    fun `the key can be replaced without the cloud and without a way to the internet`() = runTest {
+        val cloud = CloudPair(this, directory)
+        cloud.setWay(cloud.phone, null)
+        cloud.pair.start()
+        cloud.connectToCloud(cloud.phone)
+        cloud.pair.connect()
+        cloud.settle()
+        val before = cloud.ownerKey()
+        cloud.phone.core.replaceSignKey()
+        assertNotEquals(before, cloud.ownerKey())
+    }
+
+    @Test
     fun `the cloud needs a fresh confirmation on the phone, and both screens show it`() = inCloud {
         val viewer = PrivateUi(it.phone)
         assertEquals(GroupResult.REFUSED, viewer.useCloud(false))

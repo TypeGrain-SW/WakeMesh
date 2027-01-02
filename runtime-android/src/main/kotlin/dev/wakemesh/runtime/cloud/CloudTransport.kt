@@ -46,7 +46,8 @@ interface CloudEvents {
 
 /**
  * Mailboxes at the relay (ADR-008, ADR-009). Works only while the composition of the group has a route, which only the
- * owner gives to it. The alarms of this process do not depend on it.
+ * owner gives to it. Without it only the earlier group of this owner is deleted there. The alarms of this process do not
+ * depend on it.
  *
  * @param network a new value for every change of the way to the internet, null without one
  */
@@ -69,34 +70,94 @@ class CloudTransport(
     @Volatile
     private var record: CloudRecord? = null
 
+    /** Until then nobody knows which key the relay has. */
+    @Volatile
+    private var isLoaded = false
+
     override val isAvailable: Boolean get() = server != null
 
     override fun post(peer: DeviceId, frame: ByteArray, expiresUtcMs: Long) = held.add(peer, frame, expiresUtcMs)
 
     override fun clear() = held.clear()
 
-    override fun knowsSignKey(route: String, key: ByteString): Boolean =
-        server == null || record?.let { it.route == route && it.ownerKey == key } == true
+    override fun knowsSignKey(route: String, key: ByteString): Boolean {
+        if (server == null) return true
+        if (!isLoaded) return false
+        val known = record
+        // Without a route only the group that is still to be deleted needs a key.
+        if (route.isEmpty()) return known?.ownerKey == null || known.ownerKey == key
+        return known != null && known.route == route && known.rosterEpoch > 0 && known.ownerKey == key
+    }
 
     /** Works until it is cancelled. */
     suspend fun run(groups: Flow<NodeGroup?>) {
         if (server == null) return
         val places = groups.map { node -> node?.group?.let { Place(node.deviceId, it) } }.distinctUntilChanged()
-        combine(places, network.distinctUntilChanged()) { place, way -> place.takeIf { way != null } to way }
-            .collectLatest { (place, _) -> place?.let { work(it) } }
+        combine(places, network.distinctUntilChanged()) { place, way -> place to way }
+            .collectLatest { (place, way) -> place?.let { work(it, hasWay = way != null) } }
     }
 
-    private suspend fun work(place: Place) {
+    private suspend fun work(place: Place, hasWay: Boolean) {
         val composition = place.group.verified() ?: return
-        if (composition.document.cloudRoute.isEmpty()) return
         val pause = Pause()
         while (true) {
             try {
+                record = onDisk { store().load() }
+                isLoaded = true
+                if (!hasWay) return
+                deleteFormerGroup(place, composition)
+                if (composition.document.cloudRoute.isEmpty()) return
                 Session(place.deviceId, composition, signingKeys(place, composition)).run()
             } catch (e: IOException) {
                 delay(pause.after(e))
             }
         }
+    }
+
+    /**
+     * The owner has turned the cloud off, or off and on again: then the relay has no reason to keep the earlier group.
+     *
+     * @throws IOException when the relay has not done it and it must be tried again
+     */
+    private suspend fun deleteFormerGroup(place: Place, composition: VerifiedMembership) {
+        val route = composition.document.cloudRoute
+        val former = record?.takeIf { it.route != route } ?: return
+        val knownKey = former.ownerKey ?: return
+        val own = signingKeys(place, composition)
+        // The relay may have the current key already when its answer was lost.
+        val known = own.signingWith(knownKey)
+        val isDeleted = listOfNotNull(known, own).distinctBy { it.signKey }
+            .any { connect(former.route, place.deviceId, it.signer).isGroupDeleted() }
+        if (!isDeleted) {
+            if (route.isEmpty() && known != null) throw CloudRefusal(FORBIDDEN, null)
+            // Without the key nothing can delete it, and a new group must not wait for it. The relay forgets the earlier
+            // one by itself after months.
+            log("The relay does not delete the earlier group")
+        }
+        save(CloudRecord(route))
+    }
+
+    /** @return false when the relay does not take the key */
+    private suspend fun CloudLink.isGroupDeleted(): Boolean = try {
+        deleteGroup()
+        true
+    } catch (e: CloudRefusal) {
+        when (e.status) {
+            NOT_FOUND -> true
+            FORBIDDEN -> false
+            else -> throw e
+        }
+    }
+
+    private suspend fun save(next: CloudRecord) {
+        onDisk { store().save(next) }
+        record = next
+    }
+
+    private suspend fun <T> onDisk(work: suspend () -> T): T = try {
+        work()
+    } catch (e: StorageException) {
+        throw OwnFailureException(e)
     }
 
     /** @throws IOException when they cannot be used now */
@@ -121,7 +182,7 @@ class CloudTransport(
 
         /** @throws IOException when the relay does not know this composition yet. Never returns */
         suspend fun run() {
-            val known = onDisk { store().load() }?.takeIf { it.route == route } ?: CloudRecord(route)
+            val known = record?.takeIf { it.route == route } ?: CloudRecord(route)
             record = known
             if (isOwner) tellRoster(known)
             coroutineScope {
@@ -133,18 +194,21 @@ class CloudTransport(
         private suspend fun tellRoster(known: CloudRecord) {
             val epoch = composition.document.epoch
             if (known.rosterEpoch >= epoch && known.ownerKey == own.signKey) return
-            if (known.ownerKey == null) enroll() else replaceRoster(known.ownerKey)
+            if (known.rosterEpoch == 0L) enroll(known) else replaceRoster(checkNotNull(known.ownerKey))
             save(checkNotNull(record).copy(rosterEpoch = epoch, ownerKey = own.signKey))
         }
 
-        private suspend fun enroll() {
+        private suspend fun enroll(known: CloudRecord) {
             val key = checkNotNull(server).enrollKey ?: throw IOException("this device cannot start a group at the relay")
+            val firstKey = known.ownerKey ?: own.signKey
+            // First: when the answer is lost, this phone still knows that there may be a group to delete.
+            if (known.ownerKey == null) save(known.copy(ownerKey = firstKey))
             try {
                 link.createGroup(key, roster(own.signer))
             } catch (e: CloudRefusal) {
                 // Started earlier, but the disk does not know it.
                 if (e.status != CONFLICT) throw e
-                putRoster(link, own.signer)
+                replaceRoster(firstKey)
             }
         }
 
@@ -244,21 +308,10 @@ class CloudTransport(
                 // Every one of them, also behind a refused one: a Stop must silence the ring with a full disk, too (R4).
                 val areSaved = frames.map { events.onFrame(it) }
                 if (false in areSaved) throw OwnFailureException(null)
-                this@Session.save(checkNotNull(record).copy(position = position))
+                save(checkNotNull(record).copy(position = position))
                 // Not on the disk: every start of the process compares everything anyway.
                 if (isLost) events.onLoss()
             }
-        }
-
-        private suspend fun save(next: CloudRecord) {
-            onDisk { store().save(next) }
-            record = next
-        }
-
-        private suspend fun <T> onDisk(work: suspend () -> T): T = try {
-            work()
-        } catch (e: StorageException) {
-            throw OwnFailureException(e)
         }
     }
 

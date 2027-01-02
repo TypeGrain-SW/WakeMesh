@@ -4,11 +4,12 @@ import com.google.protobuf.ByteString
 import dev.wakemesh.channel.cloud.CloudPosition
 
 /**
- * What this node knows about the group at the relay under [route].
+ * What this node knows about the group at the relay under [route]. When the composition has another route or none, the
+ * owner still has to delete this one.
  *
  * @property position everything up to it is saved here
- * @property rosterEpoch only the owner: the epoch of the last list of members that the relay has taken
- * @property ownerKey only the owner: its signing key in that list, null before the first one
+ * @property rosterEpoch only the owner: the epoch of the last list of members that the relay has taken, 0 before the first one
+ * @property ownerKey only the owner: its signing key in that list. Saved before the first list goes out, null until then
  */
 data class CloudRecord(
     val route: String,

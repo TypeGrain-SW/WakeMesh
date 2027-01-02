@@ -63,6 +63,9 @@ class CloudRelay(
         answer.require(CREATED, OK)
     }
 
+    /** Deletes everything about the group. Only for the owner. A group that is gone already is refused with 404. */
+    fun deleteGroup() = authorized("DELETE", "/v1/groups").require(NO_CONTENT)
+
     /** Only for the owner. */
     fun replaceRoster(signedRoster: ByteArray) = authorized("PUT", "/v1/roster", signedRoster).require(NO_CONTENT)
 

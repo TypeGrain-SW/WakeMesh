@@ -77,7 +77,10 @@ interface Mailboxes {
     /** Forgets what the relay does not have yet: it was made for an earlier composition. */
     fun clear()
 
-    /** Whether the relay knows [key] as the one of the owner. Until then the previous one is needed. */
+    /**
+     * Whether the relay needs no key of the owner but [key]. Until then the previous one must stay. An empty [route] is
+     * a group without the cloud: the relay may still have to delete the earlier one.
+     */
     fun knowsSignKey(route: String, key: ByteString): Boolean
 
     object None : Mailboxes {

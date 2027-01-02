@@ -53,6 +53,7 @@ class FakeRelay {
     val unreachable = mutableSetOf<String>()
     var created = 0
     var replaced = 0
+    var deleted = 0
     var sent = 0
 
     /** Keys of all requests to send, also of the repeated ones. */
@@ -131,6 +132,14 @@ class FakeRelay {
             if (next.epoch <= old.epoch) throw CloudRefusal(409, null)
             groups[route] = Group(next.epoch, next.ownerId, next.members, next.members.mapValues { (id, _) -> old.boxes[id] ?: Box() })
             replaced++
+            wake()
+            answer()
+        }
+
+        override suspend fun deleteGroup() {
+            if (deviceId != group().ownerId) throw CloudRefusal(403, null)
+            groups.remove(route)
+            deleted++
             wake()
             answer()
         }
