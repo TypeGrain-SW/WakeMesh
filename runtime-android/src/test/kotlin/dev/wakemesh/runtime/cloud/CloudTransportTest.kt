@@ -239,6 +239,33 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `the queue is looked at often also when only its position cannot be saved`() = inCloud {
+        it.pair.saveForBoth()
+        it.leaveHome()
+        it.pair.advanceBothTo("2027-01-04T07:00")
+        it.station.diskFull = true
+        it.stores.getValue(it.station).isBroken = true
+        it.relay.put(it.id(it.station), byteArrayOf(1, 2, 3))
+        it.settle(1_800_000)
+        it.press(it.phone, PublicAction.STOP)
+        it.settle(30_000)
+        assertTrue(it.station.playing.isEmpty())
+    }
+
+    @Test
+    fun `a key change that could not be signed is sent later`() = inCloud {
+        it.leaveHome()
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.signKeys.refusesToSign = true
+        it.restart(it.phone)
+        it.phone.signKeys.refusesToSign = false
+        it.relay.unreachable.clear()
+        it.settle(100_000)
+        assertEquals(it.phone.state.household.membershipEpoch, it.station.state.household.membershipEpoch)
+    }
+
+    @Test
     fun `a message waits until the key store answers`() = inCloud {
         it.leaveHome()
         it.station.onKeys = { throw StorageException("key store") }

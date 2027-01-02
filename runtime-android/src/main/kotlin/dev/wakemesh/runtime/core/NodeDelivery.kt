@@ -5,6 +5,7 @@ import dev.wakemesh.channel.EcdsaP256Verifier
 import dev.wakemesh.channel.FrameOpener
 import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.OpenResult
+import dev.wakemesh.channel.SealRefusal
 import dev.wakemesh.channel.SealResult
 import dev.wakemesh.channel.SecureFrame
 import dev.wakemesh.delivery.DeliveryNode
@@ -215,7 +216,7 @@ internal class NodeDelivery(
     /** See [PeerContact.hasOtherGroup]. Every connection compares the compositions again. */
     private val conflicts = HashSet<DeviceId>()
 
-    /** The key store has failed since the last frame from the mailbox or the last opening of the mailboxes began. Lost keys do not count: they never come back. */
+    /** The key store has failed since the last frame from the mailbox began. Lost keys do not count: they never come back. */
     private var areKeysRefused = false
 
     /** Another attempt to open the mailboxes is planned. */
@@ -240,17 +241,8 @@ internal class NodeDelivery(
     }
 
     /** The process has started, or the relay can be used from now on. Peers with a connection need no mailbox. */
-    suspend fun openMailboxes() {
-        areKeysRefused = false
+    suspend fun openMailboxes() =
         (state.household.members - state.self).filter { !isConnected(it) && hasMailbox(it) }.sortedBy { it.value }.forEach { openMailbox(it) }
-        // Without the keys there seem to be no mailboxes, and nothing else would open them later.
-        if (!areKeysRefused || opensAgain) return
-        opensAgain = true
-        later(KEYS_RETRY_MS) {
-            opensAgain = false
-            openMailboxes()
-        }
-    }
 
     /** As [onLinkUp], but the peer may not be there for hours. */
     private suspend fun openMailbox(peer: DeviceId) {
@@ -602,8 +594,18 @@ internal class NodeDelivery(
         refusedKeys()
     }
 
-    private fun refusedKeys(): NodeKeys? {
+    /**
+     * Without the keys there seem to be no mailboxes, and a composition or a key change that was not signed is not in
+     * the queue. Nothing else would send them later to a peer without a connection.
+     */
+    private fun refusedKeys(): Nothing? {
         areKeysRefused = true
+        if (opensAgain || !parts.mailboxes.isAvailable) return null
+        opensAgain = true
+        later(KEYS_RETRY_MS) {
+            opensAgain = false
+            openMailboxes()
+        }
         return null
     }
 
@@ -645,7 +647,7 @@ internal class NodeDelivery(
             is SealResult.Sealed -> result.frame
             is SealResult.Rejected -> {
                 parts.log("Not sent: ${message.payload.kind} ${result.refusal} ${result.error?.code ?: ""}")
-                null
+                if (result.refusal == SealRefusal.SIGNING) refusedKeys() else null
             }
         }
     }

@@ -229,8 +229,6 @@ class CloudTransport(
                         throw e
                     }
                     pause.after(e)
-                } catch (_: NotSavedException) {
-                    minOf(pause.next(), LONGEST_FULL_DISK_MS)
                 } catch (e: IOException) {
                     pause.after(e)
                 }
@@ -245,7 +243,7 @@ class CloudTransport(
                 // All of it may come again: the core knows the messages that it has had.
                 // Every one of them, also behind a refused one: a Stop must silence the ring with a full disk, too (R4).
                 val areSaved = frames.map { events.onFrame(it) }
-                if (false in areSaved) throw NotSavedException()
+                if (false in areSaved) throw NotSavedException(null)
                 this@Session.save(checkNotNull(record).copy(position = position))
                 // Not on the disk: every start of the process compares everything anyway.
                 if (isLost) events.onLoss()
@@ -260,7 +258,7 @@ class CloudTransport(
         private suspend fun <T> onDisk(work: suspend () -> T): T = try {
             work()
         } catch (e: StorageException) {
-            throw IOException("the disk", e)
+            throw NotSavedException(e)
         }
     }
 
@@ -275,16 +273,13 @@ class CloudTransport(
         const val MAX_TTL_SECONDS = 86_400L
         const val LONG_PAUSE_MS = 5 * 60_000L
 
-        /** The relay is there, and a Stop may come at any moment. Without a saved position there is no live connection. */
-        const val LONGEST_FULL_DISK_MS = 30_000L
-
         /** A connection that lasts so long was a good one. */
         const val STEADY_MS = 60_000L
     }
 }
 
-/** A message has to come again, because this node could not save it. */
-private class NotSavedException : IOException("a message was not saved")
+/** This node could not save a message or its position, so they have to come again. */
+private class NotSavedException(cause: StorageException?) : IOException("not saved", cause)
 
 /** Growing pauses, up to a fifth longer so that the devices do not try in step. */
 internal class Pause {
@@ -300,6 +295,7 @@ internal class Pause {
     fun afterRefusal(): Long = grown(FIRST_REFUSED_MS, LONGEST_REFUSED_MS)
 
     fun after(e: IOException): Long {
+        if (e is NotSavedException) return minOf(next(), LONGEST_FULL_DISK_MS)
         val refusal = e as? CloudRefusal ?: return next()
         val pause = if (refusal.status in REFUSALS) afterRefusal() else next()
         return maxOf(pause, refusal.retryAfterMs ?: 0)
@@ -314,6 +310,9 @@ internal class Pause {
     private companion object {
         const val FIRST_MS = 1_000L
         const val LONGEST_MS = 5 * 60_000L
+
+        /** The relay is there, and a Stop may come at any moment. Without a saved position there is no live connection. */
+        const val LONGEST_FULL_DISK_MS = 30_000L
         const val FIRST_REFUSED_MS = 30_000L
         const val LONGEST_REFUSED_MS = 15 * 60_000L
         const val DOUBLINGS = 10
