@@ -1,6 +1,7 @@
 package dev.wakemesh.runtime.pairing
 
 import com.google.protobuf.ByteString
+import dev.wakemesh.channel.FrameSigner
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.TlsIdentity
 import dev.wakemesh.channel.identity
@@ -14,6 +15,7 @@ import dev.wakemesh.runtime.storage.StorageException
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
@@ -40,8 +42,11 @@ class TestSignKeys(first: NodeKeys) : SignKeys {
     private val signers = linkedMapOf(first.signKey to first.signer)
     private val base = first
     var isBroken = false
-    val keys: NodeKeys get() = signers.entries.first().let { (key, signer) -> NodeKeys(base.tls, key, signer, base.hpke, signers.toMap()) }
+    var refusesToSign = false
+    val keys: NodeKeys get() = signers.entries.first().let { (key, signer) -> NodeKeys(base.tls, key, guarded(signer), base.hpke, signers.mapValues { guarded(it.value) }) }
     val count get() = signers.size
+
+    private fun guarded(signer: FrameSigner) = FrameSigner { if (refusesToSign) throw ProviderException("key store") else signer.sign(it) }
 
     override fun addSignKey(current: ByteString): NodeKeys {
         keepSignKey(current)

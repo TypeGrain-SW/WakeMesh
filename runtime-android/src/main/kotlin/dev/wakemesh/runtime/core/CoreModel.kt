@@ -41,7 +41,8 @@ fun interface StorageNotice {
 
 /** Keeps this process alive while there are peers. Called often and only after the sounds. Must not wait or throw. */
 fun interface LinkKeeper {
-    fun keep(hasPeers: Boolean)
+    /** @param hasCloud the peers can also be reached without the local network */
+    fun keep(hasPeers: Boolean, hasCloud: Boolean)
 }
 
 /** Everything the core needs from the outside. */
@@ -63,7 +64,8 @@ class CoreParts(
     /** Only the owner of a group uses it. Asked at the first use: opening the key store must not delay or stop an alarm. */
     val signKeys: () -> SignKeys = { SignKeys.None },
     val transport: PeerTransport = PeerTransport.None,
-    val linkKeeper: LinkKeeper = LinkKeeper {},
+    val mailboxes: Mailboxes = Mailboxes.None,
+    val linkKeeper: LinkKeeper = LinkKeeper { _, _ -> },
     val storageNotice: StorageNotice = StorageNotice {},
     val diary: Diary = Diary.None,
     /** Technical messages only: no names, tokens or IDs. */

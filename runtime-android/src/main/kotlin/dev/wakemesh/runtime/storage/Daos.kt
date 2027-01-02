@@ -124,6 +124,15 @@ interface NotReadyDao {
 }
 
 @Dao
+interface CloudDao {
+    @Query("SELECT * FROM cloud")
+    suspend fun find(): CloudRow?
+
+    @Upsert
+    suspend fun put(row: CloudRow)
+}
+
+@Dao
 interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(rows: List<OutboxRow>)

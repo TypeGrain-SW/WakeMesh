@@ -20,6 +20,9 @@ object SecureFrame {
 
     /** `enc` and the tag of AES-GCM. */
     internal const val HPKE_OVERHEAD_BYTES = 32 + 16
+
+    /** Who the frame says it is from. Nothing is proven by that. Null when these are not the bytes of a frame. */
+    fun senderOf(bytes: ByteArray): String? = (parseFrame(bytes) as? ParseResult.Parsed)?.frame?.header?.senderId
 }
 
 private val CONTEXT_LABEL = "WakeMesh/WM1/e2e".encodeToByteArray() + 0

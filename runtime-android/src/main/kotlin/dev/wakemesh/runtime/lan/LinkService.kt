@@ -90,9 +90,9 @@ class LinkService : Service() {
 
 internal enum class LinkStep { START, STOP, NOTHING }
 
-/** Without the permission there is no connection to keep. */
-internal fun linkStep(hasPeers: Boolean, mayUseNetwork: Boolean, isRunning: Boolean): LinkStep {
-    val isNeeded = hasPeers && mayUseNetwork
+/** Without the permission and the cloud there is no connection to keep. */
+internal fun linkStep(hasPeers: Boolean, mayUseNetwork: Boolean, hasCloud: Boolean, isRunning: Boolean): LinkStep {
+    val isNeeded = hasPeers && (mayUseNetwork || hasCloud)
     return when {
         isNeeded == isRunning -> LinkStep.NOTHING
         isNeeded -> LinkStep.START
@@ -105,8 +105,8 @@ internal class SystemLinkKeeper(private val context: Context) : LinkKeeper {
     private val intent get() = Intent(context, LinkService::class.java)
     private var wasRefused = false
 
-    override fun keep(hasPeers: Boolean) {
-        when (linkStep(hasPeers, context.mayUseLocalNetwork, LinkService.isRunning)) {
+    override fun keep(hasPeers: Boolean, hasCloud: Boolean) {
+        when (linkStep(hasPeers, context.mayUseLocalNetwork, hasCloud, LinkService.isRunning)) {
             LinkStep.START -> start()
             LinkStep.STOP -> context.stopService(intent)
             LinkStep.NOTHING -> Unit

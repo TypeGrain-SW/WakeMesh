@@ -99,6 +99,17 @@ data class KeyChangeRow(
 @Entity(tableName = "not_ready")
 data class NotReadyRow(@PrimaryKey val deviceId: String)
 
+/** One row, see [CloudRecord]. */
+@Entity(tableName = "cloud")
+data class CloudRow(
+    @PrimaryKey val id: Int = NodeRow.SINGLE_ID,
+    val route: String,
+    val cursor: Long,
+    val losses: Long,
+    val rosterEpoch: Long,
+    val ownerKey: ByteArray?,
+)
+
 /** One message for one recipient, as the delivery has put it in the queue. */
 @Entity(tableName = "outbox", indices = [Index("messageId", "recipientId", unique = true)])
 data class OutboxRow(

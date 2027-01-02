@@ -66,7 +66,15 @@ object WakeMeshMigrations {
             db.execSQL("ALTER TABLE `node` ADD COLUMN `wasRemoved` INTEGER NOT NULL DEFAULT 0")
     }
 
-    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE, NOT_READY, WAS_REMOVED)
+    /** Version 7 knew nothing about the relay. */
+    private val CLOUD = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) = db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `cloud` (`id` INTEGER NOT NULL, `route` TEXT NOT NULL, `cursor` INTEGER NOT NULL, " +
+                "`losses` INTEGER NOT NULL, `rosterEpoch` INTEGER NOT NULL, `ownerKey` BLOB, PRIMARY KEY(`id`))",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MEMBERSHIP, QUEUE, FAREWELL, KEY_CHANGE, NOT_READY, WAS_REMOVED, CLOUD)
 }
 
 /** Opens the main database. It never recreates existing data: a failure is reported instead. */
