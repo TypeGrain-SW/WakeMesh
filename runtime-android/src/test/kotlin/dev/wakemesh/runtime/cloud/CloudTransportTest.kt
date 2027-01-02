@@ -512,6 +512,17 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `a build without a relay can only turn it off`() = inCloud {
+        it.phone.mailboxes = Mailboxes.None
+        it.phone.core.refresh()
+        assertEquals(CloudUse.ON, it.phone.core.view.value?.cloud)
+        it.phone.core.useCloud(false)
+        assertEquals("", it.route())
+        assertEquals(CloudUse.UNAVAILABLE, it.phone.core.view.value?.cloud)
+        assertThrows<IllegalArgumentException> { it.phone.core.useCloud(true) }
+    }
+
+    @Test
     fun `only the owner can turn it on, and only when there is a relay`() = runTest {
         val cloud = CloudPair(this, directory)
         cloud.pair.start()

@@ -9,12 +9,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.protobuf.ByteString
 import dev.wakemesh.channel.EcdsaP256Verifier
 import dev.wakemesh.channel.FrameOpener
-import dev.wakemesh.channel.FrameSealer
 import dev.wakemesh.channel.HpkeKeys
 import dev.wakemesh.channel.OpenResult
 import dev.wakemesh.channel.PeerTrust
 import dev.wakemesh.channel.PinnedTls
-import dev.wakemesh.channel.SealResult
 import dev.wakemesh.channel.pairing.NodeIdentity
 import dev.wakemesh.channel.pairing.PairingException
 import dev.wakemesh.channel.pairing.PairingFailure
@@ -22,19 +20,7 @@ import dev.wakemesh.channel.pairing.PhonePairing
 import dev.wakemesh.channel.pairing.StationPairing
 import dev.wakemesh.channel.pairing.anyPeerWhilePairing
 import dev.wakemesh.protocol.DeviceRole
-import dev.wakemesh.protocol.EncodeResult
-import dev.wakemesh.protocol.EnvelopeHeader
-import dev.wakemesh.protocol.MembershipResult
-import dev.wakemesh.protocol.MembershipTrust
-import dev.wakemesh.protocol.Payload
-import dev.wakemesh.protocol.VerifiedMembership
 import dev.wakemesh.protocol.WireCodec
-import dev.wakemesh.protocol.encodeMembershipDocument
-import dev.wakemesh.protocol.membershipSigningInput
-import dev.wakemesh.protocol.v1.AlarmDelete
-import dev.wakemesh.protocol.v1.Member
-import dev.wakemesh.protocol.v1.Membership
-import dev.wakemesh.protocol.v1.MembershipDocument
 import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import java.io.IOException
@@ -58,11 +44,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val GROUP = "10000000-0000-4000-8000-000000000001"
-private const val PHONE = "20000000-0000-4000-8000-000000000001"
-private const val STATION = "20000000-0000-4000-8000-000000000002"
-private const val NOW = 1_800_000_000_000L
-
 /** Real Android Keystore. Uses its own aliases and directories, never the identity of the installed app. */
 @RunWith(AndroidJUnit4::class)
 class NodeKeyStoreTest {
@@ -84,21 +65,6 @@ class NodeKeyStoreTest {
 
     private fun NodeKeyStore.ready() = (load() as NodeKeysState.Ready).keys
 
-    private fun member(id: String, role: String, keys: NodeKeys): Member = Member.newBuilder()
-        .setDeviceId(id).setRole(role)
-        .setTlsKey(keys.tlsPublicKey).setSignKey(keys.signKey).setHpkeKey(keys.hpke.publicKey)
-        .build()
-
-    private fun composition(phone: NodeKeys, station: NodeKeys): VerifiedMembership {
-        val document = MembershipDocument.newBuilder().setGroupId(GROUP).setEpoch(1).setOwnerId(PHONE)
-            .addMembers(member(PHONE, "PHONE", phone)).addMembers(member(STATION, "BEDROOM", station)).build()
-        val bytes = ByteString.copyFrom((encodeMembershipDocument(document) as EncodeResult.Encoded).bytes)
-        val signature = ByteString.copyFrom(phone.signer.sign(membershipSigningInput(bytes)))
-        val message = Membership.newBuilder().setDocument(bytes).setSignature(signature).build()
-        val trust = MembershipTrust(GROUP, PHONE, phone.signKey)
-        return (VerifiedMembership.verify(message, trust, EcdsaP256Verifier) as MembershipResult.Verified).membership
-    }
-
     @Test
     fun aFrameTravelsBetweenTwoStoredIdentities() {
         val phone = phoneStore.create()
@@ -106,13 +72,8 @@ class NodeKeyStoreTest {
         // A new instance is what the next process start sees.
         val station = store("station").ready()
         val members = composition(phone, station)
-        val payload = Payload.AlarmDelete(
-            AlarmDelete.newBuilder().setAlarmId("30000000-0000-4000-8000-000000000001").setRevision(3).build(),
-        )
-        val header = EnvelopeHeader(GROUP, PHONE, STATION, "40000000-0000-4000-8000-000000000001", 1, NOW, NOW + 60_000)
-        val sealed = FrameSealer(PHONE, phone.signer, WireCodec()).seal(header, payload, members) as SealResult.Sealed
-        val opened = FrameOpener(STATION, station.hpke, WireCodec()).open(sealed.frame, members, NOW)
-        assertEquals(payload, (opened as OpenResult.Accepted).message.payload)
+        val opened = FrameOpener(STATION, station.hpke, WireCodec()).open(sealedDelete(phone, members), members, NOW)
+        assertEquals(DELETE, (opened as OpenResult.Accepted).message.payload)
     }
 
     @Test

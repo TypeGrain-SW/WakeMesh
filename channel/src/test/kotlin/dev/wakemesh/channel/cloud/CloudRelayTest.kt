@@ -10,6 +10,8 @@ import dev.wakemesh.channel.phone
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketAddress
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.ProviderException
@@ -173,6 +175,27 @@ class CloudRelayTest {
     fun `a request whose time is over before it has a connection ends as well`() = answeringSlowly { address ->
         val slow = RelayHttp(address, 200, addresses = { name -> InetAddress.getAllByName(name).also { Thread.sleep(600) } })
         val _ = assertThrows(SocketTimeoutException::class.java) { slow.request("GET", "/", emptyMap(), null, 100) }
+    }
+
+    /** As behind a home router with broken IPv6. The limit is not waited for, only compared. */
+    @Test
+    fun `an address that does not answer leaves time for the next one`() = ScriptedRelay { json(200, "{}") }.use { relay ->
+        val limits = mutableListOf<Int>()
+        val http = RelayHttp(
+            relay.uri, 30_000,
+            addresses = { name -> Array(2) { InetAddress.getByName(name) } },
+            newSocket = {
+                object : Socket() {
+                    override fun connect(endpoint: SocketAddress, timeout: Int) {
+                        limits += timeout
+                        if (limits.size == 1) throw SocketTimeoutException("silence")
+                        super.connect(endpoint, timeout)
+                    }
+                }
+            },
+        )
+        assertEquals(200, http.request("GET", "/", emptyMap(), null, 1_000).status)
+        assertEquals(listOf(5_000, 5_000), limits)
     }
 
     /** The pause between two bytes is short, so a limit for one read never ends it. */

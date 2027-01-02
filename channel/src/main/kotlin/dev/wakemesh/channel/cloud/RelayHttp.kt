@@ -41,6 +41,7 @@ internal class RelayHttp(
     private val timeoutMs: Int,
     private val tls: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
     private val addresses: (String) -> Array<InetAddress> = InetAddress::getAllByName,
+    private val newSocket: () -> Socket = ::Socket,
 ) {
     /** The name of the server as it sees itself. */
     val host: String
@@ -122,7 +123,7 @@ internal class RelayHttp(
         val port = if (base.port == -1) base.toURL().defaultPort else base.port
         var failure: IOException? = null
         for (address in addresses(base.host)) {
-            val socket = Socket()
+            val socket = newSocket()
             current.set(socket)
             if (isLate.get()) break
             try {
