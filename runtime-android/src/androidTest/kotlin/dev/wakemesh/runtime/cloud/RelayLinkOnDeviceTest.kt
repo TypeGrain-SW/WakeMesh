@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -92,8 +94,17 @@ class RelayLinkOnDeviceTest {
 
         val receiver = link(STATION, station)
         val sink = Sink()
-        do val hasMore = receiver.pull(sink) while (hasMore)
-        val listening = launch(Dispatchers.Default) { receiver.listen(sink) }
+        while (receiver.pull(sink)) {
+            ensureActive()
+        }
+        val listening = launch(Dispatchers.Default) {
+            try {
+                receiver.listen(sink)
+            } catch (e: IOException) {
+                // So ends the read of a socket that was closed.
+                if (isActive) throw e
+            }
+        }
         repeat(3) {
             sender.send(sealedDelete(phone, members), UUID.randomUUID().toString(), 60)
             val frame = withTimeout(20_000) { sink.frames.receive() }
@@ -110,11 +121,11 @@ class RelayLinkOnDeviceTest {
         assertEquals(3L, sink.position.cursor)
     }
 
-    /** A valid certificate of somebody else. Nothing is sent before this check. */
+    /** The name leads to a server with a valid certificate for other names. Nothing is sent before this check. */
     @Test
     fun aCertificateForAnotherNameIsRefused() = runBlocking {
         val keys = phoneStore.create()
-        val link = RelayLink(URI("https://wrong.host.badssl.com"), route, PHONE, keys.signer)
+        val link = RelayLink(URI("https://1.1.1.1.sslip.io"), route, PHONE, keys.signer)
         val failure = runCatching { link.pull(Sink()) }.exceptionOrNull()
         assertTrue("$failure", failure is IOException)
         val causes = generateSequence(failure) { it.cause }.toList()
