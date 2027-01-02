@@ -173,9 +173,9 @@ class CloudTransport(
             try {
                 CloudRoster(route, groupId, epoch, ownerId, membersList.associate { it.deviceId to it.signKey }).sign(signer)
             } catch (e: GeneralSecurityException) {
-                throw IOException("cannot sign", e)
+                throw OwnFailureException(e)
             } catch (e: ProviderException) {
-                throw IOException("cannot sign", e)
+                throw OwnFailureException(e)
             }
         }
 

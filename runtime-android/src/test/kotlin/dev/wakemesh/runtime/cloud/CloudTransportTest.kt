@@ -259,6 +259,18 @@ class CloudTransportTest {
     }
 
     @Test
+    fun `a signature that is always refused is tried less and less often`() = inCloud {
+        it.leaveHome()
+        it.relay.unreachable += it.id(it.phone)
+        it.phone.core.replaceSignKey()
+        it.phone.signKeys.refusesToSign = true
+        it.restart(it.phone)
+        it.phone.logs.clear()
+        it.settle(3_600_000)
+        assertTrue(it.phone.logs.count { line -> line.startsWith("Not sent") } in 1..12)
+    }
+
+    @Test
     fun `the relay is used soon after the key store answers again`() = inCloud {
         it.leaveHome()
         it.isKeyStoreBroken = true
