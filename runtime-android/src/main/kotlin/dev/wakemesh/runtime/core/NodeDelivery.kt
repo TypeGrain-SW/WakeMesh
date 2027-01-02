@@ -219,8 +219,8 @@ internal class NodeDelivery(
     /** The key store has failed since the last frame from the mailbox began. */
     private var areKeysRefused = false
 
-    /** Another attempt to open the mailboxes is planned. */
-    private var opensAgain = false
+    /** When the mailboxes are opened again, by the monotonic clock. */
+    private var opensAgainMs: Long? = null
 
     /** After refused signatures in a row. */
     private var signRetryMs = KEYS_RETRY_MS
@@ -599,7 +599,7 @@ internal class NodeDelivery(
 
     /** Only the previous key may refuse, for one peer, and every attempt tells the others everything again. So the attempts get rare. */
     private fun refusedSignature(): Nothing? {
-        val isPlanned = opensAgain
+        val isPlanned = opensAgainMs != null
         refusedKeys(signRetryMs)
         if (!isPlanned) signRetryMs = (signRetryMs * 2).coerceAtMost(LONGEST_SIGN_RETRY_MS)
         return null
@@ -611,12 +611,16 @@ internal class NodeDelivery(
      */
     private fun refusedKeys(retryMs: Long = KEYS_RETRY_MS): Nothing? {
         areKeysRefused = true
-        if (opensAgain || !parts.mailboxes.isAvailable) return null
-        opensAgain = true
+        if (!parts.mailboxes.isAvailable) return null
+        val at = monotonicMs + retryMs
+        // The rare attempt of one refused signature must not hold up the others.
+        if (opensAgainMs.let { it != null && it <= at }) return null
+        opensAgainMs = at
         later(retryMs) {
-            opensAgain = false
+            if (opensAgainMs != at) return@later
+            opensAgainMs = null
             openMailboxes()
-            if (!opensAgain) signRetryMs = KEYS_RETRY_MS
+            if (opensAgainMs == null) signRetryMs = KEYS_RETRY_MS
         }
         return null
     }

@@ -450,9 +450,10 @@ class NodeCore(
     }
 
     private fun NodeRuntime.cloudUse(): CloudUse = when {
-        !parts.mailboxes.isAvailable -> CloudUse.UNAVAILABLE
-        cloudRoute().isEmpty() -> CloudUse.OFF
-        else -> CloudUse.ON
+        // Also in a build without a relay: the stations may use it, and the owner must be able to turn it off.
+        cloudRoute().isNotEmpty() -> CloudUse.ON
+        parts.mailboxes.isAvailable -> CloudUse.OFF
+        else -> CloudUse.UNAVAILABLE
     }
 
     private fun NodeRuntime.cloudRoute(): String = stored.group?.verified()?.document?.cloudRoute.orEmpty()
