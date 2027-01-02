@@ -196,10 +196,10 @@ class CloudTransport(
                             log("The relay does not take a frame: ${e.status}")
                             held.remove(next)
                         }
-                        else -> delay(pause.after(e))
+                        else -> if (e.status >= SERVER_ERROR && e.retryAfterMs == null) held.awaitNews(pause.after(e)) else delay(pause.after(e))
                     }
                 } catch (e: IOException) {
-                    delay(pause.after(e))
+                    held.awaitNews(pause.after(e))
                 }
             }
         }
@@ -210,8 +210,12 @@ class CloudTransport(
                 val wait = try {
                     while (link.pull(sink)) currentCoroutineContext().ensureActive()
                     val start = now().monotonicMs
-                    val end = link.listen(sink)
-                    if (now().monotonicMs - start >= STEADY_MS) pause.reset()
+                    val end = try {
+                        link.listen(sink)
+                    } finally {
+                        // Most connections end with an exception.
+                        if (now().monotonicMs - start >= STEADY_MS) pause.reset()
+                    }
                     when (end) {
                         // Another process of this device. They would replace each other for ever.
                         CloudEnd.REPLACED -> LONG_PAUSE_MS
@@ -237,7 +241,9 @@ class CloudTransport(
 
             override suspend fun save(frames: List<ByteArray>, position: CloudPosition, isLost: Boolean) {
                 // All of it may come again: the core knows the messages that it has had.
-                if (!frames.all { events.onFrame(it) }) throw IOException("a message was not saved")
+                // Every one of them, also behind a refused one: a Stop must silence the ring with a full disk, too (R4).
+                val areSaved = frames.map { events.onFrame(it) }
+                if (false in areSaved) throw IOException("a message was not saved")
                 this@Session.save(checkNotNull(record).copy(position = position))
                 // Not on the disk: every start of the process compares everything anyway.
                 if (isLost) events.onLoss()
@@ -262,6 +268,7 @@ class CloudTransport(
         const val NOT_FOUND = 404
         const val CONFLICT = 409
         const val TOO_LARGE = 413
+        const val SERVER_ERROR = 500
         const val MS_IN_SECOND = 1_000L
         const val MAX_TTL_SECONDS = 86_400L
         const val LONG_PAUSE_MS = 5 * 60_000L

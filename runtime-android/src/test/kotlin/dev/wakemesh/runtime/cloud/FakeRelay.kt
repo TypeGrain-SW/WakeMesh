@@ -62,6 +62,7 @@ class FakeRelay {
     var losesAnswer = false
     private val changes = MutableStateFlow(0)
 
+    private var breaks = 0
     private var latest = ""
 
     /** The group that was started last. */
@@ -80,6 +81,12 @@ class FakeRelay {
     fun put(deviceId: String, frame: ByteArray) {
         val box = box(deviceId)
         box.mails += Mail(++box.last, frame, UUID.randomUUID().toString())
+        changes.value++
+    }
+
+    /** Every open connection ends with an error, as after a silence. */
+    fun breakConnections() {
+        breaks++
         changes.value++
     }
 
@@ -150,7 +157,9 @@ class FakeRelay {
         }
 
         override suspend fun listen(sink: CloudSink): CloudEnd {
+            val known = breaks
             while (true) {
+                if (breaks != known) throw IOException("silence")
                 val seen = changes.value
                 val box = group().boxes.getValue(deviceId)
                 if (sink.position().losses < box.losses) return CloudEnd.LOST

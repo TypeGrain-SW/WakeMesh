@@ -137,6 +137,9 @@ class CoreDevice(
     var mailboxes: Mailboxes = Mailboxes.None
     val signKeys by lazy { TestSignKeys(testKeys(newKeyStore().identity)) }
     val keys get() = signKeys.keys
+
+    /** Before the core gets its keys. May throw what a key store throws. */
+    var onKeys: () -> Unit = {}
     val logs = mutableListOf<String>()
     val diary = mutableListOf<String>()
     var isDiaryBroken = false
@@ -205,7 +208,10 @@ class CoreDevice(
                 newId = { "$idPrefix-0000-4000-8000-%012d".format(++ids) },
                 zone = { ZONE },
                 facts = { facts },
-                nodeKeys = { keys },
+                nodeKeys = {
+                    onKeys()
+                    keys
+                },
                 signKeys = { signKeys },
                 transport = object : PeerTransport {
                     override fun isConnected(peer: DeviceId) = transport.isConnected(peer)

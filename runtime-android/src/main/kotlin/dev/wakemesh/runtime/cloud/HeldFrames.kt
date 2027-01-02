@@ -4,6 +4,7 @@ import dev.wakemesh.domain.model.DeviceId
 import dev.wakemesh.domain.model.TimeSample
 import java.util.UUID
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** [key] stays the same for every attempt, so the relay takes the frame once. */
@@ -42,9 +43,17 @@ internal class HeldFrames(private val now: () -> TimeSample) {
     /** Waits for the oldest frame that may go now, and leaves it here. */
     suspend fun next(): HeldFrame {
         while (true) {
+            // What was added until now is found below, so only a later frame is news.
+            val _ = news.tryReceive()
             find()?.let { return it }
             withTimeoutOrNull(LOOK_MS) { news.receive() }
         }
+    }
+
+    /** A pause after a failure. A new frame may be a Stop, so it ends the pause, but not more than once in a second. */
+    suspend fun awaitNews(longestMs: Long) {
+        delay(minOf(SHORTEST_PAUSE_MS, longestMs))
+        withTimeoutOrNull(longestMs - SHORTEST_PAUSE_MS) { news.receive() }
     }
 
     private fun find(): HeldFrame? = synchronized(frames) {
@@ -56,6 +65,7 @@ internal class HeldFrames(private val now: () -> TimeSample) {
 
     private companion object {
         const val MAX_FRAMES = 1_000
+        const val SHORTEST_PAUSE_MS = 1_000L
 
         /** For the recipients that rest. It does not wake the CPU. */
         const val LOOK_MS = 60_000L

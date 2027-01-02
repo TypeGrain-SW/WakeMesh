@@ -220,7 +220,17 @@ class NodeCore(
     } catch (e: RuntimeException) {
         // The same frame would fail again, and nothing behind it would ever arrive.
         parts.log("Cannot handle mail: ${e.javaClass.simpleName}")
+        compareAfterFailure()
         true
+    }
+
+    /** What the failed frame has said comes with a comparison. */
+    private suspend fun compareAfterFailure() = try {
+        onMailboxLoss()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: RuntimeException) {
+        parts.log("No comparison after a failure: ${e.javaClass.simpleName}")
     }
 
     suspend fun onMailboxLoss() = withPeers("mailbox") { onMailboxLoss() }

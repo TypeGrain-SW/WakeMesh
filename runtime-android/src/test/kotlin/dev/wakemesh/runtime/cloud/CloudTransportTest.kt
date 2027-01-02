@@ -13,6 +13,7 @@ import dev.wakemesh.runtime.core.removeStation
 import dev.wakemesh.runtime.core.saved
 import dev.wakemesh.runtime.receiver.WakeSource
 import dev.wakemesh.runtime.security.OWN_UID
+import dev.wakemesh.runtime.storage.StorageException
 import java.io.File
 import java.net.URI
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -206,6 +207,76 @@ class CloudTransportTest {
         it.station.diskFull = false
         it.settle(60_000)
         it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `a Stop behind a plan silences the ring although the disk is full`() = inCloud {
+        it.pair.saveForBoth()
+        it.leaveHome()
+        it.pair.advanceBothTo("2027-01-04T07:00")
+        it.setWay(it.station, null)
+        it.station.diskFull = true
+        it.pair.saveForBoth()
+        it.press(it.phone, PublicAction.STOP)
+        assertTrue(it.station.playing.isNotEmpty())
+        it.setWay(it.station, "mobile")
+        it.settle()
+        assertTrue(it.station.playing.isEmpty())
+    }
+
+    @Test
+    fun `a message waits until the key store answers`() = inCloud {
+        it.leaveHome()
+        it.station.onKeys = { throw StorageException("key store") }
+        it.restart(it.station)
+        val position = it.stores.getValue(it.station).record
+        it.pair.saveForBoth()
+        it.settle()
+        assertEquals(position, it.stores.getValue(it.station).record)
+        it.station.onKeys = {}
+        it.settle(60_000)
+        it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `after a message that cannot be handled both compare everything`() = inCloud {
+        it.leaveHome()
+        it.station.onKeys = { throw StorageException("key store") }
+        it.restart(it.station)
+        it.station.onKeys = {
+            it.station.onKeys = {}
+            error("unexpected")
+        }
+        it.pair.saveForBoth()
+        it.settle(5_000)
+        assertTrue("Cannot handle mail: IllegalStateException" in it.station.logs)
+        it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `a connection that was steady is opened again soon, however often it has ended`() = inCloud {
+        it.leaveHome()
+        repeat(12) { _ ->
+            it.settle(400_000)
+            it.relay.breakConnections()
+        }
+        it.settle()
+        it.pair.saveForBoth()
+        it.settle(100)
+        it.assertSamePlans(1)
+    }
+
+    @Test
+    fun `a new message ends the pause after failures`() = inCloud {
+        it.leaveHome()
+        it.relay.unreachable += it.id(it.phone)
+        it.pair.saveForBoth()
+        it.settle(3_600_000)
+        it.relay.unreachable.clear()
+        assertEquals(0, it.station.state.alarms.size)
+        it.pair.saveForBoth()
+        it.settle()
+        it.assertSamePlans(2)
     }
 
     @Test

@@ -215,6 +215,9 @@ internal class NodeDelivery(
     /** See [PeerContact.hasOtherGroup]. Every connection compares the compositions again. */
     private val conflicts = HashSet<DeviceId>()
 
+    /** The key store has failed since the last frame from the mailbox began. Lost keys do not count: they never come back. */
+    private var areKeysRefused = false
+
     private var lastTold: Boolean? = null
     private var statusSeq = 0L
 
@@ -254,7 +257,10 @@ internal class NodeDelivery(
      */
     suspend fun onMail(frame: ByteArray) {
         val sender = SecureFrame.senderOf(frame) ?: return refused("not a frame")
+        areKeysRefused = false
         handle(DeviceId(sender), frame, isMail = true)
+        // The key store may answer in a moment. A frame that was handled anyway does no harm when it comes again.
+        if (areKeysRefused) throw StorageException("the keys cannot be read")
     }
 
     /** Called after everything that may change it. */
@@ -577,11 +583,16 @@ internal class NodeDelivery(
     private fun nodeKeys(): NodeKeys? = try {
         parts.nodeKeys()
     } catch (_: StorageException) {
-        null
+        refusedKeys()
     } catch (_: GeneralSecurityException) {
-        null
+        refusedKeys()
     } catch (_: ProviderException) {
-        null
+        refusedKeys()
+    }
+
+    private fun refusedKeys(): NodeKeys? {
+        areKeysRefused = true
+        return null
     }
 
     override val state: State get() = host.state

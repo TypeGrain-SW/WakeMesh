@@ -9,6 +9,7 @@ import dev.wakemesh.channel.cloud.CloudRelay
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -55,7 +56,7 @@ internal class RelayLink(server: URI, route: String, deviceId: String, signer: F
     override suspend fun listen(sink: CloudSink): CloudEnd = coroutineScope {
         val opened = AtomicReference<AutoCloseable?>()
         // Nothing else ends a read that waits for the next frame.
-        val closer = launch(Dispatchers.Default) {
+        val closer = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
